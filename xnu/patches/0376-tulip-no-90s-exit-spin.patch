@@ -1,0 +1,44 @@
+diff -U3 -r d376a/bsd/kern/kern_exit.c d376b/bsd/kern/kern_exit.c
+--- a/bsd/kern/kern_exit.c	2026-11-29 02:50:42.967147241 +0300
++++ b/bsd/kern/kern_exit.c	2026-11-29 02:50:43.140232146 +0300
+@@ -2179,10 +2179,20 @@
+ 		}
+ 	}
+ #endif
++	/*
++	 * TULIP 0376: the early pids are the interesting ones now.
++	 *
++	 * launchd (pid 1) exits twice per boot and the second exit is what people
++	 * see as the second logo, so its exit status must always be on the
++	 * console, not behind tulipexit. Everything above pid 2 stays quiet
++	 * unless asked for: a boot tears down hundreds of daemons.
++	 */
+ 	if (proc_pid(p) > 2) {
+ 		if (tulip_exit_trace_on()) printf("TULIP EXIT: pid %d (%s) xstat 0x%x\n", proc_pid(p), p->p_comm, p->p_xstat);
+-	}
+-	if ((int)(proc_pid(p)) <= 2) {
++	} else {
++		printf("TULIP EXIT: pid %d (%s) xstat 0x%x sig %d code %d\n",
++		    proc_pid(p), p->p_comm, p->p_xstat,
++		    WTERMSIG(p->p_xstat), WEXITSTATUS(p->p_xstat));
+ 		if (tulip_exit_trace_on()) printf("EXIT_PROBE A_entry pid=%d\n", proc_pid(p));
+ 	}
+ 
+@@ -2205,7 +2215,16 @@
+ 			printf("TULIP INIT: no exit reason (signal %d, status %d)\n",
+ 			    WTERMSIG(p->p_xstat), WEXITSTATUS(p->p_xstat));
+ 		}
+-		nanoseconds_to_absolutetime(90ull * NSEC_PER_SEC, &span);
++		/*
++		 * TULIP 0376: three seconds, not ninety.
++		 *
++		 * This used to spin for 90 s so the panic screen would not clear
++		 * before anyone read it. On this board launchd exits twice per boot
++		 * and there is no panic screen to hold - the panel is black - so the
++		 * wait was 180 s of a core doing nothing, straight in the middle of
++		 * the two logo flashes people actually see.
++		 */
++		nanoseconds_to_absolutetime(3ull * NSEC_PER_SEC, &span);
+ 		deadline = mach_absolute_time() + span;
+ 		while (mach_absolute_time() < deadline) {
+ 			__builtin_arm_isb(0xf);
