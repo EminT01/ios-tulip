@@ -1,6 +1,6 @@
-diff -U3 -r r374a/bsd/dev/mem.c r374b/bsd/dev/mem.c
+diff -U3 -r c374a/bsd/dev/mem.c c374b/bsd/dev/mem.c
 --- a/bsd/dev/mem.c	2026-11-23 03:13:57.000000000 +0300
-+++ b/bsd/dev/mem.c	2026-11-29 01:52:50.045248873 +0300
++++ b/bsd/dev/mem.c	2026-11-29 02:34:40.921310211 +0300
 @@ -140,11 +140,24 @@
  sweet_null_tee(char *name, size_t len)
  {
@@ -9,10 +9,10 @@ diff -U3 -r r374a/bsd/dev/mem.c r374b/bsd/dev/mem.c
 +		 * TULIP 0374: default to nobody.
 +		 *
 +		 * This used to tee backboardd and SpringBoard stderr to the console,
-+		 * which is where the hundreds of "IOKit backboardd: ..." lines in the
-+		 * boot log come from: backboardd logs every IORegistry query it makes,
-+		 * each one lands in the console ring, and logd_helper writes the ring
-+		 * to the card. The tee is a bring-up aid, so it is opt-in now:
++		 * which is where the hundreds of "IOKit backboardd: ..." lines come
++		 * from: backboardd logs every IORegistry query, each one lands in the
++		 * console ring, and logd_helper then writes the ring to the card. The
++		 * tee is a bring-up aid, so it is opt-in now -
 +		 * sweetnull=backboardd,SpringBoard brings it back.
 +		 */
  		if (!PE_parse_boot_argn("sweetnull", sweet_null_names, sizeof(sweet_null_names))) {
@@ -27,21 +27,24 @@ diff -U3 -r r374a/bsd/dev/mem.c r374b/bsd/dev/mem.c
  	proc_selfname(name, (int)len);
  	size_t n = strlen(name);
  	for (const char *t = sweet_null_names; *t;) {
-diff -U3 -r r374a/bsd/kern/kern_exit.c r374b/bsd/kern/kern_exit.c
+diff -U3 -r c374a/bsd/kern/kern_exit.c c374b/bsd/kern/kern_exit.c
 --- a/bsd/kern/kern_exit.c	2026-11-23 03:14:02.000000000 +0300
-+++ b/bsd/kern/kern_exit.c	2026-11-29 01:52:17.730146433 +0300
-@@ -76,6 +76,28 @@
- #include <machine/psl.h>
- #include <stdatomic.h>
++++ b/bsd/kern/kern_exit.c	2026-11-29 02:37:00.018156608 +0300
+@@ -161,6 +161,32 @@
+ #include <sys/syscall.h>
+ #endif /* CONFIG_MACF */
  
-+
 +/*
-+ * TULIP 0374: the exit trace prints on every process exit - and with the boot
-+ * bringing up and tearing down hundreds of daemons, that is thousands of
-+ * lines in the console ring, which logd_helper then writes to the card.
-+ * Behind tulipexit=1.
++ * TULIP 0374: keep the exit trace off the console ring.
++ *
++ * These lines print on every process exit and a boot tears down hundreds of
++ * daemons, so TULIP EXIT plus the EXIT_PROBE markers are thousands of entries
++ * that logd_helper then writes to the card. Behind tulipexit=1.
++ *
++ * PE_parse_boot_argn is declared returning int: boolean_t is not in scope at
++ * this point in every configuration, and the function only returns 0 or 1.
 + */
-+extern boolean_t PE_parse_boot_argn(const char *, void *, int);
++extern int PE_parse_boot_argn(const char *, void *, int);
 +
 +static int tulip_exit_trace = -1;
 +
@@ -50,16 +53,17 @@ diff -U3 -r r374a/bsd/kern/kern_exit.c r374b/bsd/kern/kern_exit.c
 +{
 +	if (tulip_exit_trace < 0) {
 +		int on = 0;
++
 +		tulip_exit_trace =
 +		    PE_parse_boot_argn("tulipexit", &on, sizeof(on)) && on;
 +	}
 +	return tulip_exit_trace;
 +}
 +
- #include <sys/param.h>
- #include <sys/systm.h>
- #include <sys/ioctl.h>
-@@ -2154,10 +2176,10 @@
+ #if CONFIG_MEMORYSTATUS
+ static void proc_memorystatus_remove(proc_t p);
+ #endif /* CONFIG_MEMORYSTATUS */
+@@ -2154,10 +2180,10 @@
  	}
  #endif
  	if (proc_pid(p) > 2) {
@@ -72,7 +76,7 @@ diff -U3 -r r374a/bsd/kern/kern_exit.c r374b/bsd/kern/kern_exit.c
  	}
  
  	if (proc_pid(p) == 1) {
-@@ -2207,14 +2229,14 @@
+@@ -2207,14 +2233,14 @@
  		p->p_lflag |= P_LTERM;
  		/* TULIP 0233: proc_prepareexit is skipped (see exit1_internal), so nobody
  		 * would ever wake this sleep: do not wait. */
@@ -89,7 +93,7 @@ diff -U3 -r r374a/bsd/kern/kern_exit.c r374b/bsd/kern/kern_exit.c
  	}
  
  	/*
-@@ -2230,7 +2252,7 @@
+@@ -2230,7 +2256,7 @@
  		p->p_sigwaitcnt--;
  	}
  	if ((int)(proc_pid(p)) <= 2) {
@@ -98,7 +102,7 @@ diff -U3 -r r374a/bsd/kern/kern_exit.c r374b/bsd/kern/kern_exit.c
  	}
  
  	proc_unlock(p);
-@@ -2283,10 +2305,10 @@
+@@ -2283,10 +2309,10 @@
  
  	proc_refdrain(p);
  	if ((int)(proc_pid(p)) <= 2) {
@@ -111,7 +115,7 @@ diff -U3 -r r374a/bsd/kern/kern_exit.c r374b/bsd/kern/kern_exit.c
  	}
  
  	/* if any pending cpu limits action, clear it */
-@@ -2302,10 +2324,10 @@
+@@ -2302,10 +2328,10 @@
  	 */
  	fdt_invalidate(p);
  	if ((int)(proc_pid(p)) <= 2) {
@@ -124,7 +128,7 @@ diff -U3 -r r374a/bsd/kern/kern_exit.c r374b/bsd/kern/kern_exit.c
  	}
  
  	/*
-@@ -2314,7 +2336,7 @@
+@@ -2314,7 +2340,7 @@
  	 */
  	workq_exit(p);
  	if ((int)(proc_pid(p)) <= 2) {
@@ -133,7 +137,7 @@ diff -U3 -r r374a/bsd/kern/kern_exit.c r374b/bsd/kern/kern_exit.c
  	}
  
  	if (uth->uu_lowpri_window) {
-@@ -2397,10 +2419,10 @@
+@@ -2397,10 +2423,10 @@
  					tty_lock(tp);
  					(void) ttywait(tp);
  	if ((int)(proc_pid(p)) <= 2) {
@@ -146,7 +150,7 @@ diff -U3 -r r374a/bsd/kern/kern_exit.c r374b/bsd/kern/kern_exit.c
  	}
  					tty_unlock(tp);
  				}
-@@ -2409,7 +2431,7 @@
+@@ -2409,7 +2435,7 @@
  				context.vc_ucred = kauth_cred_proc_ref(p);
  				VNOP_REVOKE(ttyvp, REVOKEALL, &context);
  	if ((int)(proc_pid(p)) <= 2) {
@@ -155,7 +159,7 @@ diff -U3 -r r374a/bsd/kern/kern_exit.c r374b/bsd/kern/kern_exit.c
  	}
  				if (cttyflag) {
  					/*
-@@ -2450,10 +2472,10 @@
+@@ -2450,10 +2476,10 @@
  
  	(void)acct_process(p);
  	if ((int)(proc_pid(p)) <= 2) {
@@ -168,7 +172,7 @@ diff -U3 -r r374a/bsd/kern/kern_exit.c r374b/bsd/kern/kern_exit.c
  	}
  
  	proc_list_lock();
-@@ -2469,10 +2491,10 @@
+@@ -2469,10 +2495,10 @@
  	/* wait till parentrefs are dropped and grant no more */
  	proc_childdrainstart(p);
  	if ((int)(proc_pid(p)) <= 2) {
@@ -181,7 +185,7 @@ diff -U3 -r r374a/bsd/kern/kern_exit.c r374b/bsd/kern/kern_exit.c
  	}
  	while ((q = p->p_children.lh_first) != NULL) {
  		if (q->p_stat == SZOMB) {
-@@ -2576,10 +2598,10 @@
+@@ -2576,10 +2602,10 @@
  		 */
  		mac_proc_notify_exit(p);
  	if ((int)(proc_pid(p)) <= 2) {
@@ -194,7 +198,7 @@ diff -U3 -r r374a/bsd/kern/kern_exit.c r374b/bsd/kern/kern_exit.c
  	}
  	}
  #endif
-@@ -2636,7 +2658,7 @@
+@@ -2636,7 +2662,7 @@
  
  	proc_limitdrop(p);
  	if ((int)(pid) <= 2) {
@@ -203,7 +207,7 @@ diff -U3 -r r374a/bsd/kern/kern_exit.c r374b/bsd/kern/kern_exit.c
  	}
  
  #if DEVELOPMENT || DEBUG
-@@ -2657,12 +2679,12 @@
+@@ -2657,12 +2683,12 @@
  #endif
  
  	if ((int)(pid) <= 2) {
@@ -218,7 +222,7 @@ diff -U3 -r r374a/bsd/kern/kern_exit.c r374b/bsd/kern/kern_exit.c
  	}
  
  	/* mark the thread as the one that is doing proc_exit
-@@ -2739,7 +2761,7 @@
+@@ -2739,7 +2765,7 @@
  		 */
  
  		if ((int)(pid) <= 2) {
@@ -227,7 +231,7 @@ diff -U3 -r r374a/bsd/kern/kern_exit.c r374b/bsd/kern/kern_exit.c
  		}
  		psignal(pp, SIGCHLD);
  
-@@ -2797,7 +2819,7 @@
+@@ -2797,7 +2823,7 @@
  	}
  
  	if ((int)(pid) <= 2) {
@@ -236,9 +240,9 @@ diff -U3 -r r374a/bsd/kern/kern_exit.c r374b/bsd/kern/kern_exit.c
  	}
  	proc_rele(pp);
  #if DEVELOPMENT || DEBUG
-diff -U3 -r r374a/iokit/Kernel/arm/SweetCPU.cpp r374b/iokit/Kernel/arm/SweetCPU.cpp
---- a/iokit/Kernel/arm/SweetCPU.cpp	2026-11-29 01:50:23.421533867 +0300
-+++ b/iokit/Kernel/arm/SweetCPU.cpp	2026-11-29 01:52:17.713529679 +0300
+diff -U3 -r c374a/iokit/Kernel/arm/SweetCPU.cpp c374b/iokit/Kernel/arm/SweetCPU.cpp
+--- a/iokit/Kernel/arm/SweetCPU.cpp	2026-11-29 02:35:41.927400606 +0300
++++ b/iokit/Kernel/arm/SweetCPU.cpp	2026-11-29 02:34:40.921660752 +0300
 @@ -686,10 +686,22 @@
  		static int pll_warned;
  		uint32_t pm = tulip_clk_rd32(perf, APCS_PLL_MODE);
@@ -247,13 +251,13 @@ diff -U3 -r r374a/iokit/Kernel/arm/SweetCPU.cpp r374b/iokit/Kernel/arm/SweetCPU.
 +		 * TULIP 0374: do not require LOCK_DET.
 +		 *
 +		 * 0368 established that bit 31 never asserts on this PLL: the Silver
-+		 * cluster runs happily at 1382 MHz with APCS_PLL_MODE reading 0x7
++		 * cluster runs at 1382 MHz with APCS_PLL_MODE reading 0x7
 +		 * (OUTCTRL | BYPASSNL | RESET_N) and no lock bit. Waiting for it made
-+		 * the boost itself time out, and 0373 then put the same bit into this
-+		 * guard, so every restore would have been refused too.
++		 * the boost time out, and 0373 put the same bit into this guard, so
++		 * every restore would have been refused too.
 +		 *
-+		 * What actually says the PLL is running is the output enable plus the
-+		 * reset release, and a multiplier in the range this part uses.
++		 * What says the PLL is running is output enable plus reset release,
++		 * and a multiplier in the range this part actually uses.
 +		 */
  		uint32_t need = APCS_PLL_BYPASSNL | APCS_PLL_RESET_N |
 -		    APCS_PLL_OUTCTRL | APCS_PLL_LOCK_DET;
