@@ -1,0 +1,84 @@
+diff -U3 -r r372a/bsd/dev/tulip_sdhci.c r372b/bsd/dev/tulip_sdhci.c
+--- a/bsd/dev/tulip_sdhci.c	2026-11-28 23:48:25.144732734 +0300
++++ b/bsd/dev/tulip_sdhci.c	2026-11-28 23:54:48.112984927 +0300
+@@ -5636,6 +5636,13 @@
+ 					}
+ 				}
+ 				if (rc_en && rc_s && rc_g) {
++					/*
++					 * TULIP 0372: put the Gold mux back before reporting it, so
++					 * HB12 always shows the state the cluster is actually running
++					 * at rather than the one it drifted away from.
++					 */
++					extern int tulip_gold_rcg_assert(void);
++					(void)tulip_gold_rcg_assert();
+ 					printf("TULIP HB12: rcgr silver cmd %x cfg %x | gold cmd %x cfg %x\n",
+ 					    rc_s[0x50 / 4], rc_s[0x54 / 4], rc_g[0x50 / 4], rc_g[0x54 / 4]);
+ 				}
+diff -U3 -r r372a/iokit/Kernel/arm/SweetCPU.cpp r372b/iokit/Kernel/arm/SweetCPU.cpp
+--- a/iokit/Kernel/arm/SweetCPU.cpp	2026-11-28 23:48:25.142506061 +0300
++++ b/iokit/Kernel/arm/SweetCPU.cpp	2026-11-28 23:54:48.098170801 +0300
+@@ -627,6 +627,63 @@
+ 	    tulip_clk_rd32(perf, APCS_CFG_RCGR));
+ }
+ 
++/*
++ * TULIP 0372: keep the Gold RCG pointed at the Gold PLL.
++ *
++ * The boot log shows the boost working and then coming undone:
++ *
++ *   TULIP CLK: OK L 0x49 (1401 MHz) cfg 0x401
++ *   ... dyld_shared_cache loads, some 300 s of boot ...
++ *   TULIP HB12: rcgr silver cmd 2 cfg 501 | gold cmd 2 cfg 1
++ *
++ * cfg 1 is SRC_SEL 0 (GPLL0) with HID_DIV 1, i.e. the park state this
++ * function itself switches to while it reprograms the PLL. Nothing in the
++ * kernel writes APCS_CFG_RCGR except tulip_rcg_switch(), so the write that
++ * puts it back to 1 comes from below the kernel - the APCS is reset by
++ * CPUPM/SPM on a sleep or by the secure side on a PSCI transition, and the
++ * cluster silently drops to 600 MHz with the PLL still locked at 1401.6.
++ *
++ * Rather than guess which of those it is, verify the mux and put it back.
++ * This is called from the heartbeat path, so a reset anywhere in the boot is
++ * repaired within one interval.
++ *
++ * extern "C" because bsd/dev/tulip_sdhci.c is C and links against this name.
++ */
++extern "C" int
++tulip_gold_rcg_assert(void)
++{
++	static vm_offset_t perf;
++	static uint32_t want_cfg;
++	uint32_t now;
++
++	if (perf == 0) {
++		vm_offset_t p = ml_io_map(PERFCL_BASE_PA, 0x8000);
++
++		if (p == 0) {
++			return -1;
++		}
++		perf = p;
++		/*
++		 * SRC_SEL 4 is the cluster PLL and 1 is the hidden divider; both were
++		 * read off the running hardware as 0x401 before the boost ran.
++		 */
++		want_cfg = (4u << RCG_SRC_SEL_SHIFT) | (HID_DIV_ONE & RCG_DIV_MASK);
++	}
++
++	now = tulip_clk_rd32(perf, APCS_CFG_RCGR);
++	if ((now & (RCG_SRC_SEL_MASK | RCG_DIV_MASK)) ==
++	    (want_cfg & (RCG_SRC_SEL_MASK | RCG_DIV_MASK))) {
++		return 0;
++	}
++
++	IOLog("TULIP CLK: gold RCG drifted to %#x, restoring %#x\n", now, want_cfg);
++	if (tulip_rcg_switch(perf, want_cfg) != 0) {
++		IOLog("TULIP CLK: gold RCG restore timed out\n");
++		return -1;
++	}
++	return 1;
++}
++
+ static void
+ vince_cpu_clock_init(void)
+ {
