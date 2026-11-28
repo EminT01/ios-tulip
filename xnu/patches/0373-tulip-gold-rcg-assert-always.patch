@@ -1,0 +1,76 @@
+--- a/bsd/dev/tulip_sdhci.c
++++ b/bsd/dev/tulip_sdhci.c
+@@ -5495,6 +5495,42 @@
+ 				}
+ 			}
+ 		}
++		/*
++		 * TULIP 0373: keep the Gold RCG on the Gold PLL, with or without tuliposm.
++		 *
++		 * 0372 only called tulip_gold_rcg_assert() from the HB12 line, which is
++		 * inside the tuliposm=1 diagnostics, so on a normal boot it never ran
++		 * and TULIP MHZ still showed gold at 477-600 MHz. This path runs on
++		 * every eMMC read; check at most once a second, and only from 5 s after
++		 * the boost started (it starts when six cores are up, as above), so
++		 * the boost itself is never raced.
++		 */
++		{
++			extern int tulip_gold_rcg_assert(void);
++			extern volatile uint32_t tulip_cpu_stage[8];
++			static uint64_t ga_t0, ga_last;
++			static volatile int ga_busy;
++			uint64_t ga_now = mach_absolute_time();
++			unsigned int ga_ready = 0, ga_c;
++
++			if (ga_t0 == 0) {
++				for (ga_c = 0; ga_c < 8; ga_c++) {
++					if (tulip_cpu_stage[ga_c] & 0x40) {
++						ga_ready++;
++					}
++				}
++				if (ga_ready >= 6) {
++					ga_t0 = ga_now;
++				}
++			} else if (ga_now - ga_t0 > 5 * 19200000ULL &&
++			    ga_now - ga_last > 19200000ULL &&
++			    __sync_bool_compare_and_swap(&ga_busy, 0, 1)) {
++				ga_last = ga_now;
++				(void)tulip_gold_rcg_assert();
++				__sync_synchronize();
++				ga_busy = 0;
++			}
++		}
+ 		if (hb_ns >= hb_next_ns) {
+ 			hb_next_ns = hb_ns + 20000000000ULL;
+ 			printf("TULIP HB: up %llu s, sampler stage %d wakes %llu, eMMC reads %llu\n",
+--- a/iokit/Kernel/arm/SweetCPU.cpp
++++ b/iokit/Kernel/arm/SweetCPU.cpp
+@@ -676,6 +676,28 @@
+ 		return 0;
+ 	}
+ 
++	/*
++	 * TULIP 0373: never switch the mux onto a PLL that is not running. If the
++	 * reset that parked the RCG also took the PLL down, selecting it would
++	 * hang the cluster, so only restore when the PLL reports locked, output
++	 * enabled and a plausible L value.
++	 */
++	{
++		static int pll_warned;
++		uint32_t pm = tulip_clk_rd32(perf, APCS_PLL_MODE);
++		uint32_t pl = tulip_clk_rd32(perf, APCS_PLL_L_VAL) & 0xffu;
++		uint32_t need = APCS_PLL_BYPASSNL | APCS_PLL_RESET_N |
++		    APCS_PLL_OUTCTRL | APCS_PLL_LOCK_DET;
++
++		if ((pm & need) != need || pl < 0x30u) {
++			if (!pll_warned) {
++				pll_warned = 1;
++				IOLog("TULIP CLK: gold RCG %#x but PLL mode %#x L %#x, not restoring\n",
++				    now, pm, pl);
++			}
++			return -1;
++		}
++	}
+ 	IOLog("TULIP CLK: gold RCG drifted to %#x, restoring %#x\n", now, want_cfg);
+ 	if (tulip_rcg_switch(perf, want_cfg) != 0) {
+ 		IOLog("TULIP CLK: gold RCG restore timed out\n");
