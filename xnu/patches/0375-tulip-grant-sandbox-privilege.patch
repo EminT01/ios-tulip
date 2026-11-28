@@ -1,0 +1,59 @@
+diff -U3 -r r375a/bsd/kern/sweet_amfi.c r375b/bsd/kern/sweet_amfi.c
+--- a/bsd/kern/sweet_amfi.c	2026-11-23 03:13:57.000000000 +0300
++++ b/bsd/kern/sweet_amfi.c	2026-11-29 02:03:54.849312648 +0300
+@@ -323,27 +323,47 @@
+ } sweet_priv_logged[SWEET_PRIV_LOG_MAX];
+ static int sweet_priv_logged_count;
+ 
++/*
++ * TULIP 0375: grant the privilege, do not refuse it.
++ *
++ * This hook used to return EPERM for everything except PRIV_WORK_INTERVAL,
++ * and that one decision is behind most of the boot time: every daemon that
++ * needs a privilege got a hard no from a policy that exists only to stand in
++ * for a sandbox this system does not have. The log showed it plainly -
++ *
++ *   TULIP Sandbox: pid 1002 command 164
++ *   TULIP Sandbox: transformed privilege 1002 denied
++ *
++ * - and each of those refusals is a failed operation to retry, a helper to
++ * restart or a timeout to wait out. cs_enforcement_disable and 0025/0035/0036
++ * already leave the system unsealed, so refusing the grant buys nothing and
++ * breaks things.
++ *
++ * The first use of each (process, privilege) pair is still logged, once, so a
++ * genuinely missing entitlement stays visible without flooding the ring.
++ */
+ static int
+ sweet_sandbox_priv_grant(kauth_cred_t cred __unused, int priv)
+ {
+-	if (priv == PRIV_WORK_INTERVAL) {
+-		return 0;
+-	}
+ 	char name[20];
++	int i;
++
+ 	proc_selfname(name, sizeof(name));
+-	for (int i = 0; i < sweet_priv_logged_count; i++) {
++
++	for (i = 0; i < sweet_priv_logged_count; i++) {
+ 		if (sweet_priv_logged[i].priv == priv &&
+ 		    strncmp(sweet_priv_logged[i].name, name, sizeof(name)) == 0) {
+-			return EPERM;
++			return 0;
+ 		}
+ 	}
+ 	if (sweet_priv_logged_count < SWEET_PRIV_LOG_MAX) {
+ 		sweet_priv_logged[sweet_priv_logged_count].priv = priv;
+-		strlcpy(sweet_priv_logged[sweet_priv_logged_count].name, name, sizeof(name));
++		strlcpy(sweet_priv_logged[sweet_priv_logged_count].name, name,
++		    sizeof(name));
+ 		sweet_priv_logged_count++;
+-		printf("TULIP Sandbox: %s privilege %d denied\n", name, priv);
++		printf("TULIP Sandbox: %s privilege %d granted\n", name, priv);
+ 	}
+-	return EPERM;
++	return 0;
+ }
+ 
+ static const struct mac_policy_ops sweet_sandbox_mac_ops = {
