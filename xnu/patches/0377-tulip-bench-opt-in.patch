@@ -1,0 +1,31 @@
+--- a/bsd/dev/tulip_sdhci.c
++++ b/bsd/dev/tulip_sdhci.c
+@@ -5376,6 +5376,21 @@
+  * mapped safely.
+  */
+ static uint64_t tulip_bench_buf[64 * 1024];     /* 512 KiB */
++
++/* TULIP 0375: the HB18 benchmark burns CPU every heartbeat; opt in with tulipbench=1 */
++static int
++tulip_bench_on(void)
++{
++	static int on = -1;
++
++	if (on < 0) {
++		int v = 0;
++
++		on = (PE_parse_boot_argn("tulipbench", &v, sizeof(v)) && v) ? 1 : 0;
++	}
++	return on;
++}
++
+ static int tulip_bench_done;
+ 
+ static int
+@@ -5522,5 +5537,5 @@
+ 				 * "runs so far" tally rather than a one-shot flag.
+ 				 */
+-				if (tulip_bench_done < 1000000) {
++				if (tulip_bench_done < 1000000 && tulip_bench_on()) {
+ 					uint64_t t0, t1, t2, x = 1, sum = 0;
+ 					unsigned i, pass;

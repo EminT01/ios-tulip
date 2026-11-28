@@ -1,0 +1,42 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -7415,22 +7415,23 @@
+ 			}
+ #if defined(ARM64_BOARD_CONFIG_SWEET) || defined(ARM64_BOARD_CONFIG_VINCE)
+ 			/* SWEET runs every iOS binary this way: one short line per exec. */
+-			if (imgp->ip_argc > 1 && imgp->ip_startargv != NULL && imgp->ip_endargv > imgp->ip_startargv) {
+-				/* xpcproxy's argv names the launchd job it starts */
+-				char *a = imgp->ip_startargv;
+-				char *e = imgp->ip_endargv;
+-				int n = 0;
+-				while (a < e && *a != '\0' && n < 1) {
+-					a++;
+-				}
+-				if (a < e) {
+-					a++;
+-				}
+-				/* never read past the end of the argument strings: a page boundary there is a kernel data abort */
+-				printf("exec %s [%.*s]\n", p->p_name, (a < e) ? (int)MIN((long)60, (long)(e - a)) : 0, (a < e) ? a : "");
+-			} else {
+-				printf("exec %s\n", p->p_name);
+-			}
++			/*
++			 * TULIP 0378: the argv peek read the exec argument strings, which can be
++			 * unmapped by now (kernel data abort in ___doprnt, panic after carkitd).
++			 * Print the name only, and only with tulipexec=1.
++			 */
++			{
++				static int tulip_exec_log = -1;
++
++				if (tulip_exec_log < 0) {
++					int on = 0;
++
++					tulip_exec_log = (PE_parse_boot_argn("tulipexec", &on, sizeof(on)) && on) ? 1 : 0;
++				}
++				if (tulip_exec_log) {
++					printf("exec %s\n", p->p_name);
++				}
++			}
+ #else
+ 			printf("Allowing spawn of iOS binary %s since it has "
+ 			    "com.apple.private.security.no-sandbox entitlement or unentitled_ios_sim_launch "
