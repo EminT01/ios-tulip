@@ -1,0 +1,94 @@
+diff -U3 -r r371a/bsd/dev/tulip_sdhci.c r371b/bsd/dev/tulip_sdhci.c
+--- a/bsd/dev/tulip_sdhci.c	2026-11-28 23:37:00.208244378 +0300
++++ b/bsd/dev/tulip_sdhci.c	2026-11-28 23:39:55.656231741 +0300
+@@ -7109,7 +7109,16 @@
+ 		 * seconds late is still a complete log: the ring keeps every byte
+ 		 * and the flusher drains all of it on each wake.
+ 		 */
+-		(void)tsleep(&tulip_log_chan, PZERO, "tuliplog", 5 * hz);
++		/*
++		 * TULIP 0371: thirty seconds.
++		 *
++		 * 0367 already took this from one second to five. The ring is 4 MiB
++		 * and the flusher drains all of it on each wake, so nothing is lost
++		 * by waiting longer - the log just lands later. On a boot that is
++		 * competing with itself for the card, six times fewer write bursts
++		 * is six times less contention with the dyld_shared_cache reads.
++		 */
++		(void)tsleep(&tulip_log_chan, PZERO, "tuliplog", 30 * hz);
+ 
+ 		uint64_t total = os_atomic_load(&tulip_log_total, relaxed);
+ 		if (total == flushed) {
+diff -U3 -r r371a/bsd/vfs/vfs_syscalls.c r371b/bsd/vfs/vfs_syscalls.c
+--- a/bsd/vfs/vfs_syscalls.c	2026-11-23 03:14:04.000000000 +0300
++++ b/bsd/vfs/vfs_syscalls.c	2026-11-28 23:39:55.644362661 +0300
+@@ -4620,34 +4620,46 @@
+ 		}
+ 	}
+ 
++	char tulip_bp[128];
++	int tulip_bpm = 0;
+ 	{
+-		/* TULIP 0231: trace opens of early processes */
+-		static volatile int tulip_open_n;
+-		if (proc_getpid(p) <= 4 && tulip_open_n < 300) {
+-			char tb[96];
+-			size_t tl = 0;
+-			tb[0] = 0;
++		/*
++		 * TULIP 0371: one copy, only when someone is watching.
++		 *
++		 * 0231 copied the path into a 96 byte buffer on every single
++		 * openat() and printed the first 300 of them; 0291 copied the same
++		 * path again into a second buffer and strnstr'd it for
++		 * "BoundingPath". Booting opens dyld_shared_cache in 27 pieces plus
++		 * a few hundred libraries, so that is hundreds of kernel copies and
++		 * strnstr calls in the hottest syscall there is, to produce a trace
++		 * that only matters while the BoundingPath work is being debugged.
++		 *
++		 * Both traces now sit behind tulipopen=1 and share one copy. Without
++		 * the boot-arg the whole block is a single predictable branch, which
++		 * is what openat() should cost.
++		 */
++		static int tulip_open_trace = -1;
++
++		if (tulip_open_trace < 0) {
++			int on = 0;
++
++			tulip_open_trace =
++			    PE_parse_boot_argn("tulipopen", &on, sizeof(on)) && on;
++		}
++		if (tulip_open_trace) {
++			size_t bl = 0;
++
++			tulip_bp[0] = 0;
+ 			if (ndp->ni_segflg == UIO_SYSSPACE) {
+-				strlcpy(tb, CAST_DOWN(char *, ndp->ni_dirp), sizeof(tb));
++				strlcpy(tulip_bp, CAST_DOWN(char *, ndp->ni_dirp),
++				    sizeof(tulip_bp));
+ 			} else {
+-				(void)copyinstr(ndp->ni_dirp, tb, sizeof(tb), &tl);
++				(void)copyinstr(ndp->ni_dirp, tulip_bp,
++				    sizeof(tulip_bp), &bl);
+ 			}
+-			tulip_open_n++;
+-			printf("TULIP OPEN: pid %d fl 0x%x '%s'\n", proc_getpid(p), uflags, tb);
+-		}
+-	}
+-	char tulip_bp[128];
+-	int tulip_bpm = 0;
+-	{
+-		/* TULIP 0291: trace opens of the UIKit bounding path asset */
+-		size_t bl = 0;
+-		tulip_bp[0] = 0;
+-		if (ndp->ni_segflg == UIO_SYSSPACE) {
+-			strlcpy(tulip_bp, CAST_DOWN(char *, ndp->ni_dirp), sizeof(tulip_bp));
+-		} else {
+-			(void)copyinstr(ndp->ni_dirp, tulip_bp, sizeof(tulip_bp), &bl);
++			tulip_bpm = (strnstr(tulip_bp, "BoundingPath",
++			    sizeof(tulip_bp)) != NULL);
+ 		}
+-		tulip_bpm = (strnstr(tulip_bp, "BoundingPath", sizeof(tulip_bp)) != NULL);
+ 	}
+ 	error = vn_open_auth(ndp, &flags, vap, authvp);
+ 	if (tulip_bpm) {
