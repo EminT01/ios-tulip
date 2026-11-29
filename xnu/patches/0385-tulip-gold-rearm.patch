@@ -1,0 +1,83 @@
+--- a/iokit/Kernel/arm/SweetCPU.cpp
++++ b/iokit/Kernel/arm/SweetCPU.cpp
+@@ -500,29 +500,51 @@
+ 	return 0;
+ }
+ 
++/*
++ * TULIP 0379: the boost can run again.
++ *
++ * It used to latch a static "done" and ignore every later call. The boot log
++ * shows why that is not enough: the boost runs at 6/8 cores ready, and
++ * cpu 4 and cpu 7 are brought up by PSCI afterwards. CPU_ON of a Gold core
++ * resets the Gold PLL to the bootloader's L = 0x20, so TULIP MHZ reads
++ * 600/123/600/600 forty seconds later. tulip_gold_rcg_assert() refuses to
++ * put the mux back on a PLL that is back at L 0x20 (correctly), so the PLL
++ * has to be programmed again, which needs this flag cleared.
++ *
++ * tulip_gold_pll_cfg remembers the RCG config from before the first park
++ * (0x401, the Gold PLL source): on a second run the RCG is parked on GPLL0
++ * (cfg 0x1), and "restore what it was" would restore the park.
++ */
++static int tulip_gold_boost_done;
++static uint32_t tulip_gold_pll_cfg;
++
+ /* TULIP 0352: called from bsd/dev/tulip_sdhci.c (C), so C linkage */
+ extern "C" void
+ tulip_boost_gold_pll(void)
+ {
+-	static int done;
+ 	vm_offset_t pwr, perf, apm;
+ 	uint32_t orig_perf_cfg, orig_l, new_l, user_ctl, safe_cfg,
+ 	    target_cfg, timeout;
+ 
+-	if (done) {
++	if (tulip_gold_boost_done) {
+ 		return;
+ 	}
+-	done = 1;
++	tulip_gold_boost_done = 1;
+ 
+ 	pwr = ml_io_map(PWRCL_BASE_PA, 0x8000);
+ 	perf = ml_io_map(PERFCL_BASE_PA, 0x8000);
+ 	apm = ml_io_map(APCS_APM_PA, 0x1000);
+ 	if (pwr == 0 || perf == 0 || apm == 0) {
+ 		IOLog("TULIP CLK: gold boost: ml_io_map failed\n");
+ 		return;
+ 	}
+ 
+ 	orig_perf_cfg = tulip_clk_rd32(perf, APCS_CFG_RCGR);
++	if (tulip_gold_pll_cfg == 0) {
++		tulip_gold_pll_cfg = orig_perf_cfg;
++	} else {
++		orig_perf_cfg = tulip_gold_pll_cfg;
++	}
+ 	user_ctl = tulip_clk_rd32(perf, APCS_PLL_USER_CTL);
+ 	IOLog("TULIP CLK: S1 cfg %#x L %#x user %#x mode %#x\n",
+ 	    orig_perf_cfg, tulip_clk_rd32(perf, APCS_PLL_L_VAL), user_ctl,
+@@ -690,7 +712,24 @@
+ 				IOLog("TULIP CLK: gold RCG %#x but PLL mode %#x L %#x, not restoring\n",
+ 				    now, pm, pl);
+ 			}
+-			return -1;
++			/*
++			 * TULIP 0379: the PLL itself went back to the bootloader value (L 0x20)
++			 * after a late PSCI CPU_ON. Program it again rather than leave the
++			 * Gold cluster at 600 MHz; at most three times so a PLL that will
++			 * not stay up cannot turn this into a loop.
++			 */
++			{
++				static int rearms;
++
++				if (pl < 0x30u && rearms < 3) {
++					rearms++;
++					IOLog("TULIP CLK: gold PLL back at L %#x, boosting again (%d)\n", pl, rearms);
++					tulip_gold_boost_done = 0;
++					tulip_boost_gold_pll();
++					return 2;
++				}
++			}
++			return -1;
+ 		}
+ 	}
+ 	IOLog("TULIP CLK: gold RCG drifted to %#x, restoring %#x\n", now, want_cfg);
