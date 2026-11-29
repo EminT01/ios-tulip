@@ -1,0 +1,40 @@
+diff -U3 -r d377a/iokit/Kernel/arm/SweetFramebuffer.cpp d377b/iokit/Kernel/arm/SweetFramebuffer.cpp
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp	2026-11-27 21:14:36.398272933 +0300
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp	2026-11-29 03:11:07.525746530 +0300
+@@ -315,18 +315,30 @@
+ 			client->notify(SWEET_FB_NOTIFY_VSYNC, values, 6);
+ 		}
+ 	}
++	/*
++	 * TULIP 0377: blank once, not over seven vsyncs.
++	 *
++	 * While the panel is off this used to spread the fade over seven ticks,
++	 * rewriting every one of the 2.4 million shadow pixels each time - about
++	 * 17 million read/shift/write pairs through the write-combined panel
++	 * mapping - and, worse, it returned before the normal draw path on each of
++	 * those ticks. When SpringBoard sets the display off and on again during
++	 * bring-up (it does, more than once), the first frame after it comes back
++	 * waits the whole fade out.
++	 *
++	 * Black once, then sit idle. Nothing is visible while the panel is off, so
++	 * there is nothing for a gradual fade to show.
++	 */
+ 	if (fb->fPowerOff) {
+-		/* Fade out: halve every channel each vsync, then black, then idle. */
+ 		uint32_t step = fb->fFadeStep;
+-		if (step <= 6) {
+-			fb->fFadeStep = step + 1;
+-		}
++
+ 		IOLockUnlock(fb->fLock);
+-		if (step <= 6) {
++		if (step == 0) {
++			fb->fFadeStep = 1;
+ 			for (uint32_t y = 0; y < fb->fShadowH; y++) {
+ 				volatile uint32_t *row = (volatile uint32_t *)(fb->fPixels + (uint64_t)y * fb->fRowBytes);
+ 				for (uint32_t x = 0; x < fb->fShadowW; x++) {
+-					row[x] = step < 6 ? (row[x] >> 1) & 0x7f7f7f7f : 0;
++					row[x] = 0;
+ 				}
+ 			}
+ #if defined(ARM64_BOARD_CONFIG_VINCE)
