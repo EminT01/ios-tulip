@@ -1,0 +1,38 @@
+--- a/osfmk/kern/thread_act.c
++++ b/osfmk/kern/thread_act.c
+@@ -85,6 +85,26 @@
+ 
+ #include <security/mac_mach_internal.h>
+ #include <libkern/coreanalytics/coreanalytics.h>
++#include <pexpert/pexpert.h>
++
++/*
++ * TULIP 0390: the pid 1 thread-termination line (0221) fires on every thread
++ * launchd retires, so it repeats all boot long. Behind tulipexit=1 like the
++ * rest of the exit tracing.
++ */
++static boolean_t
++tulip_kill_trace_on(void)
++{
++	static int on = -1;
++
++	if (on < 0) {
++		int v = 0;
++
++		PE_parse_boot_argn("tulipexit", &v, sizeof(v));
++		on = v != 0;
++	}
++	return on != 0;
++}
+ 
+ static void act_abort(thread_t thread);
+ 
+@@ -215,7 +235,7 @@
+ {
+ 	kern_return_t           result = KERN_SUCCESS;
+ 
+-	if (task_pid(get_threadtask(thread)) == 1) {
++	if (task_pid(get_threadtask(thread)) == 1 && tulip_kill_trace_on()) {
+ 		printf("TULIP KILL: thread_terminate_internal on pid 1 thread, callers:");
+ 		{
+ 			void *bt[12] = { 0 };
