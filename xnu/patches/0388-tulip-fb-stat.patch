@@ -1,0 +1,121 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -410,10 +410,91 @@
+ 	}
+ }
+ 
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++/*
++ * TULIP 0388: boot-arg tulipfb_stat=1 measures where the display time goes,
++ * instead of guessing. Every 100 panel copies it logs how long present() (the
++ * layer copies) and flushPanel() (shadow -> panel) took against wall time, how
++ * many presents had CoreAnimation drawing straight into the panel surface (no
++ * layer copy at all) and what share of the shadow's rows actually changed
++ * since the previous copy: that last number is what a dirty-rect flush could
++ * save. Off by default; the row compare costs about as much as a flush.
++ */
++static int tulip_fb_stat_on = -1;
++static uint64_t tulip_fb_st_t0, tulip_fb_st_present, tulip_fb_st_flush, tulip_fb_st_frames;
++static uint64_t tulip_fb_st_rows, tulip_fb_st_changed, tulip_fb_st_self;
++static uint8_t *tulip_fb_st_prev;
++
++static bool
++tulip_fb_stat_enabled(void)
++{
++	if (tulip_fb_stat_on < 0) {
++		int v = 0;
++		PE_parse_boot_argn("tulipfb_stat", &v, sizeof(v));
++		tulip_fb_stat_on = v != 0;
++	}
++	return tulip_fb_stat_on != 0;
++}
++
++static void
++tulip_fb_stat_frame(AppleCLCD *fb, uint64_t t_begin, uint64_t t_flush0, uint64_t t_end)
++{
++	size_t rb = fb->fRowBytes;
++
++	if (tulip_fb_st_t0 == 0) {
++		tulip_fb_st_t0 = t_begin;
++	}
++	tulip_fb_st_present += t_flush0 - t_begin;
++	tulip_fb_st_flush += t_end - t_flush0;
++	tulip_fb_st_frames++;
++	if (tulip_fb_st_prev == NULL) {
++		tulip_fb_st_prev = (uint8_t *)IOMallocData((size_t)fb->fShadowH * rb);
++		if (tulip_fb_st_prev != NULL) {
++			bzero(tulip_fb_st_prev, (size_t)fb->fShadowH * rb);
++		}
++	}
++	if (tulip_fb_st_prev != NULL) {
++		for (uint32_t y = 0; y < fb->fShadowH; y++) {
++			uint8_t *sp = (uint8_t *)(fb->fPixels + (uint64_t)y * rb);
++			uint8_t *pp = tulip_fb_st_prev + (uint64_t)y * rb;
++			tulip_fb_st_rows++;
++			if (memcmp(sp, pp, rb) != 0) {
++				tulip_fb_st_changed++;
++				memcpy(pp, sp, rb);
++			}
++		}
++	}
++	if ((tulip_fb_st_frames % 100) == 0) {
++		uint64_t hz = gPEClockFrequencyInfo.timebase_frequency_hz;
++		uint64_t now = mach_absolute_time();
++		uint64_t el = now - tulip_fb_st_t0;
++		uint64_t busy = tulip_fb_st_present + tulip_fb_st_flush;
++
++		if (hz == 0) {
++			hz = 1;
++		}
++		if (el == 0) {
++			el = 1;
++		}
++		IOLog("TULIP FBSTAT: 100 copies in %llu ms: present %llu us, flush %llu us per copy, busy %llu%%, "
++		    "rows changed %llu%%, drawn into the panel surface %llu\n",
++		    el * 1000 / hz, tulip_fb_st_present * 10000 / hz, tulip_fb_st_flush * 10000 / hz,
++		    busy * 100 / el, tulip_fb_st_rows ? tulip_fb_st_changed * 100 / tulip_fb_st_rows : 0,
++		    tulip_fb_st_self);
++		tulip_fb_st_t0 = now;
++		tulip_fb_st_present = tulip_fb_st_flush = 0;
++		tulip_fb_st_rows = tulip_fb_st_changed = tulip_fb_st_self = 0;
++	}
++}
++#endif
++
+ void
+ AppleCLCD::present(const uint8_t *rec)
+ {
+ 	uint32_t mask = get32(rec, 0x104);
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++	uint64_t stat_begin = mach_absolute_time();
++#endif
+ 
+ 
+ 	if (!fConsolePaused) {
+@@ -446,6 +527,11 @@
+ 			    get32(a, 12), dx, dy, w, h);
+ 		}
+ 		if (s == NULL || s == fSurface) {
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++			if (s != NULL) {
++				tulip_fb_st_self++;
++			}
++#endif
+ 			OSSafeReleaseNULL(s);
+ 			continue;
+ 		}
+@@ -503,7 +589,13 @@
+ 	}
+ #if defined(ARM64_BOARD_CONFIG_VINCE)
+ 	if (fPanelBpp == 3) {
+-		flushPanel();
++		if (tulip_fb_stat_enabled()) {
++			uint64_t stat_flush = mach_absolute_time();
++			flushPanel();
++			tulip_fb_stat_frame(this, stat_begin, stat_flush, mach_absolute_time());
++		} else {
++			flushPanel();
++		}
+ 	}
+ #endif
+ }
