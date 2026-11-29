@@ -1,0 +1,91 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -127,5 +127,7 @@
+ 	bool          fScaled;
+ 	uint32_t      fShadowW, fShadowH, fOutW, fBarX;
++	/* TULIP 0386: tulipfb_top=N leaves N black panel rows above the picture (clock and battery sit under the corner radius) */
++	uint32_t      fTop;
+ 	uint16_t     *fXMap, *fYMap;
+ 	void flushPanel(void);
+ 
+@@ -219,5 +221,12 @@
+ 		/* Fit the height, keep the aspect; the width rounded to a multiple of 8 so the bars are whole words. */
+-		uint32_t outW = ((fLogicalW * fHeight + fLogicalH / 2) / fLogicalH + 4) & ~7u;
++		int top = 0;
++		PE_parse_boot_argn("tulipfb_top", &top, sizeof(top));
++		if (top < 0 || top > (int)(fHeight / 4)) {
++			top = 0;
++		}
++		fTop = (uint32_t)top;
++		uint32_t fitH = fHeight - fTop;
++		uint32_t outW = ((fLogicalW * fitH + fLogicalH / 2) / fLogicalH + 4) & ~7u;
+ 		int fill = 0;
+ 		PE_parse_boot_argn("vincefb_fill", &fill, sizeof(fill));
+ 		if (outW > fWidth || fill) {
+@@ -236,8 +244,8 @@
+ 			for (uint32_t x = 0; x < outW; x++) {
+ 				fXMap[x] = (uint16_t)(((2 * x + 1) * fLogicalW) / (2 * outW));
+ 			}
+-			for (uint32_t y = 0; y < fHeight; y++) {
+-				fYMap[y] = (uint16_t)(((2 * y + 1) * fLogicalH) / (2 * fHeight));
++			for (uint32_t y = 0; y < fitH; y++) {
++				fYMap[y] = (uint16_t)(((2 * y + 1) * fLogicalH) / (2 * fitH));
+ 			}
+ 			fScaled = true;
+ 			fOutW = outW;
+@@ -503,7 +511,13 @@
+ 		uint32_t barBytes = fBarX * 3, endBytes = (fBarX + fOutW) * 3;
+ 		for (uint32_t y = 0; y < fHeight; y++) {
+-			const uint32_t *s = (const uint32_t *)(fPixels + (uint64_t)fYMap[y] * fRowBytes);
++			const uint32_t *s = (const uint32_t *)(fPixels + (uint64_t)fYMap[y >= fTop ? y - fTop : 0] * fRowBytes);
+ 			volatile uint32_t *row = (volatile uint32_t *)(fPanel + (uint64_t)y * fPanelRowBytes);
++			if (y < fTop) {
++				for (uint32_t i = 0; i < fWidth * 3 / 4; i++) {
++					row[i] = 0;
++				}
++				continue;
++			}
+ 			for (uint32_t i = 0; i < barBytes / 4; i++) {
+ 				row[i] = 0;
+ 			}
+--- a/iokit/Kernel/arm/hid/SweetHID.cpp
++++ b/iokit/Kernel/arm/hid/SweetHID.cpp
+@@ -452,17 +452,22 @@
+ 	if (!native && !crop) {
+ 		/* SweetFramebuffer.cpp shows 1125x2436 scaled into 1000x2160 at column 40: undo exactly that */
+-		int outW = ((1125 * SWEET_TOUCH_PANEL_H + 2436 / 2) / 2436 + 4) & ~7;
++		int top = 0;
++		PE_parse_boot_argn("tulipfb_top", &top, sizeof(top));
++		if (top < 0 || top > SWEET_TOUCH_PANEL_H / 4) {
++			top = 0;
++		}
++		int outW = ((1125 * (SWEET_TOUCH_PANEL_H - top) + 2436 / 2) / 2436 + 4) & ~7;
+ 		int fill = 0;
+ 		PE_parse_boot_argn("vincefb_fill", &fill, sizeof(fill));
+ 		if (fill) {
+ 			outW = 1080;
+ 		}
+ 		fMinX = (1080 - outW) / 2;
+ 		fMaxX = fMinX + outW - 1;
+ 		fOffX = -fMinX;
+ 		fLogicalW = outW;
+-		fOffY = 0;
+-		fLogicalH = SWEET_TOUCH_PANEL_H;
++		fOffY = -top;
++		fLogicalH = SWEET_TOUCH_PANEL_H - top;
+ 	}
+ #endif
+ 	/* The digitizer covers the main display (backboardd maps it 1:1). */
+@@ -483,7 +487,11 @@
+ 		return;
+ 	}
+ 	x = x < fMinX ? fMinX : (x > fMaxX ? fMaxX : x);
+-	y = y < 0 ? 0 : (y > SWEET_TOUCH_PANEL_H - 1 ? SWEET_TOUCH_PANEL_H - 1 : y);
++	{
++		int ymin = fOffY < 0 ? -fOffY : 0;
++
++		y = y < ymin ? ymin : (y > SWEET_TOUCH_PANEL_H - 1 ? SWEET_TOUCH_PANEL_H - 1 : y);
++	}
+ 
+ 	IOLockLock(fLock);
+ 	bool was = fDown[finger];
