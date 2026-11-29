@@ -1,0 +1,63 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -35,6 +35,7 @@
+  * the first swap on (it still reaches the persistent log; panics draw).
+  */
+ #include "SweetSurface.h"
++#include <IOKit/IODeviceTreeSupport.h>
+ 
+ extern "C" int sweet_console_muted;     /* osfmk/console/serial_console.c */
+ 
+@@ -116,6 +117,7 @@
+ 	uint32_t      fFlushTicks;    /* vsync ticks between panel copies */
+ 	bool          fPowerOff;      /* RequestPowerChange(0) */
+ 	uint32_t      fFadeStep;      /* fade-out steps done while off */
++	uint32_t      fDotPitch;      /* ppi reported to userland: 458 = @3x, 326 = @2x */
+ 	/* VINCE 24-bpp panel: fPixels/fRowBytes are the 32-bpp shadow, these the real panel memory */
+ 	uint32_t      fPanelBpp;
+ 	uintptr_t     fPanel;
+@@ -207,6 +209,35 @@
+ 		fLogicalW = SWEET_FB_LOGICAL_W;
+ 		fLogicalH = SWEET_FB_LOGICAL_H;
+ 	}
++	/*
++	 * TULIP 0387: boot-arg tulipfb_scale=2 presents the iPhone X display as
++	 * 375x812 points @2x (750x1624) instead of @3x (1125x2436): the same
++	 * layout and aspect, but CoreAnimation's CPU renderer, the layer copies
++	 * and the shadow buffer handle 55% fewer pixels. userland learns the
++	 * size from the canvas-width/-height of this nub, the scale from the
++	 * /chosen display-scale and the dot pitch; all are written as 4-byte data
++	 * like the device tree's own. Touch is normalised, so it needs nothing.
++	 */
++	fDotPitch = SWEET_FB_DOT_PITCH;
++	int tscale = 3;
++	PE_parse_boot_argn("tulipfb_scale", &tscale, sizeof(tscale));
++	if (tscale == 2 && !native && fLogicalW == SWEET_FB_LOGICAL_W && fLogicalH == SWEET_FB_LOGICAL_H) {
++		uint32_t v;
++		fLogicalW = SWEET_FB_LOGICAL_W * 2 / 3;
++		fLogicalH = SWEET_FB_LOGICAL_H * 2 / 3;
++		fDotPitch = 326;
++		v = fLogicalW;
++		provider->setProperty("canvas-width", &v, sizeof(v));
++		v = fLogicalH;
++		provider->setProperty("canvas-height", &v, sizeof(v));
++		IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
++		if (chosen != NULL) {
++			v = 2;
++			chosen->setProperty("display-scale", &v, sizeof(v));
++			chosen->release();
++		}
++		IOLog("TULIP FB: presenting %ux%u @2x (tulipfb_scale=2)\n", fLogicalW, fLogicalH);
++	}
+ 	fOffX = (int32_t)(fLogicalW - fWidth) / 2;
+ 	fOffY = (int32_t)(fLogicalH - fHeight) / 2;
+ 	fShadowW = fWidth;
+@@ -675,7 +706,7 @@
+ 		outCount = 1;
+ 		break;
+ 	case kSweetFBGetDotPitch:
+-		out[0] = SWEET_FB_DOT_PITCH;
++		out[0] = fFB->fDotPitch;
+ 		outCount = 1;
+ 		break;
+ 	case kSweetFBNotifications:
