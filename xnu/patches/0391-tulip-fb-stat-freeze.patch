@@ -1,0 +1,74 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -424,6 +424,17 @@
+ static uint64_t tulip_fb_st_t0, tulip_fb_st_present, tulip_fb_st_flush, tulip_fb_st_frames;
+ static uint64_t tulip_fb_st_rows, tulip_fb_st_changed, tulip_fb_st_self;
+ static uint8_t *tulip_fb_st_prev;
++/*
++ * TULIP 0391: tulipfb_stat=2. With the UI up the next frame repaints the
++ * console text within 33 ms, so the FBSTAT line is never readable. Mode 2
++ * reports every 30 copies, and after the third report stops copying frames to
++ * the panel and prints the three lines again: they stay on the frozen screen
++ * for the photo. Reboot afterwards.
++ */
++static int tulip_fb_st_mode;
++static int tulip_fb_st_reports;
++static int tulip_fb_freeze;
++static char tulip_fb_st_lines[3][176];
+ 
+ static bool
+ tulip_fb_stat_enabled(void)
+@@ -432,6 +443,7 @@
+ 		int v = 0;
+ 		PE_parse_boot_argn("tulipfb_stat", &v, sizeof(v));
+ 		tulip_fb_stat_on = v != 0;
++		tulip_fb_st_mode = v;
+ 	}
+ 	return tulip_fb_stat_on != 0;
+ }
+@@ -464,7 +476,7 @@
+ 			}
+ 		}
+ 	}
+-	if ((tulip_fb_st_frames % 100) == 0) {
++	if ((tulip_fb_st_frames % (tulip_fb_st_mode == 2 ? 30 : 100)) == 0) {
+ 		uint64_t hz = gPEClockFrequencyInfo.timebase_frequency_hz;
+ 		uint64_t now = mach_absolute_time();
+ 		uint64_t el = now - tulip_fb_st_t0;
+@@ -476,11 +488,23 @@
+ 		if (el == 0) {
+ 			el = 1;
+ 		}
+-		IOLog("TULIP FBSTAT: 100 copies in %llu ms: present %llu us, flush %llu us per copy, busy %llu%%, "
+-		    "rows changed %llu%%, drawn into the panel surface %llu\n",
+-		    el * 1000 / hz, tulip_fb_st_present * 10000 / hz, tulip_fb_st_flush * 10000 / hz,
++		uint64_t n = tulip_fb_st_mode == 2 ? 30 : 100;
++		char line[176];
++
++		snprintf(line, sizeof(line), "FBSTAT %llu copies %llu ms: present %llu us flush %llu us busy %llu%% rows %llu%% self %llu",
++		    n, el * 1000 / hz, tulip_fb_st_present * 1000000 / n / hz, tulip_fb_st_flush * 1000000 / n / hz,
+ 		    busy * 100 / el, tulip_fb_st_rows ? tulip_fb_st_changed * 100 / tulip_fb_st_rows : 0,
+ 		    tulip_fb_st_self);
++		IOLog("TULIP %s\n", line);
++		if (tulip_fb_st_mode == 2) {
++			strlcpy(tulip_fb_st_lines[tulip_fb_st_reports % 3], line, sizeof(tulip_fb_st_lines[0]));
++			if (++tulip_fb_st_reports == 3) {
++				tulip_fb_freeze = 1;
++				for (int i = 0; i < 3; i++) {
++					IOLog("TULIP %s\n", tulip_fb_st_lines[i]);
++				}
++			}
++		}
+ 		tulip_fb_st_t0 = now;
+ 		tulip_fb_st_present = tulip_fb_st_flush = 0;
+ 		tulip_fb_st_rows = tulip_fb_st_changed = tulip_fb_st_self = 0;
+@@ -589,6 +613,9 @@
+ 	}
+ #if defined(ARM64_BOARD_CONFIG_VINCE)
+ 	if (fPanelBpp == 3) {
++		if (tulip_fb_freeze) {
++			return;
++		}
+ 		if (tulip_fb_stat_enabled()) {
+ 			uint64_t stat_flush = mach_absolute_time();
+ 			flushPanel();
