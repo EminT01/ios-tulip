@@ -1,0 +1,52 @@
+--- a/iokit/Kernel/arm/SweetCPU.cpp
++++ b/iokit/Kernel/arm/SweetCPU.cpp
+@@ -504,6 +504,29 @@
+ static int tulip_gold_boost_done;
+ static uint32_t tulip_gold_pll_cfg;
+ 
++/*
++ * TULIP 0389: the Gold PLL boost is opt-in again, boot-arg tulipgold=1.
++ *
++ * The boot log shows the Gold cores idle for 60-75% of the boot (HB11), so
++ * their clock is not what the boot waits for, and a late PSCI CPU_ON puts the
++ * PLL back to the bootloader's 600 MHz anyway. Without the arg neither
++ * tulip_boost_gold_pll() nor tulip_gold_rcg_assert() touches the PLL or the
++ * RCG, whichever call site (0350, 0361, 0369, 0373) reaches them.
++ */
++static bool
++tulip_gold_enabled(void)
++{
++	static int on = -1;
++
++	if (on < 0) {
++		int v = 0;
++
++		PE_parse_boot_argn("tulipgold", &v, sizeof(v));
++		on = v != 0;
++	}
++	return on != 0;
++}
++
+ /* TULIP 0352: called from bsd/dev/tulip_sdhci.c (C), so C linkage */
+ extern "C" void
+ tulip_boost_gold_pll(void)
+@@ -512,6 +535,9 @@
+ 	uint32_t orig_perf_cfg, orig_l, new_l, user_ctl, safe_cfg,
+ 	    target_cfg, timeout;
+ 
++	if (!tulip_gold_enabled()) {
++		return;
++	}
+ 	if (tulip_gold_boost_done) {
+ 		return;
+ 	}
+@@ -645,6 +671,9 @@
+ 	static uint32_t want_cfg;
+ 	uint32_t now;
+ 
++	if (!tulip_gold_enabled()) {
++		return 0;
++	}
+ 	if (perf == 0) {
+ 		vm_offset_t p = ml_io_map(PERFCL_BASE_PA, 0x8000);
+ 
