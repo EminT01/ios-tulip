@@ -1,0 +1,61 @@
+--- a/iokit/Kernel/arm/SweetKeyStore.cpp
++++ b/iokit/Kernel/arm/SweetKeyStore.cpp
+@@ -15,6 +15,7 @@
+  * with kIOReturnUnsupported.
+  */
+ #include <pexpert/arm64/board_config.h>
++#include <pexpert/pexpert.h>	/* TULIP 0394: PE_parse_boot_argn */
+ 
+ #if defined(SWEET) || defined(ARM64_BOARD_CONFIG_VINCE)
+ #include <IOKit/IOService.h>
+@@ -76,10 +77,32 @@
+ 	}
+ 	setProperty(kIOUserClientClassKey, "AppleKeyStoreUserClient");
+ 	registerService();
+-	IOLog("TULIP AKS: AppleKeyStore registered (no passcode, unlocked)\n");
++	if (sweet_aks_logging()) {
++		IOLog("TULIP AKS: AppleKeyStore registered (no passcode, unlocked)\n");
++	}
+ 	return true;
+ }
+ 
++/*
++ * TULIP 0394: AppleKeyStore is on the hot path of every keychain and data
++ * protection call, and its two IOLog() lines printed per selector filled the
++ * console during boot. The log is now behind boot-arg akslog=1; without it
++ * the service stays silent. Same pattern as 0258 sweetiolog / 0365 logs-off.
++ */
++static bool
++sweet_aks_logging(void)
++{
++	static int parsed;
++	static bool on;
++	uint32_t v = 0;
++
++	if (!parsed) {
++		on = PE_parse_boot_argn("akslog", &v, sizeof(v)) && v != 0;
++		parsed = 1;
++	}
++	return on;
++}
++
+ class AppleKeyStoreUserClient : public IOUserClient {
+ 	OSDeclareDefaultStructors(AppleKeyStoreUserClient);
+ 
+@@ -300,10 +323,12 @@
+ 		break;
+ 	}
+ 
+-	char name[32];
+-	proc_selfname(name, sizeof(name));
+-	IOLog("TULIP AKS: %s sel %u arg0 %llu in %u/%u out %u/%u -> 0x%x\n", name, selector,
+-	    arg0, in_scalars, in_struct, out_scalars, out_struct, ret);
++	if (sweet_aks_logging()) {
++		char name[32];
++		proc_selfname(name, sizeof(name));
++		IOLog("TULIP AKS: %s sel %u arg0 %llu in %u/%u out %u/%u -> 0x%x\n", name,
++		    selector, arg0, in_scalars, in_struct, out_scalars, out_struct, ret);
++	}
+ 	return ret;
+ }
+ #endif /* SWEET */
