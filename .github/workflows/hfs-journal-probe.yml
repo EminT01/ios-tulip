@@ -1,6 +1,10 @@
 name: hfs-journal-probe
 on:
   workflow_dispatch:
+    inputs:
+      size_mb:
+        description: RAM disk size in MiB
+        default: "4096"
 permissions:
   contents: read
 jobs:
@@ -8,27 +12,18 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 25
     steps:
-      - name: newfs_hfs availability
-        run: |
-          which newfs_hfs
-          newfs_hfs 2>&1 | head -3 || true
-
-      - name: Format a journalled 16 GiB volume with newfs_hfs and dump it
+      - name: Format a journalled HFS+ volume with newfs_hfs
         run: |
           set -eux
-          # newfs_hfs needs a block device. hdiutil attach -nomount on a raw
-          # disk image gives us /dev/diskN with no filesystem, which is exactly
-          # what mkiosroot's "truncate + mkfs.hfsplus" stands in for.
-          rm -f /tmp/ref.dmg /tmp/ref.img
-          # 16 GiB raw read-write image with no filesystem inside
-          hdiutil create -size 16g -fs none -volname ref -format UDRW /tmp/ref.dmg
-          DEV=$(hdiutil attach -nomount /tmp/ref.dmg 2>/dev/null | awk '{print $1}' | grep '^/dev/disk' | head -1)
-          [ -n "$DEV" ] || { echo "no device"; exit 1; }
-          echo "DEV=$DEV"
-          diskutil info "$DEV" | head -20 || true
-          sudo newfs_hfs -v iOSRoot -s -b 4096 -J "$DEV"
-          # write the formatted volume out as a plain image
-          dd if="$DEV" of=/tmp/ref.img bs=1m count=64
+          SZ=${{ inputs.size_mb }}
+          SECTORS=$(( SZ * 1024 * 1024 / 512 ))
+          DEV=$(hdid -nomount ram://$SECTORS)
+          echo "DEV=$DEV  sectors=$SECTORS"
+          diskutil list "$DEV" || true
+          newfs_hfs -v iOSRoot -s -b 4096 -J "$DEV"
+          echo "=== after newfs, volume info:"
+          diskutil info "$DEV" | head -25 || true
+          dd if="$DEV" of=/tmp/ref.img bs=1m count=$(( SZ / 2 ))
           hdiutil detach "$DEV" -force || true
           ls -la /tmp/ref.img
 
@@ -49,12 +44,13 @@ jobs:
               off=struct.unpack('>Q', jib[32:40])[0]
               size=struct.unpack('>Q', jib[40:48])[0]
               blksz=struct.unpack('>I', jib[48:52])[0]
-              print("JIB flags=0x%x offset=%d size=%d (%.2f MiB) blkSize=%d" % (flags,off,size,size/2**20,blksz))
+              print("JIB flags=0x%x (inFS=%d needInit=%d) offset=%d size=%d (%.2f MiB) blkSize=%d"
+                    % (flags, flags&1, (flags>>2)&1, off, size, size/2**20, blksz))
               print("JIB hex:", jib[:128].hex())
           f.close()
           EOF
 
-      - name: Upload the raw reference image head (first 64 MiB)
+      - name: Upload reference image head
         uses: actions/upload-artifact@v4
         with:
           name: ref-head
