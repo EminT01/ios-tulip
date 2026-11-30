@@ -21,7 +21,7 @@ jobs:
           # what mkiosroot's "truncate + mkfs.hfsplus" stands in for.
           rm -f /tmp/ref.dmg /tmp/ref.img
           # 16 GiB raw read-write image with no filesystem inside
-          hdiutil create -size 16g -fs none -volname ref -type UDRW /tmp/ref.dmg
+          hdiutil create -size 16g -fs none -volname ref -format UDRW /tmp/ref.dmg
           DEV=$(hdiutil attach -nomount /tmp/ref.dmg 2>/dev/null | awk '{print $1}' | grep '^/dev/disk' | head -1)
           [ -n "$DEV" ] || { echo "no device"; exit 1; }
           echo "DEV=$DEV"
