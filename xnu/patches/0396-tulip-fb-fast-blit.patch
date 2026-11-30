@@ -1,0 +1,93 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -120,6 +120,8 @@
+ 	uint32_t      fDotPitch;      /* ppi reported to userland: 458 = @3x, 326 = @2x */
+ 	/* VINCE 24-bpp panel: fPixels/fRowBytes are the 32-bpp shadow, these the real panel memory */
+ 	uint32_t      fPanelBpp;
++	/* TULIP 0396: bytes per pixel of the real panel (3 = 24 bpp, 4 = 32 bpp) */
++	uint32_t      fPanelBytes;
+ 	uintptr_t     fPanel;
+ 	uint32_t      fPanelRowBytes;
+ 	IOMemoryMap  *fPanelMap;
+@@ -182,6 +184,7 @@
+ 	fHeight = (uint32_t)video.v_height;
+ 	fRowBytes = (uint32_t)video.v_rowBytes;
+ 	fPanelBpp = 4;
++	fPanelBytes = 4;
+ #if defined(ARM64_BOARD_CONFIG_VINCE)
+ 	/*
+ 	 * VINCE: LK's continuous-splash buffer is 24 bpp (bytes B, G, R; 1080x2160, stride 3240). The iOS side only
+@@ -197,6 +200,31 @@
+ 		fPanelRowBytes = fRowBytes;
+ 		fRowBytes = fWidth * 4;
+ 		fPanelBpp = 3;
++		fPanelBytes = 3;
++	}
++	/*
++	 * TULIP 0396: on tulip LK hands over a 32-bpp splash (1080x2280, stride
++	 * 4320), so the 24-bpp branch above never runs and the shadow + flushPanel
++	 * path is dead. tulipfb_shadow=1 puts a 32-bpp shadow in front of a 32-bpp
++	 * panel; the copy in flushPanel then has no alpha to drop. This is what
++	 * makes the UI fast: render in RAM, one straight blit per present.
++	 */
++	{
++		int shadow32 = 0;
++
++		PE_parse_boot_argn("tulipfb_shadow", &shadow32, sizeof(shadow32));
++		if (shadow32 && fPhys != 0 && fRowBytes >= fWidth * 4) {
++			IOMemoryDescriptor *pm = IOMemoryDescriptor::withPhysicalAddress(fPhys,
++			    round_page((uint64_t)fRowBytes * fHeight), kIODirectionInOut);
++			fPanelMap = pm != NULL ? pm->map(kIOMapWriteCombineCache) : NULL;
++			OSSafeReleaseNULL(pm);
++			fPanel = fPanelMap != NULL ? (uintptr_t)fPanelMap->getVirtualAddress() : 0;
++			if (fPanel != 0) {
++				fPanelRowBytes = fRowBytes;
++				fPanelBpp = 3;      /* shadowed: present goes through flushPanel() */
++				fPanelBytes = 4;
++			}
++		}
+ 	}
+ #endif
+ 	if (fPhys == 0 || fWidth == 0 || fHeight == 0 || fRowBytes < fWidth * 4) {
+@@ -291,7 +319,15 @@
+ 	fLock = IOLockAlloc();
+ 	fClients = OSArray::withCapacity(4);
+ #endif
+-	fSurface = sweet_surface_create_physical(fPhys, fWidth, fHeight, fRowBytes, SWEET_FB_FORMAT_BGRA);
++	/*
++	 * TULIP 0396: only fall back to the intimate physical mapping when there is
++	 * no shadow. With a shadow (fPanelBpp == 3) fSurface already holds a private
++	 * buffer; overwriting it here pointed fPixels back at the panel and made
++	 * flushPanel() copy panel -> panel, a no-op that still cost 21 ms a frame.
++	 */
++	if (fSurface == NULL) {
++		fSurface = sweet_surface_create_physical(fPhys, fWidth, fHeight, fRowBytes, SWEET_FB_FORMAT_BGRA);
++	}
+ 	fPixels = fSurface != NULL ? fSurface->kernelAddress() : 0;
+ 	fWorkLoop = IOWorkLoop::workLoop();
+ 	if (fLock == NULL || fClients == NULL || fPixels == 0 || fWorkLoop == NULL) {
+@@ -562,6 +598,24 @@
+ void
+ AppleCLCD::flushPanel(void)
+ {
++	/*
++	 * TULIP 0396: 32-bpp panel behind a 32-bpp shadow - the common tulip case.
++	 *
++	 * Nothing is converted here: one straight row copy per scanline. The old
++	 * code wrote every pixel through a `volatile` pointer and packed 4 pixels
++	 * into 3 words to drop alpha, which cost ~21 ms a frame (FBSTAT) and was
++	 * the UI's real slowness. The stores must not be `volatile` or the
++	 * compiler cannot vectorise them; a DSB after the loop is what orders
++	 * them against the write-combining buffer.
++	 */
++	if (fPanelBytes == 4 && !fScaled) {
++		for (uint32_t y = 0; y < fHeight; y++) {
++			memcpy((void *)(fPanel + (uint64_t)y * fPanelRowBytes),
++			    (const void *)(fPixels + (uint64_t)y * fRowBytes), (size_t)fWidth * 4);
++		}
++		__builtin_arm_dmb(15);      /* DSB: push the write-combining buffer out */
++		return;
++	}
+ 	if (fScaled) {
+ 		/* nearest sample of the logical display per panel pixel; bars rewritten each time (240 bytes a row) */
+ 		uint32_t barBytes = fBarX * 3, endBytes = (fBarX + fOutW) * 3;
