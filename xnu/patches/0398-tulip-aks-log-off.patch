@@ -4,26 +4,21 @@
   * with kIOReturnUnsupported.
   */
  #include <pexpert/arm64/board_config.h>
-+#include <pexpert/pexpert.h>	/* TULIP 0394: PE_parse_boot_argn */
++#include <pexpert/pexpert.h>
  
  #if defined(SWEET) || defined(ARM64_BOARD_CONFIG_VINCE)
  #include <IOKit/IOService.h>
-@@ -76,10 +77,32 @@
- 	}
- 	setProperty(kIOUserClientClassKey, "AppleKeyStoreUserClient");
- 	registerService();
--	IOLog("TULIP AKS: AppleKeyStore registered (no passcode, unlocked)\n");
-+	if (sweet_aks_logging()) {
-+		IOLog("TULIP AKS: AppleKeyStore registered (no passcode, unlocked)\n");
-+	}
- 	return true;
- }
+@@ -25,6 +26,28 @@
+ #include <libkern/c++/OSString.h>
+ #include <sys/proc.h>
  
 +/*
-+ * TULIP 0394: AppleKeyStore is on the hot path of every keychain and data
-+ * protection call, and its two IOLog() lines printed per selector filled the
-+ * console during boot. The log is now behind boot-arg akslog=1; without it
-+ * the service stays silent. Same pattern as 0258 sweetiolog / 0365 logs-off.
++ * TULIP 0398: AppleKeyStore is on the hot path of every keychain and data
++ * protection call; its two IOLog() lines per selector (register + every
++ * externalMethod) filled the console during boot and buried the interesting
++ * lines. Both sit behind boot-arg akslog=1, the same pattern 0258 sweetiolog
++ * and 0365 logs-off use. The definition has to precede AppleKeyStore::start(),
++ * which is the first caller.
 + */
 +static bool
 +sweet_aks_logging(void)
@@ -39,10 +34,21 @@
 +	return on;
 +}
 +
- class AppleKeyStoreUserClient : public IOUserClient {
- 	OSDeclareDefaultStructors(AppleKeyStoreUserClient);
+ /* libaks selectors (AppleKeyStore.framework, iOS 16.7). */
+ enum {
+ 	kAKSOpen             = 0,
+@@ -76,7 +99,9 @@
+ 	}
+ 	setProperty(kIOUserClientClassKey, "AppleKeyStoreUserClient");
+ 	registerService();
+-	IOLog("TULIP AKS: AppleKeyStore registered (no passcode, unlocked)\n");
++	if (sweet_aks_logging()) {
++		IOLog("TULIP AKS: AppleKeyStore registered (no passcode, unlocked)\n");
++	}
+ 	return true;
+ }
  
-@@ -300,10 +323,12 @@
+@@ -300,10 +325,12 @@
  		break;
  	}
  
