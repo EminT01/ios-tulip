@@ -1,0 +1,89 @@
+name: hfs-journal-probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - name: newfs_hfs availability
+        run: |
+          which newfs_hfs || true
+          newfs_hfs 2>&1 | head -3 || true
+          echo "--- mkfs.hfs version:"
+          mkfs.hfs 2>&1 | head -3 || true
+
+      - name: Build a 16 GiB journaled HFS+ image with newfs_hfs
+        run: |
+          set -x
+          truncate -s 16G /tmp/ref.img
+          sudo newfs_hfs -v iOSRoot -s -b 4096 -J /tmp/ref.img
+          echo "=== volume header:"
+          xxd -s 1024 -l 128 /tmp/ref.img
+          python3 - <<'EOF'
+          import struct
+          f=open('/tmp/ref.img','rb')
+          f.seek(1024); vh=f.read(512)
+          attrs=struct.unpack('>I', vh[4:8])[0]
+          jinfo=struct.unpack('>I', vh[12:16])[0]
+          bs=struct.unpack('>I', vh[40:44])[0]
+          tot=struct.unpack('>I', vh[44:48])[0]
+          print("attrs=0x%08x journaled=%s jinfo=%d bs=%d tot=%d" % (attrs,'YES' if attrs&8 else 'NO',jinfo,bs,tot))
+          if jinfo:
+              f.seek(jinfo*bs); jib=f.read(512)
+              flags=struct.unpack('>I', jib[0:4])[0]
+              off=struct.unpack('>Q', jib[32:40])[0]
+              size=struct.unpack('>Q', jib[40:48])[0]
+              blksz=struct.unpack('>I', jib[48:52])[0]
+              print("JIB flags=0x%x offset=%d size=%d (%.2f MiB) blkSize=%d" % (flags,off,size,size/2**20,blksz))
+              print("JIB hex:", jib[:128].hex())
+              print("JOURNAL BLOCKS: %d .. %d" % (off//bs, (off+size)//bs))
+              f.seek(off); jh=f.read(4096)
+              print("journal header hex[:64]:", jh[:64].hex())
+          f.close()
+          EOF
+
+      - name: Verify fsck is happy
+        run: |
+          sudo fsck_hfs -fn /tmp/ref.img 2>&1 | tail -8 || true
+
+      - name: Extract the journal region as a patch artifact
+        run: |
+          python3 - <<'EOF'
+          import struct, os, json
+          src='/tmp/ref.img'
+          f=open(src,'rb')
+          f.seek(1024); vh=f.read(512)
+          jinfo=struct.unpack('>I', vh[12:16])[0]
+          bs=struct.unpack('>I', vh[40:44])[0]
+          f.seek(jinfo*bs); jib=f.read(512)
+          off=struct.unpack('>Q', jib[32:40])[0]
+          size=struct.unpack('>Q', jib[40:48])[0]
+          regions=[]
+          regions.append((1024, 512, 'vhdr'))
+          regions.append((jinfo*bs, 512, 'jib'))
+          regions.append((off, size, 'journal'))
+          blob=bytearray(); off_tab=[]
+          for addr, ln, name in regions:
+              off_tab.append({'name':name,'addr':addr,'len':ln,'blob_off':len(blob)})
+              f.seek(addr); blob += f.read(ln)
+          os.makedirs('/tmp/out', exist_ok=True)
+          open('/tmp/out/journal.patch','wb').write(bytes(blob))
+          meta={'bs':bs,'jinfo':jinfo,'journal_off':off,'journal_size':size,'regions':off_tab}
+          json.dump(meta, open('/tmp/out/journal.patch.json','w'), indent=2)
+          print(json.dumps(meta, indent=2))
+          print("patch size: %.2f MiB" % (len(blob)/2**20))
+          f.close()
+          EOF
+          cp /tmp/out/journal.patch /tmp/out/journal.patch.json ./
+          ls -la journal.patch*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: journal-patch
+          path: |
+            journal.patch
+            journal.patch.json
+          if-no-files-found: warn
