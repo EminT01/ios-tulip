@@ -1,0 +1,143 @@
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -2872,7 +2872,9 @@
+ 	boolean_t shadow_proc = proc_is_shadow(child);
+ 	pid_t tulip_rpid = proc_getpid(child);
+ 	if (tulip_rpid > 1 && tulip_rpid < 6) {
++		if (tulip_exit_trace_on()) {
+ 		printf("TULIP REAP R0 pid %d\n", tulip_rpid);
++		}
+ 	}
+ 
+ 	if (flags & REAP_LOCKED) {
+@@ -2955,7 +2957,9 @@
+ 
+ 	proc_knote_drain(child);
+ 	if (tulip_rpid > 1 && tulip_rpid < 6) {
++		if (tulip_exit_trace_on()) {
+ 		printf("TULIP REAP R1 pid %d\n", tulip_rpid);
++		}
+ 	}
+ 
+ 	child->p_xstat = 0;
+@@ -2990,7 +2994,9 @@
+ 
+ 	os_reason_free(child->p_exit_reason);
+ 	if (tulip_rpid > 1 && tulip_rpid < 6) {
++		if (tulip_exit_trace_on()) {
+ 		printf("TULIP REAP R2 pid %d\n", tulip_rpid);
++		}
+ 	}
+ 
+ 	proc_list_lock();
+@@ -3021,12 +3027,16 @@
+ 
+ 	proc_list_unlock();
+ 	if (tulip_rpid > 1 && tulip_rpid < 6) {
++		if (tulip_exit_trace_on()) {
+ 		printf("TULIP REAP R3 pid %d\n", tulip_rpid);
++		}
+ 	}
+ 
+ 	pgrp_rele(pg);
+ 	if (tulip_rpid > 1 && tulip_rpid < 6) {
++		if (tulip_exit_trace_on()) {
+ 		printf("TULIP REAP R4 pid %d\n", tulip_rpid);
++		}
+ 	}
+ 	if (child->p_proc_ro != NULL) {
+ 		proc_ro_free(child->p_proc_ro);
+@@ -3035,7 +3045,9 @@
+ 	kauth_cred_set(&cred, NOCRED);
+ 	fdt_destroy(child);
+ 	if (tulip_rpid > 1 && tulip_rpid < 6) {
++		if (tulip_exit_trace_on()) {
+ 		printf("TULIP REAP R5 pid %d\n", tulip_rpid);
++		}
+ 	}
+ 	lck_mtx_destroy(&child->p_mlock, &proc_mlock_grp);
+ 	lck_mtx_destroy(&child->p_ucred_mlock, &proc_ucred_mlock_grp);
+@@ -3045,7 +3057,9 @@
+ 	lck_spin_destroy(&child->p_slock, &proc_slock_grp);
+ 	proc_wait_release(child);
+ 	if (tulip_rpid > 1 && tulip_rpid < 6) {
++		if (tulip_exit_trace_on()) {
+ 		printf("TULIP REAP R6 pid %d\n", tulip_rpid);
++		}
+ 	}
+ 
+ 	if ((flags & REAP_LOCKED) && (flags & REAP_DROP_LOCK) == 0) {
+@@ -3084,8 +3098,10 @@
+ 	__pthread_testcancel(1);
+ 	tulip_err = wait4_nocancel(q, (struct wait4_nocancel_args *)uap, retval);
+ 	if (proc_getpid(q) == 1) {
++		if (tulip_exit_trace_on()) {
+ 		printf("TULIP WAIT4: pid1 wait4(%d, opt 0x%x) -> err %d ret %d\n",
+ 		    uap->pid, uap->options, tulip_err, retval ? *retval : -1);
++		}
+ 	}
+ 	return tulip_err;
+ }
+@@ -3102,7 +3118,9 @@
+ 
+ 	AUDIT_ARG(pid, uap->pid);
+ 	if (proc_getpid(q) == 1) {
++		if (tulip_exit_trace_on()) {
+ 		printf("TULIP WAIT4 enter: pid %d opt 0x%x\n", uap->pid, uap->options);
++		}
+ 	}
+ 
+ 	if (uap->pid == 0) {
+@@ -3155,15 +3173,21 @@
+ 			reap_flags_t reap_flags = (p->p_listflag & P_LIST_DEADPARENT) ?
+ 			    REAP_REPARENTED_TO_INIT : 0;
+ 
++			if (tulip_exit_trace_on()) {
+ 			printf("TULIP WAIT4 zombie found pid %d\n", proc_getpid(p));
++			}
+ 			proc_list_unlock();
++			if (tulip_exit_trace_on()) {
+ 			printf("TULIP WAIT4 W0 pre-mac\n");
++			}
+ #if CONFIG_MACF
+ 			if ((error = mac_proc_check_wait(q, p)) != 0) {
+ 				goto out;
+ 			}
+ #endif
++			if (tulip_exit_trace_on()) {
+ 			printf("TULIP WAIT4 W1 post-mac\n");
++			}
+ 			retval[0] = proc_getpid(p);
+ 			if (uap->status) {
+ 				/* Legacy apps expect only 8 bits of status */
+@@ -3175,7 +3199,9 @@
+ 					goto out;
+ 				}
+ 			}
++			if (tulip_exit_trace_on()) {
+ 			printf("TULIP WAIT4 W2 post-status\n");
++			}
+ 			if (uap->rusage) {
+ 				if (p->p_ru == NULL) {
+ 					error = ENOMEM;
+@@ -3221,7 +3247,9 @@
+ 			}
+ 
+ 			/* Clean up */
++			if (tulip_exit_trace_on()) {
+ 			printf("TULIP WAIT4 pre-reap\n");
++			}
+ 			(void)reap_child_locked(q, p, reap_flags);
+ 
+ 			return 0;
+@@ -3360,8 +3388,10 @@
+ 	__pthread_testcancel(1);
+ 	tulip_err = waitid_nocancel(q, (struct waitid_nocancel_args *)uap, retval);
+ 	if (proc_getpid(q) == 1) {
++		if (tulip_exit_trace_on()) {
+ 		printf("TULIP WAITID: pid1 waitid(type %d, id %d, opt 0x%x) -> err %d\n",
+ 		    (int)uap->idtype, (int)uap->id, uap->options, tulip_err);
++		}
+ 	}
+ 	return tulip_err;
+ }
