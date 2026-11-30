@@ -6,22 +6,34 @@ permissions:
 jobs:
   probe:
     runs-on: macos-15-intel
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: newfs_hfs availability
         run: |
-          which newfs_hfs || true
+          which newfs_hfs
           newfs_hfs 2>&1 | head -3 || true
-          echo "--- mkfs.hfs version:"
-          mkfs.hfs 2>&1 | head -3 || true
 
-      - name: Build a 16 GiB journaled HFS+ image with newfs_hfs
+      - name: Format a journalled 16 GiB volume with newfs_hfs and dump it
         run: |
-          set -x
-          truncate -s 16G /tmp/ref.img
-          sudo newfs_hfs -v iOSRoot -s -b 4096 -J /tmp/ref.img
-          echo "=== volume header:"
-          xxd -s 1024 -l 128 /tmp/ref.img
+          set -eux
+          # newfs_hfs needs a block device. hdiutil attach -nomount on a raw
+          # disk image gives us /dev/diskN with no filesystem, which is exactly
+          # what mkiosroot's "truncate + mkfs.hfsplus" stands in for.
+          rm -f /tmp/ref.dmg /tmp/ref.img
+          # 16 GiB raw image, no filesystem
+          hdiutil create -size 16g -layout none -fs none -volname ref -type UDIF /tmp/ref.dmg
+          DEV=$(hdiutil attach -nomount /tmp/ref.dmg | awk '/^\/dev\/disk[0-9]+[[:space:]]*$/ {print $1; exit}')
+          [ -n "$DEV" ] || { echo "no device"; hdiutil attach -nomount /tmp/ref.dmg; exit 1; }
+          echo "DEV=$DEV"
+          diskutil info "$DEV" | head -20 || true
+          sudo newfs_hfs -v iOSRoot -s -b 4096 -J "$DEV"
+          # write the formatted volume out as a plain image
+          dd if="$DEV" of=/tmp/ref.img bs=1m count=64
+          hdiutil detach "$DEV" -force || true
+          ls -la /tmp/ref.img
+
+      - name: Decode volume header and journal info block
+        run: |
           python3 - <<'EOF'
           import struct
           f=open('/tmp/ref.img','rb')
@@ -39,51 +51,12 @@ jobs:
               blksz=struct.unpack('>I', jib[48:52])[0]
               print("JIB flags=0x%x offset=%d size=%d (%.2f MiB) blkSize=%d" % (flags,off,size,size/2**20,blksz))
               print("JIB hex:", jib[:128].hex())
-              print("JOURNAL BLOCKS: %d .. %d" % (off//bs, (off+size)//bs))
-              f.seek(off); jh=f.read(4096)
-              print("journal header hex[:64]:", jh[:64].hex())
           f.close()
           EOF
 
-      - name: Verify fsck is happy
-        run: |
-          sudo fsck_hfs -fn /tmp/ref.img 2>&1 | tail -8 || true
-
-      - name: Extract the journal region as a patch artifact
-        run: |
-          python3 - <<'EOF'
-          import struct, os, json
-          src='/tmp/ref.img'
-          f=open(src,'rb')
-          f.seek(1024); vh=f.read(512)
-          jinfo=struct.unpack('>I', vh[12:16])[0]
-          bs=struct.unpack('>I', vh[40:44])[0]
-          f.seek(jinfo*bs); jib=f.read(512)
-          off=struct.unpack('>Q', jib[32:40])[0]
-          size=struct.unpack('>Q', jib[40:48])[0]
-          regions=[]
-          regions.append((1024, 512, 'vhdr'))
-          regions.append((jinfo*bs, 512, 'jib'))
-          regions.append((off, size, 'journal'))
-          blob=bytearray(); off_tab=[]
-          for addr, ln, name in regions:
-              off_tab.append({'name':name,'addr':addr,'len':ln,'blob_off':len(blob)})
-              f.seek(addr); blob += f.read(ln)
-          os.makedirs('/tmp/out', exist_ok=True)
-          open('/tmp/out/journal.patch','wb').write(bytes(blob))
-          meta={'bs':bs,'jinfo':jinfo,'journal_off':off,'journal_size':size,'regions':off_tab}
-          json.dump(meta, open('/tmp/out/journal.patch.json','w'), indent=2)
-          print(json.dumps(meta, indent=2))
-          print("patch size: %.2f MiB" % (len(blob)/2**20))
-          f.close()
-          EOF
-          cp /tmp/out/journal.patch /tmp/out/journal.patch.json ./
-          ls -la journal.patch*
-
-      - uses: actions/upload-artifact@v4
+      - name: Upload the raw reference image head (first 64 MiB)
+        uses: actions/upload-artifact@v4
         with:
-          name: journal-patch
-          path: |
-            journal.patch
-            journal.patch.json
-          if-no-files-found: warn
+          name: ref-head
+          path: /tmp/ref.img
+          if-no-files-found: error
