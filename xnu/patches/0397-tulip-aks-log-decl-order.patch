@@ -1,0 +1,62 @@
+--- a/iokit/Kernel/arm/SweetKeyStore.cpp
++++ b/iokit/Kernel/arm/SweetKeyStore.cpp
+@@ -18,6 +18,31 @@
+ #include <pexpert/pexpert.h>	/* TULIP 0394: PE_parse_boot_argn */
+ 
+ #if defined(SWEET) || defined(ARM64_BOARD_CONFIG_VINCE)
++
++/*
++ * TULIP 0397: the definition must precede AppleKeyStore::start(), its first
++ * caller. 0394 placed it after start() and the VINCE build stopped with
++ * "use of undeclared identifier 'sweet_aks_logging'".
++ */
++/*
++ * TULIP 0394: AppleKeyStore is on the hot path of every keychain and data
++ * protection call, and its two IOLog() lines printed per selector filled the
++ * console during boot. The log is now behind boot-arg akslog=1; without it
++ * the service stays silent. Same pattern as 0258 sweetiolog / 0365 logs-off.
++ */
++static bool
++sweet_aks_logging(void)
++{
++	static int parsed;
++	static bool on;
++	uint32_t v = 0;
++
++	if (!parsed) {
++		on = PE_parse_boot_argn("akslog", &v, sizeof(v)) && v != 0;
++		parsed = 1;
++	}
++	return on;
++}
+ #include <IOKit/IOService.h>
+ #include <IOKit/IOUserClient.h>
+ #include <IOKit/IOKitKeys.h>
+@@ -83,27 +108,6 @@
+ 	return true;
+ }
+ 
+-/*
+- * TULIP 0394: AppleKeyStore is on the hot path of every keychain and data
+- * protection call, and its two IOLog() lines printed per selector filled the
+- * console during boot. The log is now behind boot-arg akslog=1; without it
+- * the service stays silent. Same pattern as 0258 sweetiolog / 0365 logs-off.
+- */
+-static bool
+-sweet_aks_logging(void)
+-{
+-	static int parsed;
+-	static bool on;
+-	uint32_t v = 0;
+-
+-	if (!parsed) {
+-		on = PE_parse_boot_argn("akslog", &v, sizeof(v)) && v != 0;
+-		parsed = 1;
+-	}
+-	return on;
+-}
+-
+-class AppleKeyStoreUserClient : public IOUserClient {
+ 	OSDeclareDefaultStructors(AppleKeyStoreUserClient);
+ 
+ public:
