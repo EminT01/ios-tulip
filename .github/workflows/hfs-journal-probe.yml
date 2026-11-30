@@ -20,10 +20,10 @@ jobs:
           # disk image gives us /dev/diskN with no filesystem, which is exactly
           # what mkiosroot's "truncate + mkfs.hfsplus" stands in for.
           rm -f /tmp/ref.dmg /tmp/ref.img
-          # 16 GiB raw image, no filesystem
-          hdiutil create -size 16g -layout none -fs none -volname ref -type UDIF /tmp/ref.dmg
-          DEV=$(hdiutil attach -nomount /tmp/ref.dmg | awk '/^\/dev\/disk[0-9]+[[:space:]]*$/ {print $1; exit}')
-          [ -n "$DEV" ] || { echo "no device"; hdiutil attach -nomount /tmp/ref.dmg; exit 1; }
+          # 16 GiB raw read-write image with no filesystem inside
+          hdiutil create -size 16g -fs none -volname ref -type UDRW /tmp/ref.dmg
+          DEV=$(hdiutil attach -nomount /tmp/ref.dmg 2>/dev/null | awk '{print $1}' | grep '^/dev/disk' | head -1)
+          [ -n "$DEV" ] || { echo "no device"; exit 1; }
           echo "DEV=$DEV"
           diskutil info "$DEV" | head -20 || true
           sudo newfs_hfs -v iOSRoot -s -b 4096 -J "$DEV"
