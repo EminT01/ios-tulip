@@ -1,0 +1,63 @@
+name: hfs-journal-mount
+on:
+  workflow_dispatch:
+    inputs:
+      size_mb:
+        description: RAM disk size in MiB
+        default: "4096"
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - name: Format, mount, unmount a journalled HFS+ volume and compare headers
+        run: |
+          set -eux
+          SZ=${{ inputs.size_mb }}
+          SECTORS=$(( SZ * 1024 * 1024 / 512 ))
+          DEV=$(hdid -nomount ram://$SECTORS | awk '{print $1}')
+          echo "DEV=$DEV"
+          newfs_hfs -v iOSRoot -s -b 4096 -J "$DEV"
+          echo "=== BEFORE MOUNT"
+          dd if="$DEV" of=/tmp/before.img bs=1m count=$(( SZ / 2 ))
+          diskutil mount "$DEV"
+          echo "=== after mount:"
+          diskutil info "$DEV" | grep -Ei "journal|volume name|read-only" || true
+          touch /Volumes/iOSRoot/probe_file
+          echo hello > /Volumes/iOSRoot/probe_file
+          sync
+          diskutil unmount "$DEV"
+          echo "=== AFTER UNMOUNT"
+          dd if="$DEV" of=/tmp/after.img bs=1m count=$(( SZ / 2 ))
+          hdiutil detach "$DEV" -force || true
+          python3 - <<'EOF'
+          import struct
+          def hdr(p):
+              f=open(p,'rb'); f.seek(1024); vh=f.read(512)
+              attrs=struct.unpack('>I', vh[4:8])[0]
+              jinfo=struct.unpack('>I', vh[12:16])[0]
+              bs=struct.unpack('>I', vh[40:44])[0]
+              r={}
+              if jinfo:
+                  f.seek(jinfo*bs); jib=f.read(512)
+                  r['flags']=struct.unpack('>I', jib[0:4])[0]
+                  r['offset']=struct.unpack('>Q', jib[32:40])[0]
+                  r['size']=struct.unpack('>Q', jib[40:48])[0]
+                  r['blksz']=struct.unpack('>I', jib[48:52])[0]
+              f.close()
+              return attrs, jinfo, bs, r
+          for lbl,p in (('BEFORE','/tmp/before.img'),('AFTER','/tmp/after.img')):
+              a,j,bs,r=hdr(p)
+              print(f"{lbl}: attrs=0x{a:08x} journaled={'YES' if a&8 else 'NO'} jinfo={j} bs={bs}")
+              print(f"   JIB: {r}")
+          EOF
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: before-after
+          path: |
+            /tmp/before.img
+            /tmp/after.img
+          if-no-files-found: error
