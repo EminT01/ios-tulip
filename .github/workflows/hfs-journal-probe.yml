@@ -17,8 +17,8 @@ jobs:
           set -eux
           SZ=${{ inputs.size_mb }}
           SECTORS=$(( SZ * 1024 * 1024 / 512 ))
-          DEV=$(hdid -nomount ram://$SECTORS)
-          echo "DEV=$DEV  sectors=$SECTORS"
+          DEV=$(hdid -nomount ram://$SECTORS | awk '{print $1}')
+          echo "DEV=[$DEV] sectors=$SECTORS"
           diskutil list "$DEV" || true
           newfs_hfs -v iOSRoot -s -b 4096 -J "$DEV"
           echo "=== after newfs, volume info:"
