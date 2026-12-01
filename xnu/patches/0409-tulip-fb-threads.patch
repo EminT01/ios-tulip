@@ -1,0 +1,231 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -70,6 +70,8 @@
+ #define SWEET_FB_NOTIFY_TYPES           8
+ #define SWEET_FB_NOTIFY_VSYNC           5
+ #define SWEET_FB_VSYNC_US               16667
++/* TULIP 0409: fb_threads=N upper bound (HakiOS uses 8) */
++#define SWEET_FB_MAX_THREADS            8
+ #define SWEET_FB_DOT_PITCH              458     /* ppi, as the iPhone X panel */
+ /*
+  * The iOS userland only has status bar / layout data for real iPhone
+@@ -129,7 +131,7 @@
+ 	 * unchanged rows need no comparison and changed rows are gathered into the cached
+ 	 * fRowBuf, then copied to the panel in one burst. fFlushAll: next flush writes everything.
+ 	 */
+-	uint32_t     *fRowBuf;
++	uint32_t     *fRowBuf;         /* TULIP 0409: SWEET_FB_MAX_THREADS x fOutW */
+ 	bool          fFlushAll;
+ 	/*
+ 	 * TULIP 0405: one byte per shadow row, set where present() writes. flushPanel
+@@ -138,6 +140,17 @@
+ 	 * rows on the way in removes the comparison entirely.
+ 	 */
+ 	uint8_t      *fRowDirty;
++	/*
++	 * TULIP 0409: fb_threads=N - so many processors copy a frame onto the panel
++	 * together, the way MiniIOMobileFramebuffer does on HakiOS.
++	 */
++	unsigned      fThreads;
++	unsigned      fHelpersStarted;
++	volatile uint32_t fHelperGeneration;
++	unsigned      fHelpersBusy;
++	IOLock       *fHelperLock;
++	void helperMain(void);
++	void copyBand(uint32_t index);
+ 	uintptr_t     fPanel;
+ 	uint32_t      fPanelRowBytes;
+ 	IOMemoryMap  *fPanelMap;
+@@ -386,6 +399,44 @@
+ 	fFlushTicks = (hz == 0 || hz >= 60) ? 1 : 60 / hz;
+ 	fVsync->setTimeoutUS(SWEET_FB_VSYNC_US);
+ 
++	/*
++	 * TULIP 0409: fb_threads=N (default 1). N-1 helpers plus this thread copy a
++	 * frame onto the panel together. One thread writing 2280 rows is a few
++	 * milliseconds of a single core; HakiOS measures ~9 ms for the same work
++	 * with one thread and runs four by default.
++	 */
++	{
++		int want = 1;
++		thread_t kt;
++		unsigned i;
++
++		PE_parse_boot_argn("fb_threads", &want, sizeof(want));
++		if (want < 1) {
++			want = 1;
++		}
++		if (want > SWEET_FB_MAX_THREADS) {
++			want = SWEET_FB_MAX_THREADS;
++		}
++		fThreads = 1;
++		fHelpersStarted = 0;
++		fHelpersBusy = 0;
++		fHelperGeneration = 0;
++		fHelperLock = IOLockAlloc();
++		if (fHelperLock != NULL && want > 1) {
++			fThreads = want;
++			for (i = 0; i + 1 < (unsigned)want; i++) {
++				if (kernel_thread_start((thread_continue_t)&tulip_fb_helper_entry,
++				    this, &kt) != KERN_SUCCESS) {
++					fThreads = i + 1;
++					break;
++				}
++				thread_set_thread_name(kt, "tulip-fb-helper");
++				thread_deallocate(kt);
++			}
++		}
++		IOLog("TULIP FB: fb_threads=%u\n", fThreads);
++	}
++
+ 	setProperty(kIOUserClientClassKey, "IOMobileFramebufferUserClient");
+ 	setProperty("external", false);
+ 	setProperty("DisplayPipePlaneBaseAlignment", 64ULL, 32);
+@@ -414,7 +465,7 @@
+ 
+ 		PE_parse_boot_argn("tulipfb_fast", &fast, sizeof(fast));
+ 		if (fast) {
+-			fRowBuf = (uint32_t *)IOMallocData((size_t)fOutW * 4);
++			fRowBuf = (uint32_t *)IOMallocData((size_t)fOutW * 4 * SWEET_FB_MAX_THREADS);
+ 			fRowDirty = (uint8_t *)IOMallocData((size_t)fShadowH);
+ 			if (fRowBuf != NULL && fRowDirty != NULL) {
+ 				bzero(fRowDirty, (size_t)fShadowH);
+@@ -422,7 +473,7 @@
+ 				IOLog("TULIP FB: tulipfb_fast on, changed rows only\n");
+ 			} else {
+ 				if (fRowBuf != NULL) {
+-					IOFreeData(fRowBuf, (size_t)fOutW * 4);
++					IOFreeData(fRowBuf, (size_t)fOutW * 4 * SWEET_FB_MAX_THREADS);
+ 				}
+ 				if (fRowDirty != NULL) {
+ 					IOFreeData(fRowDirty, (size_t)fShadowH);
+@@ -802,6 +853,99 @@
+  * 32-bpp shadow (B, G, R, X) to the 24-bpp panel (B, G, R): four pixels into three words, the whole frame
+  * (about 9 MB read, 7 MB written; a few ms, at sweetfb_hz).
+  */
++/* TULIP 0409: kernel_thread_start takes a C function; this reaches the method. */
++extern "C" void
++tulip_fb_helper_entry(void *self, wait_result_t unused)
++{
++	(void)unused;
++	((AppleCLCD *)self)->helperMain();
++}
++
++/*
++ * TULIP 0409: copy one thread's share of the frame.
++ *
++ * Band i of fThreads covers panel rows [fHeight*i/N, fHeight*(i+1)/N). Rows
++ * fRowDirty does not mark are skipped, so a still screen costs the loop over
++ * the bitmap and nothing else. Whole rows only, so no two bands share a cache
++ * line or a write-combining entry.
++ */
++void
++AppleCLCD::copyBand(uint32_t index)
++{
++	uint64_t first = (uint64_t)fHeight * index / fThreads;
++	uint64_t last = (uint64_t)fHeight * (index + 1) / fThreads;
++	bool all = fFlushAll;
++
++	if (last > fHeight) {
++		last = fHeight;
++	}
++	for (uint64_t y = first; y < last; y++) {
++		uint32_t sy;
++		uint32_t *row;
++		const uint32_t *src;
++
++		if (y < fTop || y >= fHeight) {
++			continue;
++		}
++		sy = fYMap[y - fTop];
++		if (!all && fRowDirty != NULL && !fRowDirty[sy]) {
++			continue;
++		}
++		row = (uint32_t *)(fPanel + y * fPanelRowBytes);
++		src = (const uint32_t *)(fPixels + (uint64_t)sy * fRowBytes);
++		if (fShadowW == fOutW && fRowBytes == fOutW * 4) {
++			memcpy((void *)(row + fBarX), (const void *)src, (size_t)fOutW * 4);
++		} else if (fRowBuf != NULL && index < SWEET_FB_MAX_THREADS) {
++			uint32_t *buf = fRowBuf + (size_t)index * fOutW;
++
++			for (uint32_t x = 0; x < fOutW; x++) {
++				buf[x] = src[fXMap[x]];
++			}
++			memcpy((void *)(row + fBarX), buf, (size_t)fOutW * 4);
++		} else {
++			for (uint32_t x = 0; x < fOutW; x++) {
++				row[fBarX + x] = src[fXMap[x]];
++			}
++		}
++	}
++}
++
++/* A helper: waits for a generation bump, copies its band, says it is done. */
++void
++AppleCLCD::helperMain(void)
++{
++	unsigned index;
++	uint32_t done = 0;
++
++	IOLockLock(fHelperLock);
++	index = fHelpersStarted++;
++	IOLockUnlock(fHelperLock);
++	if (index + 1 >= SWEET_FB_MAX_THREADS) {
++		index = SWEET_FB_MAX_THREADS - 2;
++	}
++	for (;;) {
++		uint32_t gen;
++
++		IOLockLock(fHelperLock);
++		while ((gen = fHelperGeneration) == done) {
++			IOLockSleep(fHelperLock, (void *)&fHelperGeneration, THREAD_UNINT);
++		}
++		done = gen;
++		IOLockUnlock(fHelperLock);
++
++		copyBand(index + 1);
++
++		IOLockLock(fHelperLock);
++		if (fHelpersBusy > 0) {
++			fHelpersBusy--;
++		}
++		if (fHelpersBusy == 0) {
++			IOLockWakeup(fHelperLock, (void *)&fHelpersBusy, true);
++		}
++		IOLockUnlock(fHelperLock);
++	}
++}
++
+ void
+ AppleCLCD::flushPanel(void)
+ {
+@@ -825,6 +969,29 @@
+ 			__builtin_arm_dmb(15);
+ 			return;
+ 		}
++		/*
++		 * TULIP 0409: hand the frame to the helpers, then take band 0 here.
++		 */
++		if (fThreads > 1 && fHelperLock != NULL && fRowDirty != NULL) {
++			IOLockLock(fHelperLock);
++			fHelpersBusy = fHelpersStarted;
++			fHelperGeneration++;
++			IOLockWakeup(fHelperLock, (void *)&fHelperGeneration, false);
++			IOLockUnlock(fHelperLock);
++
++			copyBand(0);
++
++			IOLockLock(fHelperLock);
++			while (fHelpersBusy != 0) {
++				IOLockSleep(fHelperLock, (void *)&fHelpersBusy, THREAD_UNINT);
++			}
++			IOLockUnlock(fHelperLock);
++
++			fFlushAll = false;
++			bzero(fRowDirty, (size_t)fShadowH);
++			__builtin_arm_dmb(15);
++			return;
++		}
+ 		/*
+ 		 * TULIP 0401: plain stores, not `volatile`. A write-combined mapping
+ 		 * only needs one DSB after the whole frame; keeping volatile here
