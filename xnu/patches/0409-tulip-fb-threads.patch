@@ -9,7 +9,17 @@
  #define SWEET_FB_DOT_PITCH              458     /* ppi, as the iPhone X panel */
  /*
   * The iOS userland only has status bar / layout data for real iPhone
-@@ -129,7 +131,7 @@
+@@ -91,6 +93,9 @@
+ 
+ class IOMobileFramebufferUserClient;
+ 
++/* TULIP 0409: kernel_thread_start takes a C function; defined below the class. */
++extern "C" void tulip_fb_helper_entry(void *self, wait_result_t unused);
++
+ class AppleCLCD : public IOMobileFramebuffer {
+ 	OSDeclareDefaultStructors(AppleCLCD);
+ 
+@@ -129,7 +134,7 @@
  	 * unchanged rows need no comparison and changed rows are gathered into the cached
  	 * fRowBuf, then copied to the panel in one burst. fFlushAll: next flush writes everything.
  	 */
@@ -18,7 +28,7 @@
  	bool          fFlushAll;
  	/*
  	 * TULIP 0405: one byte per shadow row, set where present() writes. flushPanel
-@@ -138,6 +140,17 @@
+@@ -138,6 +143,17 @@
  	 * rows on the way in removes the comparison entirely.
  	 */
  	uint8_t      *fRowDirty;
@@ -36,7 +46,7 @@
  	uintptr_t     fPanel;
  	uint32_t      fPanelRowBytes;
  	IOMemoryMap  *fPanelMap;
-@@ -386,6 +399,44 @@
+@@ -386,6 +402,44 @@
  	fFlushTicks = (hz == 0 || hz >= 60) ? 1 : 60 / hz;
  	fVsync->setTimeoutUS(SWEET_FB_VSYNC_US);
  
@@ -81,7 +91,7 @@
  	setProperty(kIOUserClientClassKey, "IOMobileFramebufferUserClient");
  	setProperty("external", false);
  	setProperty("DisplayPipePlaneBaseAlignment", 64ULL, 32);
-@@ -414,7 +465,7 @@
+@@ -414,7 +468,7 @@
  
  		PE_parse_boot_argn("tulipfb_fast", &fast, sizeof(fast));
  		if (fast) {
@@ -90,7 +100,7 @@
  			fRowDirty = (uint8_t *)IOMallocData((size_t)fShadowH);
  			if (fRowBuf != NULL && fRowDirty != NULL) {
  				bzero(fRowDirty, (size_t)fShadowH);
-@@ -422,7 +473,7 @@
+@@ -422,7 +476,7 @@
  				IOLog("TULIP FB: tulipfb_fast on, changed rows only\n");
  			} else {
  				if (fRowBuf != NULL) {
@@ -99,7 +109,7 @@
  				}
  				if (fRowDirty != NULL) {
  					IOFreeData(fRowDirty, (size_t)fShadowH);
-@@ -802,6 +853,99 @@
+@@ -802,6 +856,99 @@
   * 32-bpp shadow (B, G, R, X) to the 24-bpp panel (B, G, R): four pixels into three words, the whole frame
   * (about 9 MB read, 7 MB written; a few ms, at sweetfb_hz).
   */
@@ -199,7 +209,7 @@
  void
  AppleCLCD::flushPanel(void)
  {
-@@ -825,6 +969,29 @@
+@@ -825,6 +972,29 @@
  			__builtin_arm_dmb(15);
  			return;
  		}
