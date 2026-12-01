@@ -1,0 +1,21 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -861,7 +861,17 @@
+ 					row[x] = 0;
+ 				}
+ 			}
+-			if (fRowBuf != NULL) {
++			/*
++			 * TULIP 0408: when the shadow is already the output width there is
++			 * nothing to sample - tulipfb_scale=2 makes fShadowW == fOutW, and
++			 * even at @3x the fit width is 1053 against a 1125 shadow, so the
++			 * x map is nearly the identity. Copying the row straight across skips
++			 * fOutW table reads and the dependent loads that follow them, which
++			 * is most of the 23 ms FBSTAT flush.
++			 */
++			if (fShadowW == fOutW && fRowBytes == fOutW * 4) {
++				memcpy((void *)(row + fBarX), (const void *)s, (size_t)fOutW * 4);
++			} else if (fRowBuf != NULL) {
+ 				for (uint32_t x = 0; x < fOutW; x++) {
+ 					fRowBuf[x] = s[fXMap[x]];
+ 				}
