@@ -1,0 +1,82 @@
+diff --git a/iokit/Kernel/arm/SweetCPU.cpp b/iokit/Kernel/arm/SweetCPU.cpp
+--- a/iokit/Kernel/arm/SweetCPU.cpp
++++ b/iokit/Kernel/arm/SweetCPU.cpp
+@@ -543,6 +543,51 @@
+ 	return on != 0;
+ }
+ 
++/*
++ * TULIP 0400: gold experiment knobs, only read when tulipgold=1.
++ *
++ * Measured with tulipgold=1: the PLL locks at L 0x49 and the RCG sits on cfg
++ * 0x401, yet TULIP MHZ says 600 for every Gold core while Silver (cfg 0x501)
++ * matches its PLL at 1382. 600 is GPLL0, not the Gold PLL (L 0x20 would be 614),
++ * so SRC_SEL 4 is most likely GPLL0 on this RCG and the cluster PLL is source 5.
++ *
++ *   tulipgoldsrc=5   put the Gold RCG on SRC_SEL 5 after the relock (4 or 5 only)
++ *   tulipgoldl=N     PLL multiplier, 0x20..0x49 (default 0x49 = 1401.6 MHz)
++ *
++ * There is no OSM/CPR here, so the voltage stays where the bootloader left it:
++ * try a low L (0x30, 921 MHz) before 0x49.
++ */
++static uint32_t
++tulip_gold_src(void)
++{
++	static int src = -1;
++
++	if (src < 0) {
++		int v = 4;
++
++		PE_parse_boot_argn("tulipgoldsrc", &v, sizeof(v));
++		src = (v == 5) ? 5 : 4;
++	}
++	return (uint32_t)src;
++}
++
++static uint32_t
++tulip_gold_l(void)
++{
++	static int l = -1;
++
++	if (l < 0) {
++		int v = GOLD_TARGET_L;
++
++		PE_parse_boot_argn("tulipgoldl", &v, sizeof(v));
++		if (v < 0x20 || v > (int)GOLD_TARGET_L) {
++			v = GOLD_TARGET_L;
++		}
++		l = v;
++	}
++	return (uint32_t)l;
++}
++
+ /* TULIP 0352: called from bsd/dev/tulip_sdhci.c (C), so C linkage */
+ extern "C" void
+ tulip_boost_gold_pll(void)
+@@ -607,7 +652,7 @@
+ 	 * timeout branch with the cluster stuck on GPLL0. Patch only the low half.
+ 	 */
+ 	orig_l = tulip_clk_rd32(perf, APCS_PLL_L_VAL);
+-	new_l = (orig_l & ~0xffffu) | GOLD_TARGET_L;
++	new_l = (orig_l & ~0xffffu) | tulip_gold_l();
+ 	tulip_clk_wr32(perf, APCS_PLL_USER_CTL, user_ctl & ~APCS_PLL_OUTCTRL);
+ 	tulip_clk_wr32(perf, APCS_PLL_MODE, 0x0u);
+ 	tulip_clk_udelay(5);
+@@ -645,7 +690,7 @@
+ 	 *
+ 	 * Restore exactly what the RCG was on before it was parked.
+ 	 */
+-	target_cfg = orig_perf_cfg;
++	target_cfg = (orig_perf_cfg & ~RCG_SRC_SEL_MASK) | (tulip_gold_src() << RCG_SRC_SEL_SHIFT);
+ 	if (tulip_rcg_switch(perf, target_cfg) != 0) {
+ 		/*
+ 		 * TULIP 0370: park the RCG before gating the PLL, and gate it in the
+@@ -718,7 +763,7 @@
+ 		 * SRC_SEL 4 is the cluster PLL and 1 is the hidden divider; both were
+ 		 * read off the running hardware as 0x401 before the boost ran.
+ 		 */
+-		want_cfg = (4u << RCG_SRC_SEL_SHIFT) | (HID_DIV_ONE & RCG_DIV_MASK);
++		want_cfg = (tulip_gold_src() << RCG_SRC_SEL_SHIFT) | (HID_DIV_ONE & RCG_DIV_MASK);
+ 	}
+ 
+ 	now = tulip_clk_rd32(perf, APCS_CFG_RCGR);
