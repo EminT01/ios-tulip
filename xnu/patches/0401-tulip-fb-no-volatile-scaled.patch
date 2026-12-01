@@ -1,0 +1,26 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -808,8 +808,14 @@
+ 			__builtin_arm_dmb(15);
+ 			return;
+ 		}
++		/*
++		 * TULIP 0401: plain stores, not `volatile`. A write-combined mapping
++		 * only needs one DSB after the whole frame; keeping volatile here
++		 * forbids vectorising every loop below, which is what the 21 ms
++		 * FBSTAT flush was made of.
++		 */
+ 		for (uint32_t y = 0; y < fHeight; y++) {
+-			volatile uint32_t *row = (volatile uint32_t *)(fPanel + (uint64_t)y * fPanelRowBytes);
++			uint32_t *row = (uint32_t *)(fPanel + (uint64_t)y * fPanelRowBytes);
+ 			bool all = fPrev == NULL || fFlushAll;
+ 
+ 			if (y < fTop) {
+@@ -849,6 +855,7 @@
+ 			}
+ 		}
+ 		fFlushAll = false;
++		__builtin_arm_dmb(15);      /* DSB: order the frame against the WC mapping */
+ 		return;
+ 	}
+ 	if (fScaled) {
