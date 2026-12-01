@@ -1,0 +1,65 @@
+--- a/bsd/dev/tulip_sdhci.c
++++ b/bsd/dev/tulip_sdhci.c
+@@ -1090,6 +1090,10 @@
+ #define EXT_CSD_BUS_WIDTH_4     1u
+ #define EXT_CSD_BUS_WIDTH_8     2u
+ #define EXT_CSD_HS_TIMING       185u
++/* TULIP 0410: the card cache - switch it on once, flush it on every barrier */
++#define EXT_CSD_CACHE_CTRL      32u
++#define EXT_CSD_CACHE_ON        1u
++#define EXT_CSD_FLUSH_CACHE     32u
+ #define EXT_CSD_TIMING_HS       1u
+ /*
+  * TULIP 0265: read-only capability byte (CARD_TYPE, DEVICE_TYPE on newer
+@@ -6560,17 +6564,42 @@
+ 	case DKIOCSYNCHRONIZE:
+ 	case DKIOCSYNCHRONIZECACHE:
+ 		/*
+-		 * HFS asks for this barrier before it advances the journal
+-		 * head (write_journal_header). Returning ENOTTY (0x19) made
+-		 * every checkpoint print
+-		 * "jnl: b(2, 0): flushing fs disk buffer returned 0x19".
++		 * TULIP 0410: this used to return 0 without doing anything, on the
++		 * reasoning that the card's write cache was never enabled so a CMD25
++		 * already sat in the media. That is only true while CACHE_CTRL stays
++		 * off, and it turned every fsync into a no-op: HFS+ advanced its
++		 * journal head over blocks the card had not committed, so a reset in
++		 * the wrong moment left a root image that would not mount.
+ 		 *
+-		 * This driver never sets EXT_CSD CACHE_CTRL, so the card's
+-		 * write cache stays disabled and a CMD25 transfer is already
+-		 * in the media when it completes: there is nothing left to
+-		 * flush. A RAM-disk (rd=md0) build answers the same way.
++		 * Do what the card asks for: turn the cache on once (EXT_CSD
++		 * CACHE_CTRL = 1), and on each barrier issue CMD6 FLUSH_CACHE on the
++		 * same EXT_CSD byte, then wait for the card to leave the programming
++		 * state.
+ 		 */
+-		return 0;
++		{
++			static int cache_on;
++			uint32_t r1 = 0;
++			int error;
++
++			if (!se.writable) {
++				return 0;
++			}
++			if (!cache_on) {
++				cache_on = 1;
++				(void)sdhci_switch_ext_csd(EXT_CSD_CACHE_CTRL,
++				    EXT_CSD_CACHE_ON, 0, 0, "cache on");
++			}
++			error = sdhci_cmd(6,
++			    (EXT_CSD_WRITE_BYTE << 24) |
++			    ((uint32_t)EXT_CSD_CACHE_CTRL << 16) |
++			    ((uint32_t)EXT_CSD_FLUSH_CACHE << 8) |
++			    EXT_CSD_CMD_SET_NORMAL,
++			    0, SDHCI_CMD_CRC | SDHCI_CMD_INDEX, &r1);
++			if (error) {
++				return error;
++			}
++			return (r1 & SDHCI_R1_SWITCH_ERROR) ? EIO : 0;
++		}
+ 	default:
+ 		return ENOTTY;
+ 	}
