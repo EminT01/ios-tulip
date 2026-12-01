@@ -1,0 +1,103 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -122,6 +122,14 @@
+ 	uint32_t      fPanelBpp;
+ 	/* TULIP 0393: bytes per pixel of the real panel memory behind the shadow (3 = 24 bpp, 4 = 32 bpp) */
+ 	uint32_t      fPanelBytes;
++	/*
++	 * TULIP 0396: boot-arg tulipfb_fast=1 (32-bpp shadowed panel, scaled). fPrev is the shadow as it was at the
++	 * last flush: unchanged source rows are not rewritten, and the changed ones are first gathered into the cached
++	 * fRowBuf and then copied to the write-combined panel in one burst. fFlushAll: next flush writes everything.
++	 */
++	uint8_t      *fPrev;
++	uint32_t     *fRowBuf;
++	bool          fFlushAll;
+ 	uintptr_t     fPanel;
+ 	uint32_t      fPanelRowBytes;
+ 	IOMemoryMap  *fPanelMap;
+@@ -365,6 +373,31 @@
+ 		IOLog("TULIP FB: scaled to fit: %ux%u -> %ux%u at x %u (vincefb_crop=1 for the centred crop)\n",
+ 		    fShadowW, fShadowH, fOutW, fHeight, fBarX);
+ 	}
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++	if (fPanelBytes == 4 && fPanelBpp == 3 && fScaled) {
++		int fast = 0;
++
++		PE_parse_boot_argn("tulipfb_fast", &fast, sizeof(fast));
++		if (fast) {
++			fPrev = (uint8_t *)IOMallocData((size_t)fShadowH * fRowBytes);
++			fRowBuf = (uint32_t *)IOMallocData((size_t)fOutW * 4);
++			if (fPrev != NULL && fRowBuf != NULL) {
++				bzero(fPrev, (size_t)fShadowH * fRowBytes);
++				fFlushAll = true;
++				IOLog("TULIP FB: tulipfb_fast on, changed rows only\n");
++			} else {
++				if (fPrev != NULL) {
++					IOFreeData(fPrev, (size_t)fShadowH * fRowBytes);
++				}
++				if (fRowBuf != NULL) {
++					IOFreeData(fRowBuf, (size_t)fOutW * 4);
++				}
++				fPrev = NULL;
++				fRowBuf = NULL;
++			}
++		}
++	}
++#endif
+ 	return true;
+ }
+ 
+@@ -744,23 +777,45 @@
+ 				}
+ 				continue;
+ 			}
++			bool all = fPrev == NULL || fFlushAll;
++
+ 			if (y < fTop) {
+-				for (uint32_t x = 0; x < fWidth; x++) {
+-					row[x] = 0;
++				if (all) {
++					for (uint32_t x = 0; x < fWidth; x++) {
++						row[x] = 0;
++					}
+ 				}
+ 				continue;
+ 			}
+ 			const uint32_t *s = (const uint32_t *)(fPixels + (uint64_t)fYMap[y - fTop] * fRowBytes);
+-			for (uint32_t x = 0; x < fBarX; x++) {
+-				row[x] = 0;
++			if (fPrev != NULL) {
++				uint8_t *pp = fPrev + (uint64_t)fYMap[y - fTop] * fRowBytes;
++
++				if (!all && memcmp(s, pp, (size_t)fShadowW * 4) == 0) {
++					continue;
++				}
++				memcpy(pp, s, (size_t)fShadowW * 4);
+ 			}
+-			for (uint32_t x = fBarX + fOutW; x < fWidth; x++) {
+-				row[x] = 0;
++			if (all) {
++				for (uint32_t x = 0; x < fBarX; x++) {
++					row[x] = 0;
++				}
++				for (uint32_t x = fBarX + fOutW; x < fWidth; x++) {
++					row[x] = 0;
++				}
+ 			}
+-			for (uint32_t x = 0; x < fOutW; x++) {
+-				row[fBarX + x] = s[fXMap[x]];
++			if (fRowBuf != NULL) {
++				for (uint32_t x = 0; x < fOutW; x++) {
++					fRowBuf[x] = s[fXMap[x]];
++				}
++				memcpy((void *)(row + fBarX), fRowBuf, (size_t)fOutW * 4);
++			} else {
++				for (uint32_t x = 0; x < fOutW; x++) {
++					row[fBarX + x] = s[fXMap[x]];
++				}
+ 			}
+ 		}
++		fFlushAll = false;
+ 		return;
+ 	}
+ 	if (fScaled) {
