@@ -1,28 +1,38 @@
 --- a/iokit/Kernel/arm/SweetCPU.cpp
 +++ b/iokit/Kernel/arm/SweetCPU.cpp
-@@ -521,6 +521,79 @@
+@@ -520,6 +520,9 @@
+ static int tulip_gold_boost_done;
  static uint32_t tulip_gold_pll_cfg;
  
++/* TULIP 0404: forward declaration - defined below the boost, used by it. */
++static bool tulip_gold_enabled(void);
++
  /*
-+ * TULIP 0402: re-program the Gold PLL WITHOUT touching the RCG.
+  * TULIP 0389: the Gold PLL boost is opt-in again, boot-arg tulipgold=1.
+  *
+@@ -697,6 +700,75 @@
+  *
+  * extern "C" because bsd/dev/tulip_sdhci.c is C and links against this name.
+  */
++/*
++ * TULIP 0402/0404: re-program the Gold PLL WITHOUT touching the RCG.
 + *
-+ * The boot log on tulip-fast-gold shows the whole failure:
++ * The tulip-fast-gold boot log shows the whole failure:
 + *
 + *   TULIP CLK: S1 cfg 0x401 L 0x20 user 0xf mode 0x7
 + *   TULIP CLK: gold boost: parked cfg 0x1
 + *   TULIP CLK: gold boost: L_VAL 0x33200320 -> 0x33200049
 + *   TULIP CLK: S3 restore timeout
 + *
-+ * So the PLL does get L 0x49, and the RCG switch back to 0x401 never
-+ * completes: APCS_CMD_RCGR's UPDATE bit stays set for the full 500 us.
-+ * The mux of a running cluster cannot be moved by writing CFG_RCGR; the
-+ * hardware only accepts it while the cluster is off that source, which is
-+ * why the first boost parks first. After PSCI CPU_ON(cpu4/cpu7) the cluster
-+ * is running again and the park-and-restore dance cannot be repeated.
++ * The PLL does reach L 0x49, but the RCG switch back to 0x401 never
++ * completes: APCS_CMD_RCGR's UPDATE bit stays set for the whole 500 us.
++ * Writing CFG_RCGR cannot move the mux of a running cluster - the hardware
++ * only accepts it while the cluster is off that source, which is why the
++ * first boost parks onto GPLL0 first. After PSCI CPU_ON(cpu4/cpu7) the
++ * cluster runs again, so the park-and-restore dance cannot be repeated.
 + *
 + * CPU_ON resets only the PLL (L back to 0x20); the RCG keeps SRC_SEL 4. So
-+ * there is nothing to re-mux: write the multiplier, relock, done. No
-+ * rcg_switch, no timeout, cluster keeps running off its own PLL throughout.
++ * write the multiplier, relock, and leave the mux alone.
 + */
 +static void
 +tulip_gold_pll_reprogram(void)
@@ -37,17 +47,15 @@
 +	if (perf == 0) {
 +		return;
 +	}
-+	/* already at the target multiplier: a CPU_ON is not what reset it */
 +	orig_l = tulip_clk_rd32(perf, APCS_PLL_L_VAL);
 +	if ((orig_l & 0xffu) >= 0x40u) {
-+		return;
++		return;      /* already at the target multiplier */
 +	}
 +
 +	user_ctl = tulip_clk_rd32(perf, APCS_PLL_USER_CTL);
 +	new_l = (orig_l & ~0xffffu) | GOLD_TARGET_L;
 +	IOLog("TULIP CLK: gold PLL reprogram (no mux): L %#x -> %#x\n", orig_l, new_l);
 +
-+	/* Same sequence as the first boost, but the cluster stays on the PLL branch. */
 +	tulip_clk_wr32(perf, APCS_PLL_USER_CTL, user_ctl & ~APCS_PLL_OUTCTRL);
 +	tulip_clk_wr32(perf, APCS_PLL_L_VAL, new_l);
 +	tulip_clk_wr32(perf, APCS_PLL_ALPHA_VAL, 0x0u);
@@ -75,23 +83,20 @@
 +	    tulip_clk_rd32(perf, APCS_PLL_MODE));
 +}
 +
-+
-+/*
-  * TULIP 0389: the Gold PLL boost is opt-in again, boot-arg tulipgold=1.
-  *
-  * The boot log shows the Gold cores idle for 60-75% of the boot (HB11), so
-@@ -764,15 +837,20 @@
+ extern "C" int
+ tulip_gold_rcg_assert(void)
+ {
+@@ -764,15 +836,19 @@
  			 * Gold cluster at 600 MHz; at most three times so a PLL that will
  			 * not stay up cannot turn this into a loop.
  			 */
 -			{
 -				static int rearms;
 +			/*
-+			 * TULIP 0402: do NOT re-run the whole boost here. Its park-and-restore
-+			 * cannot work once the cluster is running again (see
-+			 * tulip_gold_pll_reprogram), and that is exactly the "S3 restore
-+			 * timeout" the boost leaves behind. CPU_ON only resets the PLL, the
-+			 * RCG is still on SRC_SEL 4, so write the multiplier and go.
++			 * TULIP 0402: do not re-run the whole boost here. Its park-and-restore
++			 * cannot work once the cluster runs again (see
++			 * tulip_gold_pll_reprogram) and is what leaves "S3 restore timeout"
++			 * behind. CPU_ON reset only the PLL; the RCG is still on SRC_SEL 4.
 +			 */
 +			if (pl < 0x30u) {
 +				static uint64_t last;
