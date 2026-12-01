@@ -26,6 +26,11 @@ MEM_SIZE = 0x5c000000  # 1.44 GiB: 0xa0400000..0xfc3fffff, inside the RAM bank t
 
 PANIC_LOG_SIZE = 0x100000  # 1 MB panic log buffer
 
+# TULIP: the scale UIKit sees. It has to match the size AppleCLCD presents
+# (boot-arg tulipfb_scale): 3 = 1125x2436 @3x (iPhone X), 2 = 750x1624 @2x.
+# A mismatch is what makes UIKit draw the red "rdar:45025538" status bar.
+DISPLAY_SCALE = 3
+
 # Non-zero SOC base for arm-io so pe_arm_get_soc_base_phys() returns non-zero
 SOC_BASE = 0x01000000
 # (GIC reg values in the ADT are offsets from SOC_BASE: pe_fiq.c adds pe_arm_get_soc_base_phys())
@@ -87,7 +92,7 @@ def build_tulip_adt(seed=None):
         ('dram-size', u64(mem_size)),
         ('random-seed', seed),
         ('debug-enabled', u32(1)),
-        ('display-scale', u32(3)),
+        ('display-scale', u32(DISPLAY_SCALE)),
         ('display-rotation', u32(0)),
         ('unique-chip-id', u64(VINCE_ECID)),
         ('chip-id', u32(0x8015)),  # Apple A11 Bionic (iPhone X)
@@ -273,7 +278,15 @@ def main():
     parser = argparse.ArgumentParser(description="Generate Tulip Apple Device Tree")
     parser.add_argument("output", help="Output .adt file path")
     parser.add_argument("--dump", action="store_true", help="Print human readable tree")
+    parser.add_argument("--scale", type=int, default=3,
+                        help="UIKit display scale; must match boot-arg tulipfb_scale (2 or 3)")
     args = parser.parse_args()
+
+    global DISPLAY_SCALE
+    if args.scale in (2, 3):
+        DISPLAY_SCALE = args.scale
+    else:
+        parser.error("--scale must be 2 or 3")
 
     root = build_tulip_adt()
     data = adt.serialize(root)
