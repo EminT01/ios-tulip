@@ -1,0 +1,92 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -130,6 +130,13 @@
+ 	uint8_t      *fPrev;
+ 	uint32_t     *fRowBuf;
+ 	bool          fFlushAll;
++	/*
++	 * TULIP 0405: one byte per shadow row, set where present() writes. flushPanel
++	 * used to memcmp all 2280 panel rows (10.3 MB) to find the roughly 15% that
++	 * changed, and that compare was the whole 49 ms FBSTAT flush. Marking the
++	 * rows on the way in removes the comparison entirely.
++	 */
++	uint8_t      *fRowDirty;
+ 	uintptr_t     fPanel;
+ 	uint32_t      fPanelRowBytes;
+ 	IOMemoryMap  *fPanelMap;
+@@ -408,8 +415,10 @@
+ 		if (fast) {
+ 			fPrev = (uint8_t *)IOMallocData((size_t)fShadowH * fRowBytes);
+ 			fRowBuf = (uint32_t *)IOMallocData((size_t)fOutW * 4);
+-			if (fPrev != NULL && fRowBuf != NULL) {
++			fRowDirty = (uint8_t *)IOMallocData((size_t)fShadowH);
++			if (fPrev != NULL && fRowBuf != NULL && fRowDirty != NULL) {
+ 				bzero(fPrev, (size_t)fShadowH * fRowBytes);
++				bzero(fRowDirty, (size_t)fShadowH);
+ 				fFlushAll = true;
+ 				IOLog("TULIP FB: tulipfb_fast on, changed rows only\n");
+ 			} else {
+@@ -419,8 +428,12 @@
+ 				if (fRowBuf != NULL) {
+ 					IOFreeData(fRowBuf, (size_t)fOutW * 4);
+ 				}
++				if (fRowDirty != NULL) {
++					IOFreeData(fRowDirty, (size_t)fShadowH);
++				}
+ 				fPrev = NULL;
+ 				fRowBuf = NULL;
++				fRowDirty = NULL;
+ 			}
+ 		}
+ 	}
+@@ -761,6 +774,16 @@
+ 				    (const void *)(src + s->offset + (uint64_t)(sy + y) * s->bytesPerRow + (uint64_t)sx * 4),
+ 				    (size_t)w * 4);
+ 			}
++			/* TULIP 0405: these rows changed; flushPanel only has to look at them. */
++			if (fRowDirty != NULL) {
++				for (int32_t y = 0; y < h; y++) {
++					uint32_t r = (uint32_t)(dy + y);
++
++					if (r < fShadowH) {
++						fRowDirty[r] = 1;
++					}
++				}
++			}
+ 		}
+ 		s->release();
+ 	}
+@@ -826,14 +849,15 @@
+ 				}
+ 				continue;
+ 			}
+-			const uint32_t *s = (const uint32_t *)(fPixels + (uint64_t)fYMap[y - fTop] * fRowBytes);
+-			if (fPrev != NULL) {
+-				uint8_t *pp = fPrev + (uint64_t)fYMap[y - fTop] * fRowBytes;
+-
+-				if (!all && memcmp(s, pp, (size_t)fShadowW * 4) == 0) {
+-					continue;
+-				}
+-				memcpy(pp, s, (size_t)fShadowW * 4);
++			uint32_t sy = fYMap[y - fTop];
++			const uint32_t *s = (const uint32_t *)(fPixels + (uint64_t)sy * fRowBytes);
++			/*
++			 * TULIP 0405: ask the bitmap instead of comparing the row. present()
++			 * already knows which rows it wrote, so the 10.3 MB/frame memcmp
++			 * that made up most of the 49 ms flush is gone.
++			 */
++			if (!all && fRowDirty != NULL && !fRowDirty[sy]) {
++				continue;
+ 			}
+ 			if (all) {
+ 				for (uint32_t x = 0; x < fBarX; x++) {
+@@ -855,6 +879,9 @@
+ 			}
+ 		}
+ 		fFlushAll = false;
++		if (fRowDirty != NULL) {
++			bzero(fRowDirty, (size_t)fShadowH);
++		}
+ 		__builtin_arm_dmb(15);      /* DSB: order the frame against the WC mapping */
+ 		return;
+ 	}
