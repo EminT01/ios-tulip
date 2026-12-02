@@ -246,6 +246,9 @@ def build_tulip_adt(seed=None):
     # Product identity: iPhone X (iPhone10,3 / D22AP)
     product_props = d22ap_product()
     if product_props:
+        # TULIP: the d22ap template says artwork-scale-factor 3; with --scale 2 UIKit would load @3x artwork for an
+        # @2x screen (the red rdar:45025538 status bar persisted with display-scale 2 alone).
+        product_props = [(k, u32(DISPLAY_SCALE) if k == 'artwork-scale-factor' else v) for k, v in product_props]
         product = [node('product', [ph()] + product_props)]
     else:
         product = [node('product', [
