@@ -1,0 +1,67 @@
+TULIP 0420: say whether SweetBattery::start() runs at all
+
+The phone's boot log has no TULIP BATTERY line of any kind - not the SPMI
+success line, not a poll failure. Two very different faults produce that:
+
+  1. the SweetBattery personality never matches, so start() is not called and
+     the driver is simply absent, or
+  2. start() runs and sweet_spmi_init() fails, and 0413 only logs on the success
+     path and on the "timer unavailable" path - so a plain init failure is
+     silent.
+
+One unconditional printf at the top of start() tells them apart, and the value
+sweet_spmi_init() returned is printed next to the boot arg and the resulting
+fReal, so a single boot says which one happened:
+
+  TULIP BATTERY: SweetBattery::start entered
+  TULIP BATTERY: sweetbattery=1 sweet_spmi_init=-1 -> fReal=0
+  TULIP BATTERY: first poll done, fReal=0
+
+If the first line is missing the personality is the problem; if it prints with
+sweet_spmi_init=-1 the SPMI lane is.
+
+Diagnostics only - no behaviour changes.
+--- a/iokit/Kernel/arm/SweetBattery.cpp	2026-12-02 23:34:17.101529015 +0300
++++ b/iokit/Kernel/arm/SweetBattery.cpp	2026-12-02 23:34:17.103995169 +0300
+@@ -439,7 +439,19 @@
+ bool
+ SweetBattery::start(IOService *provider)
+ {
++	/*
++	 * TULIP 0420: an unconditional first line.
++	 *
++	 * No TULIP BATTERY line ever appeared on the phone, which leaves two very
++	 * different explanations: the personality is not matching, or start() runs
++	 * and sweet_spmi_init() fails silently (0413 only logs on the success path
++	 * and on the "timer unavailable" path). This line separates them - if it
++	 * does not print, the service never started.
++	 */
++	printf("TULIP BATTERY: SweetBattery::start entered\n");
++
+ 	if (!IOPMPowerSource::start(provider)) {
++		printf("TULIP BATTERY: IOPMPowerSource::start refused\n");
+ 		return false;
+ 	}
+ #if defined(ARM64_BOARD_CONFIG_VINCE)
+@@ -453,7 +465,12 @@
+ 	 * 100% and charging forever. Try the real lane now and keep the synthetic
+ 	 * source only when sweet_spmi_init() genuinely fails.
+ 	 */
+-	fReal = real != 0 && sweet_spmi_init() == 0;
++	{
++		int spmi = (real != 0) ? sweet_spmi_init() : -2;
++		fReal = (real != 0) && (spmi == 0);
++		printf("TULIP BATTERY: sweetbattery=%d sweet_spmi_init=%d -> fReal=%d\n",
++		    real, spmi, (int)fReal);
++	}
+ #else
+ 	fReal = real != 0 && vince_pmic_init() == 0;
+ #endif
+@@ -464,6 +481,7 @@
+ #endif
+ 	/* Publish a complete source BEFORE registerService wakes powerd. */
+ 	poll();
++	printf("TULIP BATTERY: first poll done, fReal=%d\n", (int)fReal);
+ 	if (fReal) {
+ 		fLoop = IOWorkLoop::workLoop();
+ 		fTimer = IOTimerEventSource::timerEventSource(this, &SweetBattery::timerFired);
