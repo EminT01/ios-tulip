@@ -1,0 +1,36 @@
+Subject: tulip: vm_pages[] slots for the RAM holes (0414)
+
+First wide-RAM boot (0412) panicked in vm_page_init:
+  vm_resident.c:2627 Assertion failed: phys_page == VM_PAGE_GET_PHYS_PAGE(mem)
+
+On arm64 vm_pages[i] stands for physical page vm_first_phys_ppnum + i, so the
+array can not skip a hole: the first page after the hole has index i but
+phys_page > first + i. pmap_startup() now gives every skipped page frame of a
+hole its own slot, marked vmp_error (the "retired page" flag the release loop
+already skips), so those frames never reach the free lists. Only for VINCE;
+without holes the new loop never runs.
+
+--- a/osfmk/vm/vm_resident.c
++++ b/osfmk/vm/vm_resident.c
+@@ -1559,6 +1559,21 @@
+ 		}
+ #endif /* defined(__arm64__) */
+ 
++#if defined(__arm64__) && defined(ARM64_BOARD_CONFIG_VINCE)
++		/*
++		 * TULIP 0414: on arm64 vm_pages[i] stands for physical page vm_first_phys_ppnum + i
++		 * (VM_PAGE_GET_PHYS_PAGE), so the array cannot skip a hole in the managed range. pmap_next_page()
++		 * steps over the tulip RAM holes (0412); give every skipped page frame its own retired slot, which the
++		 * release loop below leaves off the free lists.
++		 */
++		while (i > 0 && (uint64_t)vm_first_phys_ppnum + i < (uint64_t)phys_page && i + 1 < npages) {
++			++vm_pages_count;
++			vm_page_init(&vm_pages[i], (ppnum_t)(vm_first_phys_ppnum + i), FALSE);
++			vm_pages[i].vmp_error = TRUE;
++			++i;
++		}
++#endif /* defined(__arm64__) && defined(ARM64_BOARD_CONFIG_VINCE) */
++
+ #if defined(__x86_64__)
+ 		/* The x86 clump freeing code requires increasing ppn's to work correctly */
+ 		if (i > 0) {
