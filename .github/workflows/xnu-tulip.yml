@@ -154,6 +154,13 @@ jobs:
           python3 -I tools/mkadt_tulip.py --wide out/tulip-wide.adt
           python3 -I tools/verify_adt_tulip.py out/tulip-wide.adt
           python3 -I tools/mkpayload_tulip.py "$K" out/tulip-wide.adt out/tulip-wide.payload
+          # TULIP 0412: @2x ADT (use with tulipfb_scale=2; no red status bar), plain and wide
+          python3 -I tools/mkadt_tulip.py --scale 2 out/tulip-s2.adt
+          python3 -I tools/verify_adt_tulip.py out/tulip-s2.adt
+          python3 -I tools/mkpayload_tulip.py "$K" out/tulip-s2.adt out/tulip-s2.payload
+          python3 -I tools/mkadt_tulip.py --wide --scale 2 out/tulip-wide-s2.adt
+          python3 -I tools/verify_adt_tulip.py out/tulip-wide-s2.adt
+          python3 -I tools/mkpayload_tulip.py "$K" out/tulip-wide-s2.adt out/tulip-wide-s2.payload
           # shim only (no stock boot image in CI): build with the same flags as shim-tulip/build.py
           cd shim-tulip && mkdir -p ../out/shimobj
           for s in start.S shim.c console.c mmu.c fdt.c loader.c; do

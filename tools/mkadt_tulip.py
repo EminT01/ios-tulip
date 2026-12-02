@@ -145,8 +145,10 @@ def build_tulip_adt(seed=None):
         ('compatible', cstr('tulip,display') + cstr('vince,display') + cstr('sweet,display') + b'\0'),
         # IOMobileFramebuffer reads the canvas from this node: the iPhone X size AppleCLCD presents (1125x2436,
         # 375x812 points @3x; the panel shows the centered 1080x2160 part), as sweet's ADT does.
-        ('canvas-width', u32(1125)),
-        ('canvas-height', u32(2436)),
+        # (--scale 2: 750x1624, the size tulipfb_scale=2 presents; the ADT has to say so from the start, or
+        # SpringBoard reads @3x before AppleCLCD corrects it at run time and draws the red rdar:45025538 bar)
+        ('canvas-width', u32(1125 * DISPLAY_SCALE // 3)),
+        ('canvas-height', u32(2436 * DISPLAY_SCALE // 3)),
     ])
 
     # SDHCI eMMC Storage Node. Lives at the ROOT of the tree: bsd/dev/tulip_sdhci.c looks it up as
