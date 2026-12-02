@@ -26,6 +26,13 @@ MEM_SIZE = 0x5c000000  # 1.44 GiB: 0xa0400000..0xfc3fffff, inside the RAM bank t
 
 PANIC_LOG_SIZE = 0x100000  # 1 MB panic log buffer
 
+# TULIP 0412: "wide" RAM layout. XNU manages 0x40000000..0xfc3fffff as one span and skips the HOLES, which are
+# not usable RAM: 0x85600000-0xa03fffff holds the no-map carve-outs (TZ/modem), a 29 MiB RAM island, the LK splash
+# framebuffer (0x9d400000, 36 MiB) and ramoops (0xa0000000). The default layout is unchanged.
+WIDE = False
+WIDE_BASE = 0x40000000
+WIDE_HOLES = [(0x85600000, 0xa0400000)]
+
 # TULIP: the scale UIKit sees. It has to match the size AppleCLCD presents
 # (boot-arg tulipfb_scale): 3 = 1125x2436 @3x (iPhone X), 2 = 750x1624 @2x.
 # A mismatch is what makes UIKit draw the red "rdar:45025538" status bar.
@@ -78,6 +85,9 @@ def node(name, props=(), children=()):
 def build_tulip_adt(seed=None):
     phys_base = PHYS_BASE
     mem_size = MEM_SIZE
+    if WIDE:
+        mem_size = (PHYS_BASE + MEM_SIZE) - WIDE_BASE  # same top (0xfc400000), lower base
+        phys_base = WIDE_BASE
 
     panic_base = phys_base + mem_size - PANIC_LOG_SIZE
     mem_size -= PANIC_LOG_SIZE
@@ -106,7 +116,7 @@ def build_tulip_adt(seed=None):
         ('effective-production-status-ap', u32(0)),
         ('certificate-security-mode', u32(1)),
         ('effective-security-mode-sep', u32(1)),
-    ], [
+    ] + ([('tulip-ram-holes', u64(*[v for h in WIDE_HOLES for v in h]))] if WIDE else []), [
         node('memory-map', [ph()]),
         node('asmb', [ph(), ('lp-sip0', u64(0x6f)), ('lp-sip1', u32(1))])
     ])
@@ -278,11 +288,14 @@ def main():
     parser = argparse.ArgumentParser(description="Generate Tulip Apple Device Tree")
     parser.add_argument("output", help="Output .adt file path")
     parser.add_argument("--dump", action="store_true", help="Print human readable tree")
+    parser.add_argument("--wide", action="store_true",
+                        help="TULIP 0412: manage 0x40000000..0xfc3fffff (about 2.4 GB usable) instead of 1.44 GiB; needs the 0412 kernel")
     parser.add_argument("--scale", type=int, default=3,
                         help="UIKit display scale; must match boot-arg tulipfb_scale (2 or 3)")
     args = parser.parse_args()
 
-    global DISPLAY_SCALE
+    global DISPLAY_SCALE, WIDE
+    WIDE = args.wide
     if args.scale in (2, 3):
         DISPLAY_SCALE = args.scale
     else:

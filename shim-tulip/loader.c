@@ -122,8 +122,38 @@ const char *loader_boot(uintptr_t dtb)
 
 	uint64_t pa_of_va_base = p->phys_base - p->virt_base;
 
-	if (rd_end > p->phys_base && rd_start < p->phys_base + p->mem_size)
+	/*
+	 * TULIP 0412: with the wide RAM layout the managed range also contains the place LK put this loader and the
+	 * payload, so the old "ramdisk inside [phys_base, phys_base + mem_size)" test would always fire. What must
+	 * not overlap is the memory the kernel image, the ADT and boot_args are copied to, and it must not overlap
+	 * this loader or the payload either (they are read while copying).
+	 */
+	uint64_t dst_lo = ~0ULL;
+	for (uint32_t i = 0; i < p->nsegs; i++) {
+		uint64_t a = p->segs[i].vmaddr + pa_of_va_base;
+		if (a < dst_lo)
+			dst_lo = a;
+	}
+	uint64_t dst_hi = p->kernel_end + pa_of_va_base + p->adt_size + 3 * PAGE_4K;
+	uintptr_t shim_lo, shim_hi;
+	__asm__ volatile("adr %0, _head" : "=r"(shim_lo));
+	__asm__ volatile("adr %0, _stack_top" : "=r"(shim_hi));
+	if (rd_end > dst_lo && rd_start < dst_hi) {
+		con_hex("RD START", rd_start);
+		con_hex("RD END", rd_end);
+		con_hex("DST LO", dst_lo);
+		con_hex("DST HI", dst_hi);
 		return "ramdisk overlaps kernel memory";
+	}
+	if (shim_hi > dst_lo && shim_lo < dst_hi) {
+		con_hex("SHIM LO", shim_lo);
+		con_hex("SHIM HI", shim_hi);
+		con_hex("DST LO", dst_lo);
+		con_hex("DST HI", dst_hi);
+		return "loader overlaps kernel memory";
+	}
+	if (dst_lo < p->phys_base || dst_hi > p->phys_base + p->mem_size)
+		return "kernel image outside the managed RAM range";
 
 	con_str("LOADER",  "Copying kernel segments...");
 	for (uint32_t i = 0; i < p->nsegs; i++) {

@@ -23,9 +23,26 @@ def main(path):
     ch = P(kids['chosen'])
     base, size = struct.unpack('<Q', ch['dram-base'])[0], struct.unpack('<Q', ch['dram-size'])[0]
     end = base + size - 1
-    check(any(a <= base and end <= b for a, b in RAM), f'DRAM 0x{base:x}-0x{end:x} is inside one RAM bank')
-    check(end < FB[0] or base > FB[1], 'DRAM does not overlap the splash framebuffer')
-    check(end < RAMOOPS[0] or base > RAMOOPS[1], 'DRAM does not overlap ramoops')
+    if 'tulip-ram-holes' in ch:
+        # wide layout: the span may cross banks, but everything outside the listed holes must be RAM
+        hv = struct.unpack('<%dQ' % (len(ch['tulip-ram-holes']) // 8), ch['tulip-ram-holes'])
+        holes = sorted(zip(hv[0::2], hv[1::2]))
+        segs, cur = [], base
+        for hs, he in holes:
+            if hs > cur:
+                segs.append((cur, hs - 1))
+            cur = max(cur, he)
+        if cur <= end:
+            segs.append((cur, end))
+        check(all(any(a <= x and y <= b for a, b in RAM) for x, y in segs),
+              'wide: every DRAM piece outside the holes is inside one RAM bank: ' + ', '.join('0x%x-0x%x' % t for t in segs))
+        check(all(hs <= FB[0] and FB[1] < he for hs, he in holes if hs <= FB[0] < he) and any(hs <= FB[0] and FB[1] < he for hs, he in holes),
+              'wide: splash framebuffer is inside a hole')
+        check(any(hs <= RAMOOPS[0] and RAMOOPS[1] < he for hs, he in holes), 'wide: ramoops is inside a hole')
+    else:
+        check(any(a <= base and end <= b for a, b in RAM), f'DRAM 0x{base:x}-0x{end:x} is inside one RAM bank')
+        check(end < FB[0] or base > FB[1], 'DRAM does not overlap the splash framebuffer')
+        check(end < RAMOOPS[0] or base > RAMOOPS[1], 'DRAM does not overlap ramoops')
     check(base % 0x200000 == 0, 'DRAM base is 2 MiB aligned')
     io = kids['arm-io']; soc = struct.unpack('<3Q', P(io)['ranges'])[1]
     gic = P({c.name: c for c in io.children}['gic'] if False else [c for c in io.children if P(c)['name'].rstrip(b'\0') == b'gic'][0])

@@ -150,6 +150,10 @@ jobs:
           python3 -I tools/mkadt_tulip.py out/tulip.adt
           python3 -I tools/verify_adt_tulip.py out/tulip.adt
           python3 -I tools/mkpayload_tulip.py "$K" out/tulip.adt out/tulip.payload
+          # TULIP 0412: second payload with the wide RAM layout (needs TULIP_KA/RA when packing the boot image)
+          python3 -I tools/mkadt_tulip.py --wide out/tulip-wide.adt
+          python3 -I tools/verify_adt_tulip.py out/tulip-wide.adt
+          python3 -I tools/mkpayload_tulip.py "$K" out/tulip-wide.adt out/tulip-wide.payload
           # shim only (no stock boot image in CI): build with the same flags as shim-tulip/build.py
           cd shim-tulip && mkdir -p ../out/shimobj
           for s in start.S shim.c console.c mmu.c fdt.c loader.c; do
