@@ -82,6 +82,13 @@ def e7t_dtbs(stock):
 def pack_bootimg(stock, kernel, out_path, ramdisk_override=None):
     (ks, ka, rs, ra, ss, sa, ta, ps, hv, osv) = struct.unpack("<10I", stock[8:48])
     assert hv == 0
+    # A RAM layout that puts the kernel somewhere other than the stock header's kernel_addr needs the
+    # bootloader to place this shim and the payload higher too: TULIP_KA / TULIP_RA / TULIP_TA override the
+    # header's kernel, ramdisk and tags load addresses. Default: keep the stock values.
+    print("stock header: kernel_addr 0x%x ramdisk_addr 0x%x tags_addr 0x%x" % (ka, ra, ta), file=sys.stderr)
+    ka = int(os.environ.get("TULIP_KA", str(ka)), 0)
+    ra = int(os.environ.get("TULIP_RA", str(ra)), 0)
+    ta = int(os.environ.get("TULIP_TA", str(ta)), 0)
     pg = lambda n: (n + ps - 1) // ps * ps
     koff = ps
     stock_k = ks
