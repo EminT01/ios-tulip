@@ -1,0 +1,58 @@
+TULIP 0418: let the PM660 battery path actually compile on tulip
+
+The battery still read 100 % / "charging" after 0413 and 0417, and the boot
+log said why:
+
+  TULIP BATTERY: SPMI arb=0x30000000 APIDs=512, observer reads only
+  TULIP BATTERY: static fallback, 100% 4200mV external=1 charging=0
+
+That second line is the PMI8950 arm of SweetBattery::poll(), the one guarded by
+
+    #if defined(ARM64_BOARD_CONFIG_VINCE)
+
+0185 sets MACHINE_FLAGS_ARM64_VINCE = -DARM64_BOARD_CONFIG_VINCE -DVINCE_TULIP=1,
+so BOTH symbols are defined on Redmi Note 6 Pro and this arm is the one that
+compiled. It reads vince_pmic_read(0x240 / 0x212 / 0x213), registers that do not
+exist on a PM660: every read failed, valid stayed false, and the early return
+published a hard-coded 100 %, 4200 mV and external=1.
+
+0413's PM660 code sits in the #else arm of that same switch, so on tulip it was
+never built at all - which is also why no "PM660 lane up" line ever appeared.
+
+The guard now excludes VINCE_TULIP:
+
+    #if defined(ARM64_BOARD_CONFIG_VINCE) && !defined(VINCE_TULIP)
+
+so the MSM8953 path is only used by a real vince build, and tulip falls into the
+PM660 arm where sweet_spmi_read() drives the real charger.
+
+Verified with the CI's own patch order (0413, 0416, 0417, then 0418) on a
+pristine tree; git apply --check passes for all four and the result matches the
+hand-edited file.
+--- a/iokit/Kernel/arm/SweetBattery.cpp	2026-12-02 22:51:45.484197078 +0300
++++ b/iokit/Kernel/arm/SweetBattery.cpp	2026-12-02 22:51:45.486849575 +0300
+@@ -272,7 +272,23 @@
+ void
+ SweetBattery::poll(void)
+ {
+-#if defined(ARM64_BOARD_CONFIG_VINCE)
++/*
++ * TULIP 0418: VINCE_TULIP has to be excluded here, not just tested elsewhere.
++ *
++ * MACHINE_FLAGS_ARM64_VINCE (0185) defines BOTH ARM64_BOARD_CONFIG_VINCE and
++ * VINCE_TULIP=1, so on Redmi Note 6 Pro this first arm was the one that
++ * compiled - the PMI8950 path with vince_pmic_read(0x240 / 0x212 / 0x213),
++ * registers that do not exist on the PM660. Every read failed, valid stayed
++ * false and the early return published a hard-coded 100 % / 4200 mV / external,
++ * which is exactly what the boot log showed:
++ *
++ *   TULIP BATTERY: SPMI arb=0x30000000 APIDs=512, observer reads only
++ *   TULIP BATTERY: static fallback, 100% 4200mV external=1 charging=0
++ *
++ * 0413's PM660 code sat in the #else arm and was never built on tulip. The
++ * vince_pmic path now only survives for a real MSM8953 build.
++ */
++#if defined(ARM64_BOARD_CONFIG_VINCE) && !defined(VINCE_TULIP)
+ 	/*
+ 	 * PMI8950: fuel gauge monotonic SOC (page 0x240, reg 0x09/0x0a shadow pair, 0..255) mapped like qpnp-fg
+ 	 * get_prop_capacity; charger USB presence (0x213 RT_STS bit2 source detect, bit1 over-voltage, INPUT_STS 0x0d
