@@ -1,0 +1,105 @@
+TULIP 0422: sample the touch panel on its own thread
+
+Touch felt laggy because it was not being sampled on its own schedule at all.
+tulip_touch_poll() was called from the tail of tulip_sdhci_read_blocks(), so the
+panel was only read while the system was doing eMMC I/O. With no storage traffic
+in flight the NT36672A's FIFO just filled up and the window server heard nothing;
+the moment something touched the disk a burst of stale samples went out. 0411's
+"poll every 4 ms" only moved the rate gate inside a function that was rarely
+reached, which is why it made no visible difference.
+
+The poll now runs in tulip_touch_poll_thread(), started next to the probe thread
+when touchprobe=3, and the call in tulip_sdhci_read_blocks() is gone.
+
+Period: 3 ms by default - well above the ~120 Hz the controller produces (so no
+I2C traffic is wasted re-reading the same sample) and low enough that a finger is
+seen inside a single 60 Hz frame. touchpoll=us still overrides it, clamped to
+1..20 ms as before. The thread waits for tt_ready, which the probe thread sets
+once it has located the event page, and prints
+
+  TULIP NVT: poll thread running every <n> us
+
+so the effective rate is visible in the boot log.
+--- a/bsd/dev/tulip_sdhci.c	2026-12-03 00:37:37.606006598 +0300
++++ b/bsd/dev/tulip_sdhci.c	2026-12-03 00:37:37.608061188 +0300
+@@ -657,6 +657,48 @@
+ 	tt_ready = (found > 0);
+ }
+ 
++/*
++ * TULIP 0422: sample the panel on its own thread.
++ *
++ * The NT36672A updates its FIFO at roughly 120 Hz, so reading faster than
++ * ~8 ms buys nothing but I2C traffic - but reading it from the eMMC path meant
++ * it usually ran far slower than that, or not at all. 3 ms is the compromise:
++ * comfortably above what the controller produces, and low enough that the
++ * window server sees a finger well inside one 60 Hz frame. touchpoll=us still
++ * overrides it, clamped to 1..20 ms.
++ */
++static void
++tulip_touch_poll_thread(void *arg, wait_result_t w)
++{
++	static uint32_t poll_us;
++
++	(void)arg; (void)w;
++
++	if (poll_us == 0) {
++		uint32_t us = 3000;
++
++		PE_parse_boot_argn("touchpoll", &us, sizeof(us));
++		if (us < 1000) {
++			us = 1000;
++		}
++		if (us > 20000) {
++			us = 20000;
++		}
++		poll_us = us;
++	}
++
++	/* tt_ready is set by the probe thread once the event page is known. */
++	while (!tt_ready) {
++		tulip_udelay(10000);
++	}
++	printf("TULIP NVT: poll thread running every %u us\n", poll_us);
++
++	for (;;) {
++		tulip_touch_poll();
++		tulip_udelay(poll_us);
++	}
++}
++
+ static void
+ tulip_touch_start(void)
+ {
+@@ -670,6 +712,15 @@
+ 		if (kernel_thread_start(tulip_touch_nvt_thread, NULL, &th) == KERN_SUCCESS) {
+ 			thread_deallocate(th);
+ 		}
++		/*
++		 * TULIP 0422: the probe thread returns once the event page is known,
++		 * so the polling lives in a second thread that waits for tt_ready.
++		 */
++		if (kernel_thread_start(tulip_touch_poll_thread, NULL, &th) == KERN_SUCCESS) {
++			thread_deallocate(th);
++		} else {
++			printf("TULIP NVT: poll thread did not start\n");
++		}
+ 		return;
+ 	}
+ 	tt_spin = (on == 2);
+@@ -6107,7 +6158,14 @@
+ 				}
+ 			}
+ 		}
+-		tulip_touch_poll();
++		/*
++		 * TULIP 0422: the touch poll used to run from here, which meant the
++		 * panel was only sampled while the system was reading from eMMC. With
++		 * no disk I/O in flight the finger was never read at all, so taps sat
++		 * in the controller FIFO until something happened to touch storage -
++		 * that is the "laggy touch" everyone was seeing. It now has its own
++		 * thread (see tulip_touch_poll_thread) and this call is gone.
++		 */
+ 	}
+ 	return error;
+ }
