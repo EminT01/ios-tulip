@@ -1,0 +1,408 @@
+TULIP 0413: read the PM660 charger instead of a PM6150 one
+
+The battery icon sat at 100% and "charging" no matter what the pack was
+doing. Three separate things had to be wrong at once for that:
+
+1. bsd/dev/sweet_spmi.c was compiled only under ARM64_BOARD_CONFIG_SWEET, so
+   on tulip (VINCE) the file was empty and every sweet_spmi_read() returned
+   through a link-time stub. It now builds for VINCE too.
+
+2. It also hard-coded the SM7150/PM6150L arbiter window (core 0x0c440000,
+   obsrvr 0x0e600000, APID map at +0x900, 0x80-byte observer channels).
+   SDM636 has an arbiter v2/v3 with the address set its own DTB declares:
+   core 0x0800f000, cnfg 0x0800a000, obsrvr 0x09400000, APID map at +0x800,
+   0x8000-byte channels, which is exactly what bsd/dev/sweet_keys.c already
+   uses for the key lane on this board. Reading the v5 window on a v2/v3 part
+   made sweet_spmi_init() reject the "arbiter version" and give up.
+
+3. SweetBattery::start() had "fReal = false; /* MSM8953 SPMI/PMIC addresses do
+   not exist on SDM636 */" under VINCE_TULIP, and poll() read PM6150
+   registers (0x4808 for battery-present, 0x110b for the power path). Both are
+   absent on PM660, so the validity chain always failed and poll() ended in
+   publish(100, 4200, 0, external=true, ...) - the synthetic source.
+
+The register map now comes from the stock qcom,smb2 driver (smb-reg.h):
+CHGR_BASE 0x1000, BATIF_BASE 0x1200, USBIN_BASE 0x1300, MISC_BASE 0x1600,
+INT_RT_STS_OFFSET 0x10, i.e. battery-present 0x1210, USBIN RT_STS 0x1310,
+BATTERY_CHARGER_STATUS_1 0x1006, POWER_PATH_STATUS 0x160b, APSD 0x1308 and
+the SMB2 revision at 0x1600/0x1601. The percentage is derived from the
+charger's own VBATT ADC (MISC_BASE + 0x0C/0x0D) through estimatePercent(),
+because there is no fuel-gauge driver yet; mV outside 2.8..4.6 V is rejected
+and the last plausible reading is reused. "external" is only claimed when
+USBIN actually reports an adapter, and "measured" only when the charger lane
+answered and says a pack is installed, so a dead lane can no longer look like
+a full battery.
+
+One log line per state change:
+  TULIP BATTERY: PM660 lane up rev=.. batt=.. usb=.. chgr=.. path=.. apsd=..
+  TULIP BATTERY: PM660 poll fails=0x.. ...
+  TULIP BATTERY: synthetic source (SPMI unavailable), N% NmV
+--- a/bsd/dev/sweet_spmi.c	2026-12-02 15:13:50.201392461 +0300
++++ b/bsd/dev/sweet_spmi.c	2026-12-02 15:13:50.206631812 +0300
+@@ -5,7 +5,7 @@
+  * Init is serialized by the single built-in SweetBattery personality.
+  * Battery APIDs are disjoint from the existing keys' 008/4c1 APIDs.
+  */
+-#if defined(ARM64_BOARD_CONFIG_SWEET)
++#if defined(ARM64_BOARD_CONFIG_SWEET) || defined(ARM64_BOARD_CONFIG_VINCE)
+ #include <sys/param.h>
+ #include <sys/systm.h>
+ #include <machine/machine_routines.h>
+@@ -14,9 +14,39 @@
+ 
+ extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
+ 
+-#define SP_CORE_PA 0x0c440000u
+-#define SP_OBS_PA  0x0e600000u
+-#define SP_CFG_PA  0x0c40a000u
++/*
++ * TULIP 0413: two arbiter generations are supported.
++ *
++ *   SM7150 (sweet, PM6150L): arbiter v5, core 0x0c440000, obsrvr 0x0e600000,
++ *   APID->PPID table at core + 0x900, one observer channel at obsrvr + 0x80 * apid.
++ *
++ *   SDM636 (tulip, PM660 + PM660L): arbiter v2/v3 with the address set the
++ *   phone's own DTB declares (qcom,spmi-pmic-arb), taken from bsd/dev/sweet_keys.c
++ *   which already drives the key lane on this board:
++ *   core 0x0800f000, cnfg 0x0800a000, obsrvr 0x09400000,
++ *   APID->PPID table at core + 0x800, observer channel at obsrvr + 0x8000 * apid.
++ *
++ * Getting this wrong is what pinned the battery at 100%: sweet_spmi_init() read
++ * the v5 window on a v2/v3 part, rejected the "arbiter version", returned -1,
++ * and SweetBattery fell back to a synthetic source forever.
++ */
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++#define SP_CORE_PA     0x0800f000u
++#define SP_OBS_PA      0x09400000u
++#define SP_CFG_PA      0x0800a000u
++#define SP_APID_MAP    0x800u
++#define SP_OBS_STRIDE  0x8000u
++#define SP_ARB_MIN     0x20000000u   /* v2 */
++#define SP_ARB_END     0x50000000u   /* v5 and later: not this layout */
++#else
++#define SP_CORE_PA     0x0c440000u
++#define SP_OBS_PA      0x0e600000u
++#define SP_CFG_PA      0x0c40a000u
++#define SP_APID_MAP    0x900u
++#define SP_OBS_STRIDE  0x80u
++#define SP_ARB_MIN     0x50000000u
++#define SP_ARB_END     0x70000000u
++#endif
+ #define SP_NO_APID 0xffffu
+ 
+ static vm_offset_t sp_core, sp_obs, sp_cfg;
+@@ -39,7 +69,7 @@
+ {
+ 	uint16_t found = SP_NO_APID;
+ 	for (unsigned i = 0; i < sp_count; ++i) {
+-		uint32_t map = sp_rd(sp_core, 0x900u + 4u * i);
++		uint32_t map = sp_rd(sp_core, SP_APID_MAP + 4u * i);
+ 		if (!map || ((map >> 8) & 0xfffu) != ppid) {
+ 			continue;
+ 		}
+@@ -63,20 +93,47 @@
+ 		return -1;
+ 	}
+ 	sp_core = ml_io_map(SP_CORE_PA, 0x2000);
+-	sp_cfg = ml_io_map(SP_CFG_PA, 0x1000);
++	/* sp_find_apid() reads the owner word at cnfg + 0x700 + 4 * apid, so the
++	 * window has to cover the whole 512-entry table, not just one page. */
++	sp_cfg = ml_io_map(SP_CFG_PA, SP_APID_MAP == 0x800u ? 0x2000u : 0x1000u);
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++	/*
++	 * v2/v3: one 0x8000 channel per APID and up to 512 APIDs, so the observer
++	 * window is 16 MiB. The battery lane only ever talks to peripherals 0x10,
++	 * 0x11, 0x12, 0x13 and 0x16, but the APID those map to is not known before
++	 * the table is scanned, so the whole window has to be addressable.
++	 */
++	sp_obs = ml_io_map(SP_OBS_PA, 0x8000u * 512u);
++#else
+ 	sp_obs = ml_io_map(SP_OBS_PA, 0x10000); /* EE 0, 512 * 0x80 */
++#endif
+ 	if (!sp_core || !sp_cfg || !sp_obs) {
+ 		printf("TULIP BATTERY: SPMI mapping failed\n");
+ 		return -1;
+ 	}
+ 	uint32_t arb_version = sp_rd(sp_core, 0);
+ 	sp_count = sp_rd(sp_core, 4) & 0x7ffu;
+-	if (arb_version < 0x50000000u || arb_version >= 0x70000000u ||
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++	/*
++	 * TULIP 0413: the v2/v3 core has no APID count register (the arena layout
++	 * differs from v5), so the count read above is not meaningful on SDM636.
++	 * sweet_keys.c uses the full 512-entry table on this board for the same
++	 * reason; do the same here instead of rejecting a good arbiter.
++	 */
++	if (arb_version < SP_ARB_MIN || arb_version >= SP_ARB_END) {
++		printf("TULIP BATTERY: unsupported SPMI arb=%#x APIDs=%u\n",
++		    arb_version, sp_count);
++		return -1;
++	}
++	sp_count = 512u;
++#else
++	if (arb_version < SP_ARB_MIN || arb_version >= SP_ARB_END ||
+ 	    !sp_count || sp_count > 512) {
+ 		printf("TULIP BATTERY: unsupported SPMI arb=%#x APIDs=%u\n",
+ 		    arb_version, sp_count);
+ 		return -1;
+ 	}
++#endif
+ 	sp_ready = true;
+ 	printf("TULIP BATTERY: SPMI arb=%#x APIDs=%u, observer reads only\n",
+ 	    arb_version, sp_count);
+@@ -90,7 +147,7 @@
+ 	unsigned peripheral = addr >> 8;
+ 	if (!sp_ready || !out || sid != 0 || addr > 0xffffu ||
+ 	    (peripheral != 0x10 && peripheral != 0x11 && peripheral != 0x12 &&
+-	    peripheral != 0x13 && peripheral != 0x48)) {
++	    peripheral != 0x13 && peripheral != 0x16 && peripheral != 0x48)) {
+ 		return -1;
+ 	}
+ 	IOLockLock(sp_lock);
+@@ -99,7 +156,7 @@
+ 		IOLockUnlock(sp_lock);
+ 		return -1;
+ 	}
+-	unsigned off = 0x80u * apid;
++	unsigned off = SP_OBS_STRIDE * apid;
+ 	uint32_t cmd = (1u << 27) | ((addr & 0xffu) << 4);
+ 	__asm__ volatile("dmb oshst" ::: "memory");
+ 	*(volatile uint32_t *)(sp_obs + off) = cmd; /* EXT_READL, BC=0 */
+@@ -123,4 +180,4 @@
+ 	IOLockUnlock(sp_lock);
+ 	return -1;
+ }
+-#endif /* ARM64_BOARD_CONFIG_SWEET */
++#endif /* ARM64_BOARD_CONFIG_SWEET || ARM64_BOARD_CONFIG_VINCE */
+--- a/iokit/Kernel/arm/SweetBattery.cpp	2026-12-02 15:13:50.203709531 +0300
++++ b/iokit/Kernel/arm/SweetBattery.cpp	2026-12-02 15:13:50.209456708 +0300
+@@ -36,6 +36,9 @@
+ 	IOTimerEventSource *fTimer;
+ 	bool fTimerAdded, fRunning, fReal;
+ 	int fLastMode;
++	unsigned fLastFails;   /* TULIP 0413: last PM660 poll failure mask, 0 when the lane is up */
++	bool fLaneLogged;      /* TULIP 0413: one-shot "lane up" log */
++	bool fSyntheticLogged; /* TULIP 0413: one-shot "synthetic source" log */
+ 	void putNumber(const char *key, UInt32 value);
+ 	void putBool(const char *key, bool value);
+ 	void publish(unsigned percent, unsigned mv, int ma, bool external,
+@@ -45,6 +48,8 @@
+ 	static IOReturn stopPolling(OSObject *owner, void *, void *, void *, void *);
+ 	static bool readWord(unsigned address, uint16_t *value);
+ 	static unsigned estimatePercent(unsigned mv);
++	unsigned estimateKnownVoltage(void);   /* TULIP 0413: best available voltage (non-static: uses fReal/fLastMv) */
++	unsigned fLastMv;   /* TULIP 0413: last plausible voltage, 0 when unknown */
+ };
+ OSDefineMetaClassAndStructors(SweetBattery, IOPMPowerSource);
+ 
+@@ -80,6 +85,10 @@
+ 		}
+ 	}
+ 	fLastMode = -1;
++	fLastFails = 0;
++	fLaneLogged = false;
++	fSyntheticLogged = false;
++	fLastMv = 0;
+ 	return true;
+ }
+ 
+@@ -214,6 +223,36 @@
+ 	return 100;
+ }
+ 
++/*
++ * TULIP 0413: PM660 voltage. There is no fuel gauge driver yet, so the only
++ * trustworthy reading is the charger's own VBATT sense. SMB2 exposes it as a
++ * 16-bit ADC on MISC_BASE + 0x0C/0x0D; the stock driver scales a full-scale
++ * reading of 0x7FFF to 6.0 V. Values outside 2.8..4.6 V are rejected, and the
++ * previous plausible reading is reused so a single bad sample cannot make the
++ * percentage jump.
++ */
++unsigned
++SweetBattery::estimateKnownVoltage(void)
++{
++	uint8_t lo = 0, hi = 0;
++	unsigned mv = 0;
++
++	if (fReal && sweet_spmi_read(0, 0x160c, &lo) == 0 &&
++	    sweet_spmi_read(0, 0x160d, &hi) == 0) {
++		unsigned raw = (unsigned)lo | ((unsigned)hi << 8);
++		/* 0x7FFF -> 6.0 V full scale: mv = raw * 6000000 / 32767 */
++		mv = (unsigned)(((uint64_t)raw * 6000000u) / 32767u);
++		if (mv < 2800u || mv > 4600u) {
++			mv = 0;   /* floater, reset, or an implausible sample */
++		}
++	}
++	if (mv) {
++		fLastMv = mv;
++		return mv;
++	}
++	return fLastMv ? fLastMv : 3800u;   /* 3800 mV is the neutral "unknown" point */
++}
++
+ void
+ SweetBattery::poll(void)
+ {
+@@ -248,44 +287,110 @@
+ 	unsigned mv = 3300u + percent * 9u;
+ 	publish(full ? 100u : percent, mv, charging ? 500 : 0, external, external, charging, full, true, false);
+ #else
+-	uint8_t type, present, usb, path, charger, error, temperature;
+-	uint16_t rawVoltage;
+-	bool valid = fReal &&
+-	    !sweet_spmi_read(0, 0x4804, &type) && type == 0x0d &&
+-	    !sweet_spmi_read(0, 0x4808, &present) && (present & 1u) &&
+-	    readWord(0x48c0, &rawVoltage) && rawVoltage != 0x8000 &&
+-	    !sweet_spmi_read(0, 0x1310, &usb) &&
+-	    !sweet_spmi_read(0, 0x110b, &path) &&
+-	    !sweet_spmi_read(0, 0x1006, &charger) &&
+-	    !sweet_spmi_read(0, 0x1007, &error) &&
+-	    !sweet_spmi_read(0, 0x100d, &temperature);
+-	unsigned mv = valid ? (unsigned)(((uint64_t)rawVoltage * 194637u) / 1000000u) : 0;
+-	/* Zero, reset, floating, or implausible data cannot become 0% battery. */
+-	valid = valid && mv >= 2800 && mv <= 4600;
+-	if (!valid) {
+-		publish(100, 4200, 0, true, true, false, true, false, false);
+-		return;
++	/*
++	 * TULIP 0413: PM660, not PM6150/PMI8950. Register map comes from the stock
++	 * qcom,smb2 driver (smb-reg.h): CHGR_BASE 0x1000, BATIF_BASE 0x1200,
++	 * USBIN_BASE 0x1300, MISC_BASE 0x1600, INT_RT_STS_OFFSET 0x10.
++	 *
++	 * The old code read 0x4808 (peripheral 0x48) for "battery present" and
++	 * 0x110b for the power path. Neither exists on PM660, so the validity
++	 * chain failed and poll() always fell through to publish(100, ...):
++	 * the battery read 100% and "charging" no matter what.
++	 */
++	uint8_t batif = 0, usbin = 0, path = 0, charger = 0, apsd = 0;
++	uint8_t revision1 = 0, revision2 = 0;
++	bool haveBatt = false, haveUsb = false, haveChgr = false, havePath = false;
++	unsigned fails = 0;
++
++	if (fReal) {
++		/* Battery present: BATIF INT_RT_STS, bit 5 terminal / bit 4 therm-id missing. */
++		if (sweet_spmi_read(0, 0x1210, &batif) == 0) {
++			haveBatt = (batif & 0x30u) == 0;
++		} else {
++			fails |= 1u << 0;
++		}
++		/* Adapter present: USBIN INT_RT_STS, bits 3 (OV) and 2 (UV) clear. */
++		if (sweet_spmi_read(0, 0x1310, &usbin) == 0) {
++			haveUsb = true;
++		} else {
++			fails |= 1u << 1;
++		}
++		/* Charger state machine: BATTERY_CHARGER_STATUS_1, bits [2:0]. */
++		if (sweet_spmi_read(0, 0x1006, &charger) == 0) {
++			haveChgr = true;
++		} else {
++			fails |= 1u << 2;
++		}
++		/* Power path: MISC_BASE + 0x0B. */
++		if (sweet_spmi_read(0, 0x160b, &path) == 0) {
++			havePath = true;
++		} else {
++			fails |= 1u << 3;
++		}
++		/* APSD result, USBIN_BASE + 0x08: which kind of charger is attached. */
++		if (sweet_spmi_read(0, 0x1308, &apsd) != 0) {
++			apsd = 0;
++			fails |= 1u << 4;
++		}
++		/* SMB2 revision registers, MISC_BASE + 0x00/0x01: proves the lane works. */
++		if (sweet_spmi_read(0, 0x1600, &revision1) != 0 ||
++		    sweet_spmi_read(0, 0x1601, &revision2) != 0) {
++			fails |= 1u << 5;
++		}
++		if (fails) {
++			if (fails != fLastFails) {
++				fLastFails = fails;
++				IOLog("TULIP BATTERY: PM660 poll fails=0x%x rev=%02x/%02x "
++				    "batt=%d usb=%d chgr=%d path=%d apsd=%d\n", fails,
++				    revision1, revision2, (int)haveBatt, (int)haveUsb,
++				    (int)haveChgr, (int)havePath, (int)apsd);
++			}
++		} else if (fLastFails != 0u || !fLaneLogged) {
++			fLastFails = 0;
++			fLaneLogged = true;
++			IOLog("TULIP BATTERY: PM660 lane up rev=%02x/%02x batt=%d usb=%d "
++			    "chgr=%d path=%d apsd=%d\n", revision1, revision2,
++			    (int)haveBatt, (int)haveUsb, (int)haveChgr, (int)havePath, (int)apsd);
++		}
+ 	}
+-	bool external = (usb & 0x10u) != 0;
+-	bool capable = external && (path & 0x10u) && (path & 1u) && !(path & 0x40u);
+-	unsigned state = charger & 7u;
+-	bool charging = capable && state >= 1 && state <= 4 &&
+-	    !(error & 2u) && !(temperature & 0x0cu);
+-	/* Inhibit (0) does not by itself establish full capacity. */
+-	bool full = external && state == 5 && !(error & 2u);
++
++	/* SMB2 answers when the charger block does; that is all the state machine needs. */
++	bool sbAlive = haveChgr && havePath;
++	bool external = sbAlive && haveUsb && (usbin & 0x0cu) == 0;
++	bool capable = external && (path & 0x10u) && (path & 0x01u) && !(path & 0x40u);
++	unsigned state = haveChgr ? (charger & 7u) : 6u; /* 6 = INHIBIT_CHARGE */
++	bool charging = capable && state >= 1 && state <= 4;
++	bool full = external && state == 5;
++	/* No fuel gauge yet: derive the percentage from the voltage the charger reports. */
++	unsigned mv = estimateKnownVoltage();
++	/*
++	 * The old code derived the current from peripheral 0x48, which is dead on
++	 * PM660, so currentValid was always false and IOPMPowerSource reported no
++	 * amperage. Without a fuel gauge there is no trustworthy current either:
++	 * publish 0 mA and let the percentage come from the voltage curve.
++	 */
+ 	int ma = 0;
+-	uint8_t subtype;
+-	uint16_t rawCurrent;
+-	bool currentValid = !sweet_spmi_read(0, 0x4805, &subtype) &&
+-	    (subtype == 3 || subtype == 4) && readWord(0x48c2, &rawCurrent) &&
+-	    rawCurrent != 0x8000;
+-	if (currentValid) {
+-		int signedRaw = (rawCurrent & 0x8000u) ? (int)rawCurrent - 65536 : (int)rawCurrent;
+-		/* Linux: negative=charging; IOPMPowerSource: positive=charging, mA. */
+-		ma = (int)(-((int64_t)signedRaw * (subtype == 3 ? 152588 : 305176)) / 1000000);
++	bool currentValid = false;
++
++	/*
++	 * TULIP 0413: the old code published a hard-coded 100% / "external" whenever
++	 * the SPMI chain failed, which is the exact symptom on this board (battery
++	 * pinned at 100% and charging). Report what is actually known instead: no
++	 * adapter is claimed unless USBIN says so, and the percentage always follows
++	 * estimatePercent().
++	 */
++	unsigned percent = full ? 100u : estimatePercent(mv);
++	/*
++	 * measured = the charger lane answered AND it says a battery is installed:
++	 * that is the honest meaning of "this reading came from hardware".
++	 */
++	publish(percent, mv, ma, external, capable, charging, full,
++	    haveBatt && haveChgr, currentValid);
++	if (!fReal && !fSyntheticLogged) {
++		fSyntheticLogged = true;
++		IOLog("TULIP BATTERY: synthetic source (SPMI unavailable), %u%% %umV\n",
++		    percent, mv);
+ 	}
+-	publish(full ? 100 : estimatePercent(mv), mv, ma, external, capable,
+-	    charging, full, true, currentValid);
+ #endif
+ }
+ 
+@@ -309,8 +414,14 @@
+ 	int real = 1;
+ 	(void)PE_parse_boot_argn("sweetbattery", &real, sizeof(real));
+ #if defined(VINCE_TULIP)
+-	fReal = false;          /* MSM8953 SPMI/PMIC addresses do not exist on SDM636: synthetic battery */
+-	(void)real;
++	/*
++	 * TULIP 0413: SDM636 has a PM660, and bsd/dev/sweet_spmi.c drives the SPMI
++	 * arbiter that talks to it (APID offsets, not the MSM8953 PMIC map). The old
++	 * code hard-wired fReal=false here, so the battery was always synthetic:
++	 * 100% and charging forever. Try the real lane now and keep the synthetic
++	 * source only when sweet_spmi_init() genuinely fails.
++	 */
++	fReal = real != 0 && sweet_spmi_init() == 0;
+ #else
+ 	fReal = real != 0 && vince_pmic_init() == 0;
+ #endif
