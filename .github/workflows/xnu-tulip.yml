@@ -161,6 +161,13 @@ jobs:
           python3 -I tools/mkadt_tulip.py --wide --scale 2 out/tulip-wide-s2.adt
           python3 -I tools/verify_adt_tulip.py out/tulip-wide-s2.adt
           python3 -I tools/mkpayload_tulip.py "$K" out/tulip-wide-s2.adt out/tulip-wide-s2.payload
+          # TULIP 0424: iPhone XR size (828x1792 @2x); use with tulipfb_scale=2 tulipfb_xr=1
+          python3 -I tools/mkadt_tulip.py --xr out/tulip-xr.adt
+          python3 -I tools/verify_adt_tulip.py out/tulip-xr.adt
+          python3 -I tools/mkpayload_tulip.py "$K" out/tulip-xr.adt out/tulip-xr.payload
+          python3 -I tools/mkadt_tulip.py --wide --xr out/tulip-wide-xr.adt
+          python3 -I tools/verify_adt_tulip.py out/tulip-wide-xr.adt
+          python3 -I tools/mkpayload_tulip.py "$K" out/tulip-wide-xr.adt out/tulip-wide-xr.payload
           # shim only (no stock boot image in CI): build with the same flags as shim-tulip/build.py
           cd shim-tulip && mkdir -p ../out/shimobj
           for s in start.S shim.c console.c mmu.c fdt.c loader.c; do

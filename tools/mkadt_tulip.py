@@ -37,6 +37,8 @@ WIDE_HOLES = [(0x85600000, 0xa0400000)]
 # (boot-arg tulipfb_scale): 3 = 1125x2436 @3x (iPhone X), 2 = 750x1624 @2x.
 # A mismatch is what makes UIKit draw the red "rdar:45025538" status bar.
 DISPLAY_SCALE = 3
+# TULIP 0424: --xr = 414x896 points @2x (828x1792, iPhone XR): a real screen size, so UIKit finds a status bar for it.
+XR = False
 
 # Non-zero SOC base for arm-io so pe_arm_get_soc_base_phys() returns non-zero
 SOC_BASE = 0x01000000
@@ -147,8 +149,8 @@ def build_tulip_adt(seed=None):
         # 375x812 points @3x; the panel shows the centered 1080x2160 part), as sweet's ADT does.
         # (--scale 2: 750x1624, the size tulipfb_scale=2 presents; the ADT has to say so from the start, or
         # SpringBoard reads @3x before AppleCLCD corrects it at run time and draws the red rdar:45025538 bar)
-        ('canvas-width', u32(1125 * DISPLAY_SCALE // 3)),
-        ('canvas-height', u32(2436 * DISPLAY_SCALE // 3)),
+        ('canvas-width', u32(828 if XR else 1125 * DISPLAY_SCALE // 3)),
+        ('canvas-height', u32(1792 if XR else 2436 * DISPLAY_SCALE // 3)),
     ])
 
     # SDHCI eMMC Storage Node. Lives at the ROOT of the tree: bsd/dev/tulip_sdhci.c looks it up as
@@ -260,7 +262,7 @@ def build_tulip_adt(seed=None):
     if product_props:
         # TULIP: the d22ap template says artwork-scale-factor 3; with --scale 2 UIKit would load @3x artwork for an
         # @2x screen (the red rdar:45025538 status bar persisted with display-scale 2 alone).
-        product_props = [(k, u32(DISPLAY_SCALE) if k == 'artwork-scale-factor' else v) for k, v in product_props]
+        product_props = [(k, u32(DISPLAY_SCALE) if k == 'artwork-scale-factor' else (u32(1792) if XR and k == 'artwork-device-subtype' else v)) for k, v in product_props]
         product = [node('product', [ph()] + product_props)]
     else:
         product = [node('product', [
@@ -297,10 +299,15 @@ def main():
                         help="TULIP 0412: manage 0x40000000..0xfc3fffff (about 2.4 GB usable) instead of 1.44 GiB; needs the 0412 kernel")
     parser.add_argument("--scale", type=int, default=3,
                         help="UIKit display scale; must match boot-arg tulipfb_scale (2 or 3)")
+    parser.add_argument("--xr", action="store_true",
+                        help="TULIP 0424: 828x1792 @2x (iPhone XR size); implies --scale 2; use with tulipfb_scale=2 tulipfb_xr=1")
     args = parser.parse_args()
 
-    global DISPLAY_SCALE, WIDE
+    global DISPLAY_SCALE, WIDE, XR
     WIDE = args.wide
+    XR = args.xr
+    if XR:
+        args.scale = 2
     if args.scale in (2, 3):
         DISPLAY_SCALE = args.scale
     else:
