@@ -1,0 +1,74 @@
+TULIP 0415: carry the touch identity on the lift, not just the press
+
+A normal-speed tap left the UI stuck in "pressed"; a very fast tap worked. The
+difference is which HID events UIKit gets to pair up.
+
+SweetHIDTouch::touch() sent kIOHIDDigitizerEventIdentity only when the contact
+went down:
+
+    if (!was && down)
+        mask |= kIOHIDDigitizerEventIdentity;
+
+Touch and Range say what happened, Identity says which contact it happened to.
+A lift without Identity cannot be attached to the contact that was opened, so
+UIKit kept the touch live and went on drawing the press highlight. With a fast
+tap the press and the lift fall into the same poll window and are consumed
+together, which hides the bug; at normal speed they are separate frames and the
+anonymous lift is dropped.
+
+The edge latch had the same shape: fEdge[] was set on the press and never
+cleared, so a tap that started in the bottom edge band carried FromEdgeTip on
+its up event as well and UIKit read the release as the opening of a home
+gesture rather than the end of a tap.
+
+Identity now rides on every transition (one block, not two), and fEdge is
+cleared when the finger lifts.
+--- a/iokit/Kernel/arm/hid/SweetHID.cpp	2026-12-02 15:46:15.907186596 +0300
++++ b/iokit/Kernel/arm/hid/SweetHID.cpp	2026-12-02 15:46:15.909345129 +0300
+@@ -624,8 +624,20 @@
+ 		 */
+ 		UInt32 mask = fEdge[i] ? kIOHIDDigitizerEventFromEdgeTip : 0;
+ 		if (i == finger) {
++			/*
++			 * TULIP 0415: Identity has to ride on the UP event as well.
++			 *
++			 * Touch and Range describe what happened; Identity says which contact
++			 * it happened to. Sending it only on the press meant UIKit could not
++			 * attach the lift to the contact it had opened, so the touch stayed
++			 * live and the UI kept drawing the press highlight. A fast tap hides
++			 * this because press and lift land in the same poll window and are
++			 * consumed together; at normal speed they are separate frames and the
++			 * anonymous lift is dropped.
++			 */
+ 			if (was != down) {
+-				mask |= kIOHIDDigitizerEventTouch | kIOHIDDigitizerEventRange;
++				mask |= kIOHIDDigitizerEventTouch | kIOHIDDigitizerEventRange |
++				    kIOHIDDigitizerEventIdentity;
+ 			}
+ 			if (moved) {
+ 				mask |= kIOHIDDigitizerEventPosition;
+@@ -642,9 +654,6 @@
+ 					mask |= kIOHIDDigitizerEventSwipeUp;
+ 				}
+ 			}
+-			if (!was && down) {
+-				mask |= kIOHIDDigitizerEventIdentity;
+-			}
+ 		}
+ 		child->setIntegerValue(kIOHIDEventFieldDigitizerIndex, i);
+ 		child->setIntegerValue(kIOHIDEventFieldDigitizerIdentity, i + 2);
+@@ -661,6 +670,14 @@
+ 	if (down) {
+ 		fX[finger] = nx;
+ 		fY[finger] = ny;
++	} else {
++		/*
++		 * TULIP 0415: clear the edge latch on the lift. It is only set on the
++		 * press, so a contact that started in the bottom edge band kept
++		 * FromEdgeTip on its up event too and UIKit read the release as the
++		 * opening of a home gesture instead of the end of a tap.
++		 */
++		fEdge[finger] = false;
+ 	}
+ 	collection->setFixedValue(kIOHIDEventFieldDigitizerX, nx);
+ 	collection->setFixedValue(kIOHIDEventFieldDigitizerY, ny);

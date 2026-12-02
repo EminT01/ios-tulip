@@ -1,0 +1,161 @@
+TULIP 0417: map the SPMI observer channel lazily, not 16 MiB up front
+
+0413 turned the battery lane on for tulip and took the machine down at boot:
+
+  panic(cpu 0 caller ...kmem_invalid_object_panic): kmem_alloc(0xfffffff437446d60,
+  16777216, 0x1000021): failed with 3 @vn_kern.c:178
+
+16777216 is not a coincidence. sweet_spmi_init() mapped the whole v2/v3 observer
+arena in one go:
+
+    sp_obs = ml_io_map(SP_OBS_PA, 0x8000u * 512u);   /* 16 MiB */
+
+There is one 0x8000 channel per APID and up to 512 APIDs, so the window really is
+16 MiB - but ml_io_map() has to find that much contiguous kernel VM, and on this
+board it cannot. kmem_alloc() returned 3 (KERN_NO_SPACE) and the invalid-object
+panic fired before a single register was read. The old code never hit this
+because fReal was hard-wired to false, so sweet_spmi_init() was never called.
+
+Only the channels the battery actually talks to are needed: peripherals 0x10,
+0x11, 0x12, 0x13 and 0x16 resolve to a handful of APIDs. sp_obs_channel() now
+maps one 0x8000 channel the first time sp_find_apid() resolves an APID and caches
+it in sp_chan[] (8 entries), so the eager 16 MiB reservation is gone.
+
+The board split is kept: the SM7150/PM6150L v5 layout still maps its 64 KiB
+window up front, since there each channel is only 0x80 bytes.
+--- a/bsd/dev/sweet_spmi.c	2026-12-02 19:19:03.873005294 +0300
++++ b/bsd/dev/sweet_spmi.c	2026-12-02 19:19:03.875273783 +0300
+@@ -50,6 +50,15 @@
+ #define SP_NO_APID 0xffffu
+ 
+ static vm_offset_t sp_core, sp_obs, sp_cfg;
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++/* TULIP 0417: lazily mapped observer channels, one entry per APID we touch. */
++#define SP_CHAN_MAX 8
++static struct {
++	unsigned apid;
++	vm_offset_t va;
++} sp_chan[SP_CHAN_MAX];
++static unsigned sp_nchan;
++#endif
+ static IOLock *sp_lock;
+ static unsigned sp_count;
+ static bool sp_attempted, sp_ready;
+@@ -98,19 +107,32 @@
+ 	sp_cfg = ml_io_map(SP_CFG_PA, SP_APID_MAP == 0x800u ? 0x2000u : 0x1000u);
+ #if defined(ARM64_BOARD_CONFIG_VINCE)
+ 	/*
+-	 * v2/v3: one 0x8000 channel per APID and up to 512 APIDs, so the observer
+-	 * window is 16 MiB. The battery lane only ever talks to peripherals 0x10,
+-	 * 0x11, 0x12, 0x13 and 0x16, but the APID those map to is not known before
+-	 * the table is scanned, so the whole window has to be addressable.
++	 * TULIP 0417: do NOT map the whole observer arena up front.
++	 *
++	 * On v2/v3 there is one 0x8000 channel per APID and up to 512 APIDs, i.e.
++	 * a 16 MiB window. ml_io_map() has to find that much contiguous kernel VM,
++	 * and on this board it does not: kmem_alloc() came back with 3
++	 * (KERN_NO_SPACE) at exactly 16777216 bytes and ___kmem_invalid_object_panic
++	 * took the machine down before the battery driver ever read a register.
++	 *
++	 * Only the handful of channels we actually talk to need to be mapped, so
++	 * each one is mapped the first time sp_find_apid() resolves it and the
++	 * result is cached in sp_chan[].
+ 	 */
+-	sp_obs = ml_io_map(SP_OBS_PA, 0x8000u * 512u);
++	sp_obs = 0;   /* filled lazily by sp_obs_channel() */
+ #else
+ 	sp_obs = ml_io_map(SP_OBS_PA, 0x10000); /* EE 0, 512 * 0x80 */
+ #endif
+-	if (!sp_core || !sp_cfg || !sp_obs) {
++	if (!sp_core || !sp_cfg) {
++		printf("TULIP BATTERY: SPMI mapping failed\n");
++		return -1;
++	}
++#if !defined(ARM64_BOARD_CONFIG_VINCE)
++	if (!sp_obs) {
+ 		printf("TULIP BATTERY: SPMI mapping failed\n");
+ 		return -1;
+ 	}
++#endif
+ 	uint32_t arb_version = sp_rd(sp_core, 0);
+ 	sp_count = sp_rd(sp_core, 4) & 0x7ffu;
+ #if defined(ARM64_BOARD_CONFIG_VINCE)
+@@ -140,6 +162,37 @@
+ 	return 0;
+ }
+ 
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++/*
++ * TULIP 0417: map the 0x8000 observer channel for one APID, once.
++ * Returns 0 and the channel base, or -1 if it cannot be mapped.
++ */
++static int
++sp_obs_channel(unsigned apid, vm_offset_t *base)
++{
++	for (unsigned i = 0; i < sp_nchan; ++i) {
++		if (sp_chan[i].apid == apid) {
++			*base = sp_chan[i].va;
++			return 0;
++		}
++	}
++	if (sp_nchan >= SP_CHAN_MAX) {
++		return -1;
++	}
++	vm_offset_t va = ml_io_map(SP_OBS_PA + (vm_offset_t)SP_OBS_STRIDE * apid,
++	    SP_OBS_STRIDE);
++	if (!va) {
++		printf("TULIP BATTERY: observer channel map failed apid=%u\n", apid);
++		return -1;
++	}
++	sp_chan[sp_nchan].apid = apid;
++	sp_chan[sp_nchan].va = va;
++	sp_nchan++;
++	*base = va;
++	return 0;
++}
++#endif
++
+ int
+ sweet_spmi_read(unsigned sid, unsigned addr, uint8_t *out)
+ {
+@@ -156,19 +209,40 @@
+ 		IOLockUnlock(sp_lock);
+ 		return -1;
+ 	}
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++	vm_offset_t chan;
++	if (sp_obs_channel(apid, &chan) != 0) {
++		IOLockUnlock(sp_lock);
++		return -1;
++	}
++	unsigned off = 0;
++#else
+ 	unsigned off = SP_OBS_STRIDE * apid;
++#endif
+ 	uint32_t cmd = (1u << 27) | ((addr & 0xffu) << 4);
+ 	__asm__ volatile("dmb oshst" ::: "memory");
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++	*(volatile uint32_t *)(chan + off) = cmd; /* EXT_READL, BC=0 */
++#else
+ 	*(volatile uint32_t *)(sp_obs + off) = cmd; /* EXT_READL, BC=0 */
++#endif
+ 	__asm__ volatile("dsb osh" ::: "memory");
+ 	for (unsigned i = 0; i < 1000; ++i) {
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++		uint32_t status = sp_rd(chan, off + 0x08u);
++#else
+ 		uint32_t status = sp_rd(sp_obs, off + 0x08u);
++#endif
+ 		if (status & 1u) {
+ 			if (status & 0x0eu) {
+ 				IOLockUnlock(sp_lock);
+ 				return -1;
+ 			}
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++			*out = (uint8_t)sp_rd(chan, off + 0x18u);
++#else
+ 			*out = (uint8_t)sp_rd(sp_obs, off + 0x18u);
++#endif
+ 			IOLockUnlock(sp_lock);
+ 			return 0;
+ 		}

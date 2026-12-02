@@ -1,0 +1,138 @@
+TULIP 0421: map the SPMI observer channels in init, never inside poll()
+
+0418's build stopped dead right after
+
+  TULIP CPU: boot CPU 0 (MPIDR #x) registered, SGI1 verified
+
+with no further output. That line is the last statement of SweetCPU::start()
+before finishStart(topology), and finishStart() is where registerService()
+lets IOKit start matching services - SweetBattery among them. 0417 had moved the
+observer-channel ml_io_map() into sp_obs_channel(), which is called from
+sweet_spmi_read() and therefore from SweetBattery::poll(), so the very first
+battery read took the kernel map lock inside the boot thread's probe path and
+the machine never came back.
+
+Every mapping now happens in sweet_spmi_init(), before sp_ready is set: the five
+peripherals the lane uses (0x10, 0x11, 0x12, 0x13, 0x16) are resolved to APIDs
+and each 0x8000 channel is mapped once. That is 160 KiB instead of the 16 MiB
+that mapping the whole arena needed (0417's predecessor, which died with
+KERN_NO_SPACE), and poll() is left with nothing but sp_obs_channel() lookups.
+
+sp_obs_channel() is now a pure lookup that returns -1 if the channel was never
+mapped; sp_map_channel() does the resolving and the mapping, and both are
+declared up front because sweet_spmi_init() sits above them.
+
+Verified with the CI's patch order (0413 through 0421) on a pristine tree;
+git apply --check passes and the result matches the hand-edited file. Both board
+paths pass clang -fsyntax-only -Wall -Wextra warning-free.
+--- a/bsd/dev/sweet_spmi.c	2026-12-02 23:58:34.063411485 +0300
++++ b/bsd/dev/sweet_spmi.c	2026-12-02 23:58:34.066184587 +0300
+@@ -58,6 +58,9 @@
+ 	vm_offset_t va;
+ } sp_chan[SP_CHAN_MAX];
+ static unsigned sp_nchan;
++/* TULIP 0421: defined further down, but sweet_spmi_init() maps through them. */
++static uint16_t sp_find_apid(unsigned ppid);
++static int sp_map_channel(unsigned ppid);
+ #endif
+ static IOLock *sp_lock;
+ static unsigned sp_count;
+@@ -115,11 +118,12 @@
+ 	 * (KERN_NO_SPACE) at exactly 16777216 bytes and ___kmem_invalid_object_panic
+ 	 * took the machine down before the battery driver ever read a register.
+ 	 *
+-	 * Only the handful of channels we actually talk to need to be mapped, so
+-	 * each one is mapped the first time sp_find_apid() resolves it and the
+-	 * result is cached in sp_chan[].
++	 * Only the handful of channels the lane talks to need mapping, and they
++	 * are mapped a few lines below, inside this function (TULIP 0421), so
++	 * that poll() never has to call ml_io_map(). There is no single flat
++	 * window here: sp_obs_channel() returns one channel at a time.
+ 	 */
+-	sp_obs = 0;   /* filled lazily by sp_obs_channel() */
++	sp_obs = 0;   /* per-APID windows live in sp_chan[] */
+ #else
+ 	sp_obs = ml_io_map(SP_OBS_PA, 0x10000); /* EE 0, 512 * 0x80 */
+ #endif
+@@ -156,6 +160,29 @@
+ 		return -1;
+ 	}
+ #endif
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++	/*
++	 * TULIP 0421: map every observer channel the battery lane will use, now.
++	 * Five peripherals at 0x8000 bytes each is 160 KiB, not the 16 MiB the
++	 * whole arena would need, and it keeps ml_io_map() out of poll().
++	 */
++	{
++		static const unsigned needed[] = { 0x010, 0x011, 0x012, 0x013, 0x016 };
++		unsigned mapped = 0;
++
++		for (unsigned i = 0; i < sizeof(needed) / sizeof(needed[0]); ++i) {
++			/* the battery lane is sid 0; sweet_spmi_read() rejects anything else */
++			if (sp_map_channel((0u << 8) | needed[i]) == 0) {
++				mapped++;
++			}
++		}
++		if (!mapped) {
++			printf("TULIP BATTERY: no observer channel resolved, lane off\n");
++			return -1;
++		}
++		printf("TULIP BATTERY: %u observer channel(s) mapped\n", mapped);
++	}
++#endif
+ 	sp_ready = true;
+ 	printf("TULIP BATTERY: SPMI arb=%#x APIDs=%u, observer reads only\n",
+ 	    arb_version, sp_count);
+@@ -164,8 +191,15 @@
+ 
+ #if defined(ARM64_BOARD_CONFIG_VINCE)
+ /*
+- * TULIP 0417: map the 0x8000 observer channel for one APID, once.
+- * Returns 0 and the channel base, or -1 if it cannot be mapped.
++ * TULIP 0421: look up an already mapped observer channel.
++ *
++ * The mapping itself happens in sweet_spmi_init(), not here. Doing ml_io_map()
++ * from this function meant taking the kernel map lock inside
++ * SweetBattery::poll(), which runs from SweetCPU::finishStart() -> registerService()
++ * on the boot thread; the machine stopped dead right after
++ * "TULIP CPU: boot CPU 0 (MPIDR 0) registered, SGI1 verified" and never reached
++ * finishStart()'s own completion line. Taking every mapping up front, while the
++ * service is still being started, keeps IOKit's probe path free of map calls.
+  */
+ static int
+ sp_obs_channel(unsigned apid, vm_offset_t *base)
+@@ -176,6 +210,25 @@
+ 			return 0;
+ 		}
+ 	}
++	return -1;
++}
++
++/*
++ * Resolve one PPID and map its observer channel. Called once per peripheral the
++ * battery lane needs, from sweet_spmi_init().
++ */
++static int
++sp_map_channel(unsigned ppid)
++{
++	uint16_t apid = sp_find_apid(ppid);
++	if (apid == SP_NO_APID) {
++		return -1;
++	}
++	for (unsigned i = 0; i < sp_nchan; ++i) {
++		if (sp_chan[i].apid == apid) {
++			return 0;   /* shared channel, already mapped */
++		}
++	}
+ 	if (sp_nchan >= SP_CHAN_MAX) {
+ 		return -1;
+ 	}
+@@ -188,7 +241,6 @@
+ 	sp_chan[sp_nchan].apid = apid;
+ 	sp_chan[sp_nchan].va = va;
+ 	sp_nchan++;
+-	*base = va;
+ 	return 0;
+ }
+ #endif

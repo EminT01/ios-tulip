@@ -1,0 +1,51 @@
+TULIP 0416: declare the SPMI battery lane and BATT_MAH on the VINCE build
+
+0413 made SweetBattery call sweet_spmi_init() and sweet_spmi_read() on tulip,
+but those prototypes sat in the #else arm of the board switch - the arm only
+ARM64_BOARD_CONFIG_SWEET reaches. The VINCE build saw the calls with no
+declaration and stopped:
+
+  iokit/Kernel/arm/SweetBattery.cpp:240:15: error: use of undeclared identifier 'sweet_spmi_read'
+  iokit/Kernel/arm/SweetBattery.cpp:424:23: error: use of undeclared identifier 'sweet_spmi_init'
+
+bsd/dev/sweet_spmi.c drives the SPMI arbiter's observer channel, which is how
+the PM660 charger block is read on tulip, so it belongs on both boards. The
+prototypes move out of the #else arm.
+
+BATT_MAH has to stay defined on both paths too: publish() uses it in every
+build, and the VINCE arm used to take its value from the same #if/#else block
+that held the prototypes. Splitting them without keeping BATT_MAH would have
+turned one compile error into four more.
+--- a/iokit/Kernel/arm/SweetBattery.cpp	2026-12-02 16:29:52.788998422 +0300
++++ b/iokit/Kernel/arm/SweetBattery.cpp	2026-12-02 16:29:52.791360422 +0300
+@@ -16,11 +16,27 @@
+ /* bsd/dev/vince_pmic.c: PMI8950 (SMBCHG charger, FG state of charge) over the SPMI arbiter, read only */
+ extern "C" int vince_pmic_init(void);
+ extern "C" int vince_pmic_read(unsigned ppid, unsigned reg, uint8_t *out);
+-#define BATT_MAH 4000u          /* Redmi 5 Plus */
+-#else
+-/* bsd/dev/sweet_spmi.c */
++#endif
++/*
++ * TULIP 0416: bsd/dev/sweet_spmi.c is the lane the battery needs on BOTH
++ * boards - it drives the SPMI arbiter's observer channel, which is how the
++ * PM660 charger block is read on tulip. The prototypes used to sit in the
++ * #else arm only, so 0413's calls to sweet_spmi_init() and sweet_spmi_read()
++ * reached the VINCE build with no declaration and it failed to compile
++ * ("use of undeclared identifier 'sweet_spmi_read'").
++ *
++ * BATT_MAH has to stay defined on both paths too: publish() uses it in every
++ * build, and the VINCE arm used to take its value from the same #if/#else
++ * block that held the prototypes. Splitting them without keeping BATT_MAH
++ * would have turned one compile error into four more.
++ */
++#if defined(ARM64_BOARD_CONFIG_SWEET) || defined(ARM64_BOARD_CONFIG_VINCE)
+ extern "C" int sweet_spmi_init(void);
+ extern "C" int sweet_spmi_read(unsigned sid, unsigned addr, uint8_t *out);
++#endif
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++#define BATT_MAH 4000u          /* Redmi 5 Plus */
++#else
+ #define BATT_MAH 5020u
+ #endif
+ 
