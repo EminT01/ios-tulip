@@ -2,36 +2,36 @@ TULIP 0422: sample the touch panel on its own thread
 
 Touch felt laggy because it was not being sampled on its own schedule at all.
 tulip_touch_poll() was called from the tail of tulip_sdhci_read_blocks(), so the
-panel was only read while the system happened to be doing eMMC I/O. With no
-storage traffic in flight the NT36672A's FIFO just filled up and the window
-server heard nothing; the moment something touched the disk a burst of stale
-samples went out. 0411's "poll every 4 ms" only moved the rate gate inside a
-function that was rarely reached, which is why it made no visible difference.
+panel was only read while the system was doing eMMC I/O. With no storage traffic
+in flight the NT36672A's FIFO just filled up and the window server heard nothing;
+the moment something touched the disk a burst of stale samples went out. 0411's
+"poll every 4 ms" only moved the rate gate inside a function that was rarely
+reached, which is why it made no visible difference.
 
 The poll now runs in tulip_touch_poll_thread(), started next to the probe thread
 when touchprobe=3, and the call in tulip_sdhci_read_blocks() is gone.
 
-Period: 3 ms by default - well above the ~120 Hz the controller produces, so no
-I2C traffic is wasted re-reading the same sample, and low enough that a finger is
+Period: 3 ms by default - well above the ~120 Hz the controller produces (so no
+I2C traffic is wasted re-reading the same sample) and low enough that a finger is
 seen inside a single 60 Hz frame. touchpoll=us still overrides it, clamped to
 1..20 ms as before. The thread waits for tt_ready, which the probe thread sets
 once it has located the event page, and prints
 
   TULIP NVT: poll thread running every <n> us
 
-so the effective rate shows up in the boot log.
-
-This revision drops the 0357-touch-poll-thread hunk that an earlier copy tried to
-remove: it is not in the tree this series applies to, and asking for it made the
-patch fail in CI with "patch failed: bsd/dev/tulip_sdhci.c:657".
-
-Verified with git apply --check on the full CI order (every 04xx patch on a
-pristine tree, this one applied last): it applies cleanly and leaves exactly one
-tulip_touch_poll() call, the one inside the new thread.
---- a/bsd/dev/tulip_sdhci.c	2026-12-04 00:44:11.822430258 +0300
-+++ b/bsd/dev/tulip_sdhci.c	2026-12-04 00:44:11.825037698 +0300
-@@ -657,6 +657,48 @@
+so the effective rate is visible in the boot log.
+--- a/bsd/dev/tulip_sdhci.c	2026-12-03 00:37:37.606006598 +0300
++++ b/bsd/dev/tulip_sdhci.c	2026-12-03 00:37:37.608061188 +0300
+@@ -657,14 +657,48 @@
  	tt_ready = (found > 0);
+-	/*
+-	 * TULIP 0357: keep polling for as long as the system is up. 15 ms is the poll's
+-	 * own rate limit; a 10 ms nap (one tick) gets us within a tick of that.
+-	 */
+-	while (tt_ready) {
+-		tulip_touch_poll();
+-		tt_nap(hz / 100 ? hz / 100 : 1);
+-	}
  }
  
 +/*
