@@ -129,7 +129,9 @@ def build_tulip_adt(seed=None):
         # TULIP 0425: a real iPhone's /chosen carries display-corner-radius (iBoot fills it in; d22ap.adt has a 0 placeholder).
         # UIKit takes it as "rounded display" and picks the notch status bar from it; without the property SpringBoard draws
         # the red rdar:45025538 bar at any screen size. iPhone X: 39 pt corner radius, iPhone XR: 41.5 pt; stored in pixels.
-        ('display-corner-radius', u32(0 if SMALL_SCREEN else int(round((41.5 if XR else 39) * DISPLAY_SCALE)))),
+        # TULIP 0428: 0 here is NOT "no notch"; UIKit reads a missing/zero radius as "red rdar:45025538 bar".
+        # Small screens get a real but small radius (20 pt) so the status bar renders as a normal strip below the cutout.
+        ('display-corner-radius', u32(int(round((41.5 if XR else (20 if SMALL_SCREEN else 39)) * DISPLAY_SCALE)))),
         ('unique-chip-id', u64(VINCE_ECID)),
         ('chip-id', u32(0x8015)),  # Apple A11 Bionic (iPhone X)
         ('board-id', u32(0x16)),
@@ -287,6 +289,16 @@ def build_tulip_adt(seed=None):
         # TULIP: the d22ap template says artwork-scale-factor 3; with --scale 2 UIKit would load @3x artwork for an
         # @2x screen (the red rdar:45025538 status bar persisted with display-scale 2 alone).
         product_props = [(k, u32(DISPLAY_SCALE) if k == 'artwork-scale-factor' else (u32(1792) if XR and k == 'artwork-device-subtype' else v)) for k, v in product_props]
+        # TULIP 0429: the d22ap template is an iPhone X, i.e. thin-bezel + oled-display. UIKit takes that as
+        # "notch phone whose status bar is drawn in the notch", and keeps the red rdar:45025538 bar unless the
+        # display really is 828x1792. The no-notch sizes must not claim a thin bezel or an OLED panel, and they
+        # must not claim the X's artwork subtype (0x700) either.
+        if SMALL_SCREEN:
+            drop = {'thin-bezel', 'oled-display'}
+            subtype = u32(SCREEN_MODES[SMALL_SCREEN][1])   # 1136 / 1334, the classic iPhone heights
+            product_props = [(k,
+                              subtype if k == 'artwork-device-subtype' else v)
+                             for k, v in product_props if k not in drop]
         product = [node('product', [ph()] + product_props)]
     else:
         product = [node('product', [
