@@ -42,9 +42,12 @@ def pack_bootimg(stock, kernel, out_path, ramdisk_override=None):
     # bootloader has to place this shim and the payload higher: TULIP_KA / TULIP_RA / TULIP_TA override the
     # header's kernel, ramdisk and tags load addresses (default: keep the stock values).
     print("stock header: kernel_addr 0x%x ramdisk_addr 0x%x tags_addr 0x%x" % (ka, ra, ta), file=sys.stderr)
-    ka = int(os.environ.get("TULIP_KA", ka), 0)
-    ra = int(os.environ.get("TULIP_RA", ra), 0)
-    ta = int(os.environ.get("TULIP_TA", ta), 0)
+    # The default is an int, and int(x, 0) rejects an int, so the fallback has to be
+    # stringified: int(os.environ.get("TULIP_KA", str(ka)), 0) parses both the stock
+    # value and an override like 0x48000000.
+    ka = int(os.environ.get("TULIP_KA", str(ka)), 0)
+    ra = int(os.environ.get("TULIP_RA", str(ra)), 0)
+    ta = int(os.environ.get("TULIP_TA", str(ta)), 0)
     pg = lambda n: (n + ps - 1) // ps * ps
     koff = ps
     stock_k = ks
