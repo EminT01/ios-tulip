@@ -1,0 +1,129 @@
+TULIP 0423: cache the SPMI APID lookup and stop the one-second stall
+
+0413's real SPMI read froze the phone right after
+
+  TULIP CPU: boot CPU 0 (MPIDR 0) registered, SGI1 verified
+
+while everything up to that point had worked: "SweetBattery::start entered",
+"5 observer channel(s) mapped", "SPMI arb=0x30000000 APIDs=512" and
+"sweetbattery=1 sweet_spmi_init=0 -> fReal=1" all print. The hang is in the
+first poll - with sweetbattery=0 the machine boots, which is the same statement
+from the other side.
+
+Two things made that first poll pathologically expensive:
+
+  * sp_find_apid() walks up to sp_count entries (512 here) of the APID->PPID
+    table in sp_core and reads an owner word in sp_cfg for every candidate, so
+    one lookup is up to a thousand MMIO reads. sweet_spmi_read() called it for
+    *every byte*, and poll() reads seven registers - thousands of device reads
+    on the boot thread, all while holding sp_lock.
+
+  * the completion poll waited with `delay(1)` up to 1000 times, so a single
+    unresponsive lane blocked a full second, again under the lock.
+
+The six PPIDs the lane uses are now resolved once and cached in sp_ppid[], so a
+read costs one table scan per peripheral instead of one per byte. The wait is
+cut to 20 iterations (20 ms) and, for the first 32 reads, both the address and
+the resolved APID/channel are printed:
+
+  TULIP BATTERY: read addr 0x1210 apid 7 chan 0x...
+
+That names the exact register if anything still stalls, instead of leaving a
+dead machine with no last line.
+
+Verified on a pristine tree with the full CI order (0410 through 0423);
+git apply --check passes and the result matches the hand-edited file. Both board
+paths pass clang -fsyntax-only -Wall -Wextra warning-free.
+--- a/bsd/dev/sweet_spmi.c	2026-12-03 12:36:09.998578341 +0300
++++ b/bsd/dev/sweet_spmi.c	2026-12-03 12:36:10.000977517 +0300
+@@ -58,11 +58,32 @@
+ 	vm_offset_t va;
+ } sp_chan[SP_CHAN_MAX];
+ static unsigned sp_nchan;
++/*
++ * TULIP 0423: ppid -> APID results, resolved once.
++ *
++ * sp_find_apid() walks up to sp_count (512 on this board) entries of the
++ * APID->PPID table and reads the owner word for every match, i.e. up to a
++ * thousand MMIO reads per call. sweet_spmi_read() called it on *every* single
++ * byte, and poll() reads seven registers - so the first battery poll did
++ * thousands of device reads on the boot thread while it held sp_lock, and the
++ * machine sat there. The six PPIDs the lane uses are cached here.
++ */
++#define SP_PPID_MAX 8
++static struct {
++	unsigned ppid;
++	uint16_t apid;
++} sp_ppid[SP_PPID_MAX];
++static unsigned sp_nppid;
++
+ /* TULIP 0421: defined further down, but sweet_spmi_init() maps through them. */
+ static uint16_t sp_find_apid(unsigned ppid);
+ static int sp_map_channel(unsigned ppid);
+ #endif
+ static IOLock *sp_lock;
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++/* TULIP 0423: how many reads have been narrated, capped so the log stays small. */
++static unsigned sp_trace;
++#endif
+ static unsigned sp_count;
+ static bool sp_attempted, sp_ready;
+ /* A timed-out command may complete late: never reuse that lane this boot. */
+@@ -79,6 +100,14 @@
+ static uint16_t
+ sp_find_apid(unsigned ppid)
+ {
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++	/* TULIP 0423: the table walk below is far too expensive to repeat per byte. */
++	for (unsigned i = 0; i < sp_nppid; ++i) {
++		if (sp_ppid[i].ppid == ppid) {
++			return sp_ppid[i].apid;
++		}
++	}
++#endif
+ 	uint16_t found = SP_NO_APID;
+ 	for (unsigned i = 0; i < sp_count; ++i) {
+ 		uint32_t map = sp_rd(sp_core, SP_APID_MAP + 4u * i);
+@@ -90,6 +119,13 @@
+ 			found = (uint16_t)i;
+ 		}
+ 	}
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++	if (found != SP_NO_APID && sp_nppid < SP_PPID_MAX) {
++		sp_ppid[sp_nppid].ppid = ppid;
++		sp_ppid[sp_nppid].apid = found;
++		sp_nppid++;
++	}
++#endif
+ 	return found;
+ }
+ 
+@@ -272,6 +308,19 @@
+ 	unsigned off = SP_OBS_STRIDE * apid;
+ #endif
+ 	uint32_t cmd = (1u << 27) | ((addr & 0xffu) << 4);
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++	/*
++	 * TULIP 0423: say where a read dies. With 1000 x delay(1) a single stuck
++	 * read used to block a whole second while sp_lock was held, which is far
++	 * more than enough to be mistaken for a hang. The window is now 20 ms,
++	 * and the failure is reported with the observer state that was sampled.
++	 */
++	if (sp_trace < 32) {
++		sp_trace++;
++		printf("TULIP BATTERY: read addr %#x apid %u chan %#lx\n",
++		    addr, apid, (unsigned long)chan);
++	}
++#endif
+ 	__asm__ volatile("dmb oshst" ::: "memory");
+ #if defined(ARM64_BOARD_CONFIG_VINCE)
+ 	*(volatile uint32_t *)(chan + off) = cmd; /* EXT_READL, BC=0 */
+@@ -279,7 +328,7 @@
+ 	*(volatile uint32_t *)(sp_obs + off) = cmd; /* EXT_READL, BC=0 */
+ #endif
+ 	__asm__ volatile("dsb osh" ::: "memory");
+-	for (unsigned i = 0; i < 1000; ++i) {
++	for (unsigned i = 0; i < 20; ++i) {
+ #if defined(ARM64_BOARD_CONFIG_VINCE)
+ 		uint32_t status = sp_rd(chan, off + 0x08u);
+ #else
