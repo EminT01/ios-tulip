@@ -118,6 +118,19 @@ for c in OS App; do
 	done
 done
 
+# Staged system apps (Calculator, Maps, Mail, Notes, Weather, ...): a real
+# device has installd move them into /Applications on first boot. Here that
+# step does not run, so install them at build time.
+if sudo test -d "$work/root/private/var/staged_system_apps"; then
+	for a in "$work/root/private/var/staged_system_apps"/*.app; do
+		n=${a##*/}
+		if ! sudo test -e "$work/root/Applications/$n"; then
+			sudo rsync -aH --numeric-ids "$a" "$work/root/Applications/"
+			echo "staged app installed: $n"
+		fi
+	done
+fi
+
 # logd's log stores, normally made at restore: it checks owner _logd (272)
 # and mode, plus a .migrated marker, else asks a helper and crashes
 # ("BUG IN LIBTRACE: Failed to migrate directory").
