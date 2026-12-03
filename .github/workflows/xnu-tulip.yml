@@ -150,6 +150,31 @@ jobs:
           python3 -I tools/mkadt_tulip.py out/tulip.adt
           python3 -I tools/verify_adt_tulip.py out/tulip.adt
           python3 -I tools/mkpayload_tulip.py "$K" out/tulip.adt out/tulip.payload
+          # TULIP 0412: second payload with the wide RAM layout (needs TULIP_KA/RA when packing the boot image)
+          python3 -I tools/mkadt_tulip.py --wide out/tulip-wide.adt
+          python3 -I tools/verify_adt_tulip.py out/tulip-wide.adt
+          python3 -I tools/mkpayload_tulip.py "$K" out/tulip-wide.adt out/tulip-wide.payload
+          # TULIP 0412: @2x ADT (use with tulipfb_scale=2; no red status bar), plain and wide
+          python3 -I tools/mkadt_tulip.py --scale 2 out/tulip-s2.adt
+          python3 -I tools/verify_adt_tulip.py out/tulip-s2.adt
+          python3 -I tools/mkpayload_tulip.py "$K" out/tulip-s2.adt out/tulip-s2.payload
+          python3 -I tools/mkadt_tulip.py --wide --scale 2 out/tulip-wide-s2.adt
+          python3 -I tools/verify_adt_tulip.py out/tulip-wide-s2.adt
+          python3 -I tools/mkpayload_tulip.py "$K" out/tulip-wide-s2.adt out/tulip-wide-s2.payload
+          # TULIP 0424: iPhone XR size (828x1792 @2x); use with tulipfb_scale=2 tulipfb_xr=1
+          python3 -I tools/mkadt_tulip.py --xr out/tulip-xr.adt
+          python3 -I tools/verify_adt_tulip.py out/tulip-xr.adt
+          python3 -I tools/mkpayload_tulip.py "$K" out/tulip-xr.adt out/tulip-xr.payload
+          python3 -I tools/mkadt_tulip.py --wide --xr out/tulip-wide-xr.adt
+          python3 -I tools/verify_adt_tulip.py out/tulip-wide-xr.adt
+          python3 -I tools/mkpayload_tulip.py "$K" out/tulip-wide-xr.adt out/tulip-wide-xr.payload
+          # TULIP 0428: iPhone 5/SE1 size (640x1136 @2x) and 750x1334 @2x; use with tulipfb_w/tulipfb_h
+          python3 -I tools/mkadt_tulip.py --wide --se out/tulip-wide-se.adt
+          python3 -I tools/verify_adt_tulip.py out/tulip-wide-se.adt
+          python3 -I tools/mkpayload_tulip.py "$K" out/tulip-wide-se.adt out/tulip-wide-se.payload
+          python3 -I tools/mkadt_tulip.py --wide --w750 out/tulip-wide-w750.adt
+          python3 -I tools/verify_adt_tulip.py out/tulip-wide-w750.adt
+          python3 -I tools/mkpayload_tulip.py "$K" out/tulip-wide-w750.adt out/tulip-wide-w750.payload
           # shim only (no stock boot image in CI): build with the same flags as shim-tulip/build.py
           cd shim-tulip && mkdir -p ../out/shimobj
           for s in start.S shim.c console.c mmu.c fdt.c loader.c; do

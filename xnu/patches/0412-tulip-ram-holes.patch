@@ -1,0 +1,176 @@
+diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
+index 568b647..5757cad 100644
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -2572,6 +2572,49 @@ pmap_virtual_region(
+ static unsigned int avail_page_count = 0;
+ static bool need_ram_ranges_init = true;
+ 
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++/*
++ * TULIP 0412: physical ranges inside [gPhysBase, avail_end) that are not RAM (TZ/modem carve-outs, the LK
++ * framebuffer, ramoops). The ADT lists them in /chosen "tulip-ram-holes" as (start, end) u64 pairs. The VM
++ * must never receive these pages, so pmap_next_page() steps over them. Without the property nothing changes.
++ */
++#define TULIP_MAX_RAM_HOLES 4
++uint64_t tulip_ram_holes[2 * TULIP_MAX_RAM_HOLES];
++unsigned int tulip_ram_hole_count;
++uint64_t tulip_ram_hole_bytes;
++
++void
++tulip_ram_holes_init(pmap_paddr_t lo, pmap_paddr_t hi)
++{
++	DTEntry chosen;
++	uint64_t const *h;
++	unsigned int len;
++
++	if (SecureDTLookupEntry(NULL, "/chosen", &chosen) != kSuccess ||
++	    SecureDTGetProperty(chosen, "tulip-ram-holes", (void const **)&h, &len) != kSuccess) {
++		return;
++	}
++	for (unsigned int i = 0; (i + 1) < (len / sizeof(uint64_t)) && tulip_ram_hole_count < TULIP_MAX_RAM_HOLES; i += 2) {
++		uint64_t s = (h[i] + PAGE_MASK) & ~(uint64_t)PAGE_MASK;
++		uint64_t e = h[i + 1] & ~(uint64_t)PAGE_MASK;
++
++		if (s < lo) {
++			s = lo;
++		}
++		if (e > hi) {
++			e = hi;
++		}
++		if (e <= s || (tulip_ram_hole_count > 0 && s < tulip_ram_holes[2 * tulip_ram_hole_count - 1])) {
++			continue;
++		}
++		tulip_ram_holes[2 * tulip_ram_hole_count] = s;
++		tulip_ram_holes[2 * tulip_ram_hole_count + 1] = e;
++		tulip_ram_hole_count++;
++		tulip_ram_hole_bytes += e - s;
++	}
++}
++#endif /* defined(ARM64_BOARD_CONFIG_VINCE) */
++
+ 
+ /**
+  * Checks to see if a given page is in
+@@ -2603,6 +2646,16 @@ initialize_ram_ranges(void)
+ 	assert(first == (first & ~PAGE_MASK));
+ 	assert(end == (end & ~PAGE_MASK));
+ 	avail_page_count = atop(end - first);
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++	for (unsigned int i = 0; i < tulip_ram_hole_count; i++) {
++		pmap_paddr_t s = MAX((pmap_paddr_t)tulip_ram_holes[2 * i], first);
++		pmap_paddr_t e = MIN((pmap_paddr_t)tulip_ram_holes[2 * i + 1], end);
++
++		if (e > s) {
++			avail_page_count -= (unsigned int)atop(e - s);
++		}
++	}
++#endif
+ 
+ 	need_ram_ranges_init = false;
+ }
+@@ -2645,6 +2698,14 @@ pmap_next_page(
+ 		initialize_ram_ranges();
+ 	}
+ 
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++	/* step over the holes; they are sorted and clamped to [avail_start, avail_end) */
++	for (unsigned int i = 0; i < tulip_ram_hole_count; i++) {
++		if (first_avail >= tulip_ram_holes[2 * i] && first_avail < tulip_ram_holes[2 * i + 1]) {
++			first_avail = (vm_offset_t)tulip_ram_holes[2 * i + 1];
++		}
++	}
++#endif
+ 
+ 	if (first_avail != avail_end) {
+ 		*pnum = (ppnum_t)atop(first_avail);
+diff --git a/osfmk/arm/pmap/pmap.h b/osfmk/arm/pmap/pmap.h
+index c7fa876..6bd1341 100644
+--- a/osfmk/arm/pmap/pmap.h
++++ b/osfmk/arm/pmap/pmap.h
+@@ -113,10 +113,24 @@
+  * Upper limit on how many pages can be consumed by bootstrap page tables
+  */
+ #define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 34)
++#elif defined(ARM64_BOARD_CONFIG_VINCE)
++/*
++ * TULIP 0412: the wide RAM layout (physBase 0x40000000, ~3 GB span) needs more bootstrap L2 tables
++ * than 8 pages provide; same size as the large-memory configuration.
++ */
++#define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 34)
+ #else /* defined(ARM_LARGE_MEMORY) */
+ #define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 8)
+ #endif /* defined(ARM_LARGE_MEMORY) */
+ 
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++/* TULIP 0412: non-RAM holes inside the managed physical range (see pmap.c) */
++extern uint64_t tulip_ram_holes[8];
++extern unsigned int tulip_ram_hole_count;
++extern uint64_t tulip_ram_hole_bytes;
++extern void tulip_ram_holes_init(pmap_paddr_t lo, pmap_paddr_t hi);
++#endif
++
+ typedef uint64_t tt_entry_t; /* translation table entry type */
+ typedef uint64_t pt_entry_t; /* page table entry type */
+ #else /* defined(__arm64__) */
+diff --git a/osfmk/arm64/arm_vm_init.c b/osfmk/arm64/arm_vm_init.c
+index f49aba1..8d37b7e 100644
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -1627,8 +1627,30 @@ arm_vm_physmap_init(boot_args *args)
+ 	arm_vm_page_granular_RWNX(end_kern, phystokv(args->topOfKernelData) - end_kern,
+ 	    ARM64_GRANULE_ALLOW_BLOCK | ARM64_GRANULE_ALLOW_HINT); /* Device Tree (if not locked down), RAM Disk (if present), bootArgs */
+ 
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++	{
++		/* TULIP 0412: map the rest of physmem in pieces, skipping the non-RAM holes from the ADT */
++		pmap_paddr_t cur = args->topOfKernelData;
++
++		for (unsigned int i = 0; i < tulip_ram_hole_count; i++) {
++			pmap_paddr_t hs = (pmap_paddr_t)tulip_ram_holes[2 * i];
++			pmap_paddr_t he = (pmap_paddr_t)tulip_ram_holes[2 * i + 1];
++
++			if (hs > cur) {
++				arm_vm_physmap_slide(temp_ptov_table, cur - gPhysBase + gVirtBase, hs - cur, AP_RWNA,
++				    ARM64_GRANULE_ALLOW_BLOCK | ARM64_GRANULE_ALLOW_HINT);
++			}
++			cur = he;
++		}
++		if (real_avail_end > cur) {
++			arm_vm_physmap_slide(temp_ptov_table, cur - gPhysBase + gVirtBase, real_avail_end - cur, AP_RWNA,
++			    ARM64_GRANULE_ALLOW_BLOCK | ARM64_GRANULE_ALLOW_HINT); // rest of physmem
++		}
++	}
++#else
+ 	arm_vm_physmap_slide(temp_ptov_table, (args->topOfKernelData - gPhysBase + gVirtBase),
+ 	    real_avail_end - args->topOfKernelData, AP_RWNA, ARM64_GRANULE_ALLOW_BLOCK | ARM64_GRANULE_ALLOW_HINT); // rest of physmem
++#endif
+ 
+ 	assert((temp_ptov_table[ptov_index - 1].va + temp_ptov_table[ptov_index - 1].len) <= physmap_end);
+ 
+@@ -2036,6 +2058,11 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ 	bzero(cpu_tte, ARM_PGBYTES);
+ 	avail_end = gPhysBase + mem_size;
+ 	assert(!(avail_end & PAGE_MASK));
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++	{
++		tulip_ram_holes_init(avail_start, avail_end);
++	}
++#endif
+ 
+ #if KASAN
+ 	real_avail_end = gPhysBase + real_phys_size;
+@@ -2305,6 +2332,13 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ 
+ 	sane_size = mem_size - (avail_start - gPhysBase);
+ 	max_mem = mem_size;
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++	{
++		/* the holes are inside mem_size but are not memory: keep sizing and jetsam limits honest */
++		sane_size -= tulip_ram_hole_bytes;
++		max_mem -= tulip_ram_hole_bytes;
++	}
++#endif
+ 	vm_kernel_slid_base = segLOWESTTEXT;
+ 	// vm_kernel_slide is set by arm_init()->arm_slide_rebase_and_sign_image()
+ 	vm_kernel_stext = segTEXTB;

@@ -26,10 +26,31 @@ MEM_SIZE = 0x5c000000  # 1.44 GiB: 0xa0400000..0xfc3fffff, inside the RAM bank t
 
 PANIC_LOG_SIZE = 0x100000  # 1 MB panic log buffer
 
+# TULIP 0412: "wide" RAM layout. XNU manages 0x40000000..0xfc3fffff as one span and skips the HOLES, which are
+# not usable RAM: 0x85600000-0xa03fffff holds the no-map carve-outs (TZ/modem), a 29 MiB RAM island, the LK splash
+# framebuffer (0x9d400000, 36 MiB) and ramoops (0xa0000000). The default layout is unchanged.
+WIDE = False
+WIDE_BASE = 0x40000000
+WIDE_HOLES = [(0x85600000, 0xa0400000)]
+
 # TULIP: the scale UIKit sees. It has to match the size AppleCLCD presents
 # (boot-arg tulipfb_scale): 3 = 1125x2436 @3x (iPhone X), 2 = 750x1624 @2x.
 # A mismatch is what makes UIKit draw the red "rdar:45025538" status bar.
 DISPLAY_SCALE = 3
+# TULIP 0424: --xr = 414x896 points @2x (828x1792, iPhone XR): a real screen size, so UIKit finds a status bar for it.
+XR = False
+# TULIP 0428: the smallest real @2x screens, no notch. Lowest pixel counts UIKit accepts, which is what
+# keeps the CPU renderer smooth on this SoC: 640x1136 = 0.73 Mpx (iPhone 5/5s/SE1), 750x1334 = 1.00 Mpx
+# (iPhone 6/7/8). Chosen with --se / --w750 (implies --scale 2); --xr wins if both are given.
+SMALL_SCREEN = None   # None | 'se' | 'w750'
+
+# The logical display each named size presents, in pixels.
+SCREEN_MODES = {
+    'x':    (1125, 2436),  # iPhone X        @3x
+    'xr':   (828, 1792),   # iPhone XR       @2x
+    'se':   (640, 1136),   # iPhone 5/5s/SE1 @2x, no notch
+    'w750': (750, 1334),   # iPhone 6/7/8    @2x, no notch
+}
 
 # Non-zero SOC base for arm-io so pe_arm_get_soc_base_phys() returns non-zero
 SOC_BASE = 0x01000000
@@ -75,9 +96,20 @@ def node(name, props=(), children=()):
     n.children = list(children)
     return n
 
+def _screen_px():
+    """The logical screen this ADT presents, in pixels."""
+    if XR:
+        return SCREEN_MODES['xr']
+    if SMALL_SCREEN:
+        return SCREEN_MODES[SMALL_SCREEN]
+    return SCREEN_MODES['x']
+
 def build_tulip_adt(seed=None):
     phys_base = PHYS_BASE
     mem_size = MEM_SIZE
+    if WIDE:
+        mem_size = (PHYS_BASE + MEM_SIZE) - WIDE_BASE  # same top (0xfc400000), lower base
+        phys_base = WIDE_BASE
 
     panic_base = phys_base + mem_size - PANIC_LOG_SIZE
     mem_size -= PANIC_LOG_SIZE
@@ -94,6 +126,12 @@ def build_tulip_adt(seed=None):
         ('debug-enabled', u32(1)),
         ('display-scale', u32(DISPLAY_SCALE)),
         ('display-rotation', u32(0)),
+        # TULIP 0425: a real iPhone's /chosen carries display-corner-radius (iBoot fills it in; d22ap.adt has a 0 placeholder).
+        # UIKit takes it as "rounded display" and picks the notch status bar from it; without the property SpringBoard draws
+        # the red rdar:45025538 bar at any screen size. iPhone X: 39 pt corner radius, iPhone XR: 41.5 pt; stored in pixels.
+        # TULIP 0428: 0 here is NOT "no notch"; UIKit reads a missing/zero radius as "red rdar:45025538 bar".
+        # Small screens get a real but small radius (20 pt) so the status bar renders as a normal strip below the cutout.
+        ('display-corner-radius', u32(int(round((41.5 if XR else (20 if SMALL_SCREEN else 39)) * DISPLAY_SCALE)))),
         ('unique-chip-id', u64(VINCE_ECID)),
         ('chip-id', u32(0x8015)),  # Apple A11 Bionic (iPhone X)
         ('board-id', u32(0x16)),
@@ -106,7 +144,7 @@ def build_tulip_adt(seed=None):
         ('effective-production-status-ap', u32(0)),
         ('certificate-security-mode', u32(1)),
         ('effective-security-mode-sep', u32(1)),
-    ], [
+    ] + ([('tulip-ram-holes', u64(*[v for h in WIDE_HOLES for v in h]))] if WIDE else []), [
         node('memory-map', [ph()]),
         node('asmb', [ph(), ('lp-sip0', u64(0x6f)), ('lp-sip1', u32(1))])
     ])
@@ -135,8 +173,10 @@ def build_tulip_adt(seed=None):
         ('compatible', cstr('tulip,display') + cstr('vince,display') + cstr('sweet,display') + b'\0'),
         # IOMobileFramebuffer reads the canvas from this node: the iPhone X size AppleCLCD presents (1125x2436,
         # 375x812 points @3x; the panel shows the centered 1080x2160 part), as sweet's ADT does.
-        ('canvas-width', u32(1125)),
-        ('canvas-height', u32(2436)),
+        # (--scale 2: 750x1624, the size tulipfb_scale=2 presents; the ADT has to say so from the start, or
+        # SpringBoard reads @3x before AppleCLCD corrects it at run time and draws the red rdar:45025538 bar)
+        ('canvas-width', u32(_screen_px()[0])),
+        ('canvas-height', u32(_screen_px()[1])),
     ])
 
     # SDHCI eMMC Storage Node. Lives at the ROOT of the tree: bsd/dev/tulip_sdhci.c looks it up as
@@ -248,7 +288,17 @@ def build_tulip_adt(seed=None):
     if product_props:
         # TULIP: the d22ap template says artwork-scale-factor 3; with --scale 2 UIKit would load @3x artwork for an
         # @2x screen (the red rdar:45025538 status bar persisted with display-scale 2 alone).
-        product_props = [(k, u32(DISPLAY_SCALE) if k == 'artwork-scale-factor' else v) for k, v in product_props]
+        product_props = [(k, u32(DISPLAY_SCALE) if k == 'artwork-scale-factor' else (u32(1792) if XR and k == 'artwork-device-subtype' else v)) for k, v in product_props]
+        # TULIP 0429: the d22ap template is an iPhone X, i.e. thin-bezel + oled-display. UIKit takes that as
+        # "notch phone whose status bar is drawn in the notch", and keeps the red rdar:45025538 bar unless the
+        # display really is 828x1792. The no-notch sizes must not claim a thin bezel or an OLED panel, and they
+        # must not claim the X's artwork subtype (0x700) either.
+        if SMALL_SCREEN:
+            drop = {'thin-bezel', 'oled-display'}
+            subtype = u32(SCREEN_MODES[SMALL_SCREEN][1])   # 1136 / 1334, the classic iPhone heights
+            product_props = [(k,
+                              subtype if k == 'artwork-device-subtype' else v)
+                             for k, v in product_props if k not in drop]
         product = [node('product', [ph()] + product_props)]
     else:
         product = [node('product', [
@@ -281,11 +331,30 @@ def main():
     parser = argparse.ArgumentParser(description="Generate Tulip Apple Device Tree")
     parser.add_argument("output", help="Output .adt file path")
     parser.add_argument("--dump", action="store_true", help="Print human readable tree")
+    parser.add_argument("--wide", action="store_true",
+                        help="TULIP 0412: manage 0x40000000..0xfc3fffff (about 2.4 GB usable) instead of 1.44 GiB; needs the 0412 kernel")
     parser.add_argument("--scale", type=int, default=3,
                         help="UIKit display scale; must match boot-arg tulipfb_scale (2 or 3)")
+    parser.add_argument("--xr", action="store_true",
+                        help="TULIP 0424: 828x1792 @2x (iPhone XR size); implies --scale 2; use with tulipfb_scale=2 tulipfb_xr=1")
+    parser.add_argument("--se", action="store_true",
+                        help="TULIP 0428: 640x1136 @2x (iPhone 5/5s/SE1, no notch); implies --scale 2; use with tulipfb_w=640 tulipfb_h=1136")
+    parser.add_argument("--w750", action="store_true",
+                        help="TULIP 0428: 750x1334 @2x (iPhone 6/7/8, no notch); implies --scale 2; use with tulipfb_w=750 tulipfb_h=1334")
     args = parser.parse_args()
 
-    global DISPLAY_SCALE
+    global DISPLAY_SCALE, WIDE, XR, SMALL_SCREEN
+    WIDE = args.wide
+    XR = args.xr
+    if args.xr:
+        XR = True
+        args.scale = 2
+    elif args.se:
+        SMALL_SCREEN = 'se'
+        args.scale = 2
+    elif args.w750:
+        SMALL_SCREEN = 'w750'
+        args.scale = 2
     if args.scale in (2, 3):
         DISPLAY_SCALE = args.scale
     else:

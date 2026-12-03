@@ -1,0 +1,26 @@
+Subject: tulip: tulipfb_xr=1 presents the iPhone XR size (0424)
+
+The red status bar (rdar:45025538) means UIKit has no status bar visual provider for
+the screen: 375x812 points @2x (750x1624) is not a real device. 414x896 @2x (iPhone XR,
+828x1792) is, and it has the notch. Use with tulipfb_scale=2 and an ADT built with --xr.
+
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -287,6 +287,17 @@
+ 		fLogicalW = SWEET_FB_LOGICAL_W * 2 / 3;
+ 		fLogicalH = SWEET_FB_LOGICAL_H * 2 / 3;
+ 		fDotPitch = 326;
++		/*
++		 * TULIP 0424: tulipfb_xr=1 presents 414x896 points @2x (828x1792), the iPhone XR size. UIKit picks the
++		 * status bar from the screen's point size and scale; 375x812 @2x is no real device, so SpringBoard drew
++		 * the red "No status bar visual provider ... rdar://45025538" bar. XR is the one notched @2x phone.
++		 */
++		int txr = 0;
++		PE_parse_boot_argn("tulipfb_xr", &txr, sizeof(txr));
++		if (txr) {
++			fLogicalW = 828;
++			fLogicalH = 1792;
++		}
+ 		v = fLogicalW;
+ 		provider->setProperty("canvas-width", &v, sizeof(v));
+ 		v = fLogicalH;

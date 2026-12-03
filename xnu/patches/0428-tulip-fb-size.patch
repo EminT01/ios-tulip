@@ -1,0 +1,48 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -329,6 +329,45 @@
+ 		}
+ 		IOLog("TULIP FB: presenting %ux%u @2x (tulipfb_scale=2)\n", fLogicalW, fLogicalH);
+ 	}
++	/*
++	 * TULIP 0428: tulipfb_scale=2 is hard-wired to 750x1624 and tulipfb_xr=1 to 828x1792, so there was
++	 * no way to ask for a smaller real screen. On this SoC the CPU renderer is the bottleneck and the
++	 * smallest real @2x sizes (640x1136 = 0.73 Mpx, 750x1334 = 1.00 Mpx) are what make the UI smooth.
++	 * tulipfb_w/tulipfb_h name the logical display directly, in pixels; they run after both of the
++	 * blocks above so they win, and they re-advertise canvas-width/-height and the dot pitch, which is
++	 * what IOMobileFramebuffer and SpringBoard read. display-scale stays 2 (@2x), as the ADT says.
++	 * No notch on these sizes, so the ADT carries display-corner-radius 0 and the status bar is the
++	 * plain full-width one, below the physical cutout.
++	 */
++	{
++		int tw = 0, th = 0;
++
++		PE_parse_boot_argn("tulipfb_w", &tw, sizeof(tw));
++		PE_parse_boot_argn("tulipfb_h", &th, sizeof(th));
++		if (!native && tw >= 320 && th >= 480 && tw <= 2436 && th <= 5000) {
++			uint32_t v;
++
++			fLogicalW = (uint32_t)tw;
++			fLogicalH = (uint32_t)th;
++			/* advertised ppi: a narrower logical display is a denser one; anchor on the X's 458 */
++			fDotPitch = (uint32_t)(((uint64_t)SWEET_FB_DOT_PITCH * SWEET_FB_LOGICAL_W) / fLogicalW);
++			if (fDotPitch < 200) {
++				fDotPitch = 200;
++			}
++			v = fLogicalW;
++			provider->setProperty("canvas-width", &v, sizeof(v));
++			v = fLogicalH;
++			provider->setProperty("canvas-height", &v, sizeof(v));
++			IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
++			if (chosen != NULL) {
++				v = 2;
++				chosen->setProperty("display-scale", &v, sizeof(v));
++				chosen->release();
++			}
++			IOLog("TULIP FB: presenting %ux%u @2x (tulipfb_w=%d tulipfb_h=%d, pitch %u)\n",
++			    fLogicalW, fLogicalH, tw, th, fDotPitch);
++		}
++	}
+ 	fOffX = (int32_t)(fLogicalW - fWidth) / 2;
+ 	fOffY = (int32_t)(fLogicalH - fHeight) / 2;
+ 	fShadowW = fWidth;

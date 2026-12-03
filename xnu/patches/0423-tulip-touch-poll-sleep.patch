@@ -1,0 +1,45 @@
+Subject: tulip: touch poll thread sleeps instead of spinning (0423)
+
+0422 moved the touch sampling into its own thread, but the thread waited with
+tulip_udelay(), which is a busy loop. The thread never blocked: it held a CPU at
+100%, and during early boot (only the boot CPU running) the machine stopped after
+"TULIP CPU: boot CPU 0 registered, SGI1 verified". The waits now use
+delay_for_interval(), which puts the thread to sleep on a timer.
+
+--- a/bsd/dev/tulip_sdhci.c
++++ b/bsd/dev/tulip_sdhci.c
+@@ -667,6 +667,18 @@
+  * window server sees a finger well inside one 60 Hz frame. touchpoll=us still
+  * overrides it, clamped to 1..20 ms.
+  */
++/*
++ * TULIP 0423: sleep for real. The udelay used here before was a spin, so the poll thread of 0422
++ * never blocked: it kept a CPU at 100% from the moment it started, and with the boot CPU as the
++ * only one running during IOKit matching the boot crawled or stopped after "TULIP CPU: boot
++ * CPU 0 registered". delay_for_interval() blocks the thread on a timer instead.
++ */
++static void
++tulip_touch_sleep_us(uint32_t us)
++{
++	delay_for_interval(us, NSEC_PER_USEC);
++}
++
+ static void
+ tulip_touch_poll_thread(void *arg, wait_result_t w)
+ {
+@@ -689,13 +701,13 @@
+ 
+ 	/* tt_ready is set by the probe thread once the event page is known. */
+ 	while (!tt_ready) {
+-		tulip_udelay(10000);
++		tulip_touch_sleep_us(10000);
+ 	}
+ 	printf("TULIP NVT: poll thread running every %u us\n", poll_us);
+ 
+ 	for (;;) {
+ 		tulip_touch_poll();
+-		tulip_udelay(poll_us);
++		tulip_touch_sleep_us(poll_us);
+ 	}
+ }
+ 

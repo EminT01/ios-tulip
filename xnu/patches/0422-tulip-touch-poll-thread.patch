@@ -22,8 +22,16 @@ once it has located the event page, and prints
 so the effective rate is visible in the boot log.
 --- a/bsd/dev/tulip_sdhci.c	2026-12-03 00:37:37.606006598 +0300
 +++ b/bsd/dev/tulip_sdhci.c	2026-12-03 00:37:37.608061188 +0300
-@@ -657,6 +657,48 @@
+@@ -657,14 +657,48 @@
  	tt_ready = (found > 0);
+-	/*
+-	 * TULIP 0357: keep polling for as long as the system is up. 15 ms is the poll's
+-	 * own rate limit; a 10 ms nap (one tick) gets us within a tick of that.
+-	 */
+-	while (tt_ready) {
+-		tulip_touch_poll();
+-		tt_nap(hz / 100 ? hz / 100 : 1);
+-	}
  }
  
 +/*

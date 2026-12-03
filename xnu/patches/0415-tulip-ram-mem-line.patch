@@ -1,0 +1,147 @@
+TULIP 0415: print the RAM this boot actually got, from the VM's own numbers
+
+Every memory question on this board so far was answered by reading dmesg or by
+counting bytes in the payload header. 0419 (main) prints what arm_vm_init()
+computed; this one prints what pmap and the VM really ended up with, once at
+boot and again on every eMMC heartbeat:
+
+  TULIP RAM MEM: 3009 MiB ram | phys 3083264 KiB [0x40000000..0xfc300000) |
+  managed 3081216 KiB (base 0x40200000) | reserved 2048 KiB | holes 0 KiB |
+  free 1075428 KiB (430171 pages) | boot
+
+  phys      [gPhysBase, avail_end)      every byte pmap was told about
+  managed   [first_avail, avail_end)    the range above the kernel image
+  reserved  [gPhysBase, first_avail)    kernel image, boot args, page tables
+  holes     /chosen tulip-ram-holes     0412 carve-outs, inside managed
+  free      pages the allocator has right now
+
+The leading "N MiB ram" is managed - holes: what the VM may actually hand out.
+reserved + managed == phys, and holes are part of managed, so this line cannot
+double-count a carve-out. The boot line fires once tulip_log_start() is up, so it
+lands in the SYSTEM ring as well; the heartbeat copy (every 20 s) is what shows a
+leak over time.
+
+pmap.c only adds three BSS snapshots inside initialize_ram_ranges(); nothing
+about the allocator, pmap_next_page() or the 0412 hole walk changes. The print
+is guarded by ARM64_BOARD_CONFIG_VINCE because tulip_ram_hole_bytes only exists
+under that config, so a build without it loses the line, not the link.
+
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -2572,6 +2572,16 @@
+ static unsigned int avail_page_count = 0;
+ static bool need_ram_ranges_init = true;
+ 
++/*
++ * TULIP RAM MEM: physical memory as the VM sees it, printed by the boot line and
++ * the heartbeat in bsd/dev/tulip_sdhci.c (tulip_ram_mem_line). phys is
++ * [gPhysBase, avail_end), managed is [first_avail, avail_end) minus the 0412
++ * holes. BSS, and initialize_ram_ranges() fills them before anyone reads them.
++ */
++uint64_t tulip_phys_base_bytes;
++uint64_t tulip_phys_end_bytes;
++uint64_t tulip_avail_start_bytes;
++
+ #if defined(ARM64_BOARD_CONFIG_VINCE)
+ /*
+  * TULIP 0412: physical ranges inside [gPhysBase, avail_end) that are not RAM (TZ/modem carve-outs, the LK
+@@ -2646,6 +2656,10 @@
+ 	assert(first == (first & ~PAGE_MASK));
+ 	assert(end == (end & ~PAGE_MASK));
+ 	avail_page_count = atop(end - first);
++	/* TULIP RAM MEM: snapshot for tulip_ram_mem_line(); the allocator is untouched */
++	tulip_phys_base_bytes = (uint64_t)gPhysBase;
++	tulip_phys_end_bytes = (uint64_t)end;
++	tulip_avail_start_bytes = (uint64_t)first;
+ #if defined(ARM64_BOARD_CONFIG_VINCE)
+ 	for (unsigned int i = 0; i < tulip_ram_hole_count; i++) {
+ 		pmap_paddr_t s = MAX((pmap_paddr_t)tulip_ram_holes[2 * i], first);
+--- a/bsd/dev/tulip_sdhci.c
++++ b/bsd/dev/tulip_sdhci.c
+@@ -282,6 +282,68 @@
+ 	    b[21], b[22], b[23]);
+ }
+ 
++/*
++ * TULIP RAM MEM: how much physical memory the VM actually got.
++ *
++ * Every number is in KiB so nothing is lost to rounding; the MiB in the line
++ * is the same value shifted, for reading.
++ *
++ *   phys      [gPhysBase, avail_end): every byte pmap was told about
++ *   managed   [first_avail, avail_end): the range above the kernel image
++ *   reserved  [gPhysBase, first_avail): kernel image, boot args, page tables
++ *   holes     total of /chosen "tulip-ram-holes" (0412), inside managed
++ *   free      pages the allocator has right now
++ *
++ * The RAM number is managed - holes: what the VM may hand out. reserved and
++ * holes are disjoint, so reserved + managed == phys.
++ *
++ * pmap_free_pages() takes the RAM snapshot on first call, so every read here is
++ * valid whether or not a page was ever handed out before the touch probe.
++ *
++ * tulip_ram_hole_bytes only exists under ARM64_BOARD_CONFIG_VINCE (0412 defines
++ * it there), so this is guarded the same way: a build without that config gets
++ * the touch path but no RAM line, instead of a link error.
++ */
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++static void
++tulip_ram_mem_line(const char *why)
++{
++	extern uint64_t tulip_phys_base_bytes, tulip_phys_end_bytes;
++	extern uint64_t tulip_avail_start_bytes;
++	extern uint64_t tulip_ram_hole_bytes;
++	extern unsigned int pmap_free_pages(void);
++	unsigned int rf = pmap_free_pages();
++	uint64_t rt = tulip_phys_end_bytes - tulip_phys_base_bytes;
++	uint64_t rm = tulip_phys_end_bytes - tulip_avail_start_bytes;
++	uint64_t rh = tulip_ram_hole_bytes;
++	/*
++	 * reserved is the range below first_avail: kernel image, boot args and the
++	 * page tables pmap built before the vmpages existed. It is NOT phys-managed:
++	 * the holes sit inside managed, so subtracting them twice would be wrong.
++	 */
++	uint64_t rr = tulip_avail_start_bytes > tulip_phys_base_bytes ?
++	    tulip_avail_start_bytes - tulip_phys_base_bytes : 0;
++	/* what the VM may actually hand out: managed minus the 0412 holes */
++	uint64_t rv = rm > rh ? rm - rh : 0;
++
++	printf("TULIP RAM MEM: %llu MiB ram | phys %llu KiB [%#llx..%#llx) | "
++	    "managed %llu KiB (base %#llx) | reserved %llu KiB | holes %llu KiB "
++	    "| free %llu KiB (%u pages) | %s\n",
++	    (unsigned long long)(rv >> 20),
++	    (unsigned long long)(rt >> 10),
++	    (unsigned long long)tulip_phys_base_bytes,
++	    (unsigned long long)tulip_phys_end_bytes,
++	    (unsigned long long)(rm >> 10),
++	    (unsigned long long)tulip_avail_start_bytes,
++	    (unsigned long long)(rr >> 10),
++	    (unsigned long long)(rh >> 10),
++	    (unsigned long long)(((uint64_t)rf << PAGE_SHIFT) >> 10),
++	    rf, why);
++}
++#else /* !ARM64_BOARD_CONFIG_VINCE */
++#define tulip_ram_mem_line(why) do { (void)(why); } while (0)
++#endif /* ARM64_BOARD_CONFIG_VINCE */
++
+ static int tt_spin;	/* touchprobe=2: poll without tsleep (busy wait) */
+ 
+ static void
+@@ -5545,6 +5607,8 @@
+ 		}
+ 		if (hb_ns >= hb_next_ns) {
+ 			hb_next_ns = hb_ns + 20000000000ULL;
++			/* TULIP RAM MEM: same line as the boot one, so a leak over time shows up */
++			tulip_ram_mem_line("hb");
+ 			printf("TULIP HB: up %llu s, sampler stage %d wakes %llu, eMMC reads %llu\n",
+ 			    hb_ns / 1000000000ULL, sweet_sample_stage,
+ 			    (unsigned long long)sweet_sample_wakes,
+@@ -6929,6 +6993,8 @@
+ 
+ 	/* Private console log area on SYSTEM, if the partition is there. */
+ 	tulip_log_start();
++	/* TULIP RAM MEM: the RAM the VM got, once per boot, in the SYSTEM ring too */
++	tulip_ram_mem_line("boot");
+ 	/* After the log: the TULIP FB lines belong in the SYSTEM ring. */
+ 	tulip_fb_test();
+ 	/* TULIP 0249: backtraces of backboardd/SpringBoard (boot-arg sweetsample), first one after 90 s */
