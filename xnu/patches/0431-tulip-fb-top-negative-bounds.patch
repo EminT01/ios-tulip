@@ -1,0 +1,26 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -1067,7 +1067,13 @@
+ 			uint32_t *row = (uint32_t *)(fPanel + (uint64_t)y * fPanelRowBytes);
+ 			bool all = fFlushAll;      /* TULIP 0407: fPrev is gone; fRowDirty decides */
+ 
+-			if (y < fTop) {
++			/*
++			 * TULIP 0431: the source row is y - fTopSigned. With a negative tulipfb_top this goes past the end of
++			 * the canvas; fYMap and fRowDirty are only fShadowH long, so indexing either one out of range
++			 * panicked. Everything outside the picture is painted black instead.
++			 */
++			int32_t sy32 = (int32_t)y - fTopSigned;
++			if (sy32 < 0 || (uint32_t)sy32 >= fHeight) {
+ 				if (all) {
+ 					for (uint32_t x = 0; x < fWidth; x++) {
+ 						row[x] = 0;
+@@ -1075,7 +1081,7 @@
+ 				}
+ 				continue;
+ 			}
+-			uint32_t sy = fYMap[y - fTop];
++			uint32_t sy = fYMap[sy32];
+ 			const uint32_t *s = (const uint32_t *)(fPixels + (uint64_t)sy * fRowBytes);
+ 			/*
+ 			 * TULIP 0405: ask the bitmap instead of comparing the row. present()
