@@ -106,6 +106,10 @@ def build_tulip_adt(seed=None):
         ('debug-enabled', u32(1)),
         ('display-scale', u32(DISPLAY_SCALE)),
         ('display-rotation', u32(0)),
+        # TULIP 0425: a real iPhone's /chosen carries display-corner-radius (iBoot fills it in; d22ap.adt has a 0 placeholder).
+        # UIKit takes it as "rounded display" and picks the notch status bar from it; without the property SpringBoard draws
+        # the red rdar:45025538 bar at any screen size. iPhone X: 39 pt corner radius, iPhone XR: 41.5 pt; stored in pixels.
+        ('display-corner-radius', u32(int(round((41.5 if XR else 39) * DISPLAY_SCALE)))),
         ('unique-chip-id', u64(VINCE_ECID)),
         ('chip-id', u32(0x8015)),  # Apple A11 Bionic (iPhone X)
         ('board-id', u32(0x16)),
