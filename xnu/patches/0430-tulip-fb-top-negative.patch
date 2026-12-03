@@ -1,0 +1,54 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp	2026-12-01 19:58:16.636429324 +0300
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp	2026-12-04 00:38:32.072866494 +0300
+@@ -151,6 +151,8 @@
+ 	uint32_t      fShadowW, fShadowH, fOutW, fBarX;
+ 	/* TULIP 0386: tulipfb_top=N leaves N black panel rows above the picture (clock and battery sit under the corner radius) */
+ 	uint32_t      fTop;
++	/* TULIP 0430: signed copy of tulipfb_top; negative slides the picture up */
++	int32_t       fTopSigned;
+ 	uint16_t     *fXMap, *fYMap;
+ 	void flushPanel(void);
+ 
+@@ -314,10 +316,20 @@
+ 		/* Fit the height, keep the aspect; the width rounded to a multiple of 8 so the bars are whole words. */
+ 		int top = 0;
+ 		PE_parse_boot_argn("tulipfb_top", &top, sizeof(top));
+-		if (top < 0 || top > (int)(fHeight / 4)) {
+-			top = 0;
++		/*
++		 * TULIP 0430: a NEGATIVE tulipfb_top slides the picture UP. That is the only way to push UIKit's red
++		 * rdar:45025538 bar off the top of the panel: the bar is part of the logical canvas, not a separate
++		 * layer, so it moves with the picture. The positive direction still leaves black rows above the
++		 * picture; both directions are capped at a quarter of the panel.
++		 */
++		if (top > (int)(fHeight / 4)) {
++			top = (int)(fHeight / 4);
+ 		}
+-		fTop = (uint32_t)top;
++		if (top < -(int)(fHeight / 4)) {
++			top = -(int)(fHeight / 4);
++		}
++		fTopSigned = top;
++		fTop = top > 0 ? (uint32_t)top : 0u;
+ 		uint32_t fitH = fHeight - fTop;
+ 		uint32_t outW = ((fLogicalW * fitH + fLogicalH / 2) / fLogicalH + 4) & ~7u;
+ 		int fill = 0;
+@@ -893,14 +905,16 @@
+ 		/* nearest sample of the logical display per panel pixel; bars rewritten each time (240 bytes a row) */
+ 		uint32_t barBytes = fBarX * 3, endBytes = (fBarX + fOutW) * 3;
+ 		for (uint32_t y = 0; y < fHeight; y++) {
+-			const uint32_t *s = (const uint32_t *)(fPixels + (uint64_t)fYMap[y >= fTop ? y - fTop : 0] * fRowBytes);
++			/* TULIP 0430: source row is y - fTopSigned; above the picture and past its end stay black */
++			int32_t sy32 = (int32_t)y - fTopSigned;
+ 			volatile uint32_t *row = (volatile uint32_t *)(fPanel + (uint64_t)y * fPanelRowBytes);
+-			if (y < fTop) {
++			if (sy32 < 0 || (uint32_t)sy32 >= fHeight) {
+ 				for (uint32_t i = 0; i < fWidth * 3 / 4; i++) {
+ 					row[i] = 0;
+ 				}
+ 				continue;
+ 			}
++			const uint32_t *s = (const uint32_t *)(fPixels + (uint64_t)fYMap[sy32] * fRowBytes);
+ 			for (uint32_t i = 0; i < barBytes / 4; i++) {
+ 				row[i] = 0;
+ 			}
