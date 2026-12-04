@@ -59,7 +59,7 @@ tulip_sdhci.c; the live log reads the tulip console ring. Opt-in, default off.
   * clears the boot framebuffer, so a black panel says nothing about MDSS/DSI.
 --- /dev/null
 +++ b/bsd/dev/tulip_usbd.c
-@@ -0,0 +1,940 @@
+@@ -0,0 +1,939 @@
 +/*
 + * TULIP 0433: USB device (CDC-ECM "ios-tulip" ethernet + UDP live log) for the
 + * SDM636, ported from the ios-sweet gadget (SM6150). Same DWC3 device flow;
@@ -198,11 +198,10 @@ tulip_sdhci.c; the live log reads the tulip console ring. Opt-in, default off.
 +	if (phy == 0) {
 +		return;
 +	}
-+	/* DT qcom,qusb-phy-reg-offset order (Linux phy-msm-qusb-v2.c): PORT_TUNE1 0x240,
-+	 * PLL_COMMON_STATUS_ONE 0x1a0, PWR_CTRL1 0x210, INTR_CTRL 0x230,
-+	 * PLL_CORE_INPUT_OVERRIDE 0x0a8, TEST1 0x254. */
-+	printf("TULIP USB: QUSB2 PLL_STATUS 0x%08x PWR_CTRL1 0x%08x PORT_TUNE1 0x%08x TEST1 0x%08x\n",
-+	    usb_rd(phy, 0x1a0), usb_rd(phy, 0x210), usb_rd(phy, 0x240), usb_rd(phy, 0x254));
++	/* SDM660 uses the msm8996 QUSB2 layout (Linux phy-qcom-qusb2.c): PLL_STATUS 0x38,
++	 * PORT_TUNE1 0x80, PORT_POWERDOWN 0xb4, PORT_TEST1 0xb8. */
++	printf("TULIP USB: QUSB2 PLL_STATUS 0x%08x POWERDOWN 0x%08x PORT_TUNE1 0x%08x TEST1 0x%08x\n",
++	    usb_rd(phy, 0x38), usb_rd(phy, 0xb4), usb_rd(phy, 0x80), usb_rd(phy, 0xb8));
 +}
 +
 +/*

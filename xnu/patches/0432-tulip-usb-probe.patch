@@ -116,8 +116,8 @@ GCC USB block. Writes nothing; DWC3 is read only if GCC says it is powered.
 +	    tu_rd(dwc, 0xc700), tu_rd(dwc, 0xc704), tu_rd(dwc, 0xc708), tu_rd(dwc, 0xc70c), tu_rd(dwc, 0xc720));
 +	phy = ml_io_map(TU_QUSB2_PA, 0x400);
 +	if (phy != 0) {
-+		printf("TULIP USB: QUSB2 PLL_STATUS 0x%08x PWR_CTRL1 0x%08x PORT_TUNE1 0x%08x\n",
-+		    tu_rd(phy, 0x1a0), tu_rd(phy, 0x210), tu_rd(phy, 0x240));
++		printf("TULIP USB: QUSB2 PLL_STATUS 0x%08x POWERDOWN 0x%08x PORT_TUNE1 0x%08x TEST1 0x%08x\n",
++		    tu_rd(phy, 0x38), tu_rd(phy, 0xb4), tu_rd(phy, 0x80), tu_rd(phy, 0xb8));
 +	}
 +out:
 +	sweet_console_muted = muted;
