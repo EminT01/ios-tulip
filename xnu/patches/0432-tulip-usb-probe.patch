@@ -4,24 +4,13 @@ Plugged into a PC the phone does not enumerate: no USB driver exists in the
 tulip build (the sweet_usb.c gadget is SM6150-only). Step 1 reports what the
 bootloader left in the SDM660 DWC3 (0x0a800000) / QUSB2 PHY (0x0c012000) /
 GCC USB block. Writes nothing; DWC3 is read only if GCC says it is powered.
---- a/bsd/conf/files
-+++ b/bsd/conf/files
-@@ -108,7 +108,8 @@
- bsd/dev/sweet_touch.c			standard
- bsd/dev/sweet_rpmh.c			standard
- bsd/dev/sweet_spmi.c			standard
- bsd/dev/sweet_usb.c			standard
-+bsd/dev/tulip_usb.c			standard
- bsd/dev/mem.c				standard
- bsd/dev/munge.c 			optional config_requires_u32_munging
- bsd/dev/unix_startup.c			standard
 --- a/bsd/dev/tulip_sdhci.c	2026-12-04 10:28:19.936207183 +0300
 +++ b/bsd/dev/tulip_sdhci.c	2026-12-04 10:28:27.499546476 +0300
 @@ -131,6 +131,7 @@
   * resets the chip, reads the ID registers and then dumps the touch registers.
   */
  extern int sweet_console_muted;
-+extern void tulip_usb_probe(void);
++#include "tulip_usb.c"   /* TULIP 0432: one translation unit, no conf/files edit */
  /*
   * TULIP 0271: kernel_thread_start()/thread_deallocate() come from
   * <kern/thread.h>, which this file now includes for exactly that reason.
@@ -133,4 +122,6 @@ GCC USB block. Writes nothing; DWC3 is read only if GCC says it is powered.
 +out:
 +	sweet_console_muted = muted;
 +}
-+#endif /* ARM64_BOARD_CONFIG_VINCE */
++#else
+static inline void tulip_usb_probe(void) { }
+#endif /* ARM64_BOARD_CONFIG_VINCE */
