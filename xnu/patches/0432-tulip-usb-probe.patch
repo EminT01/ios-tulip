@@ -25,7 +25,7 @@ GCC USB block. Writes nothing; DWC3 is read only if GCC says it is powered.
  	 * sweet_ufs.c calls this for its boards, but tulip is built on the SDHCI
 --- /dev/null
 +++ b/bsd/dev/tulip_usb.c
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,99 @@
 +/*
 + * TULIP 0432: USB bring-up, step 1 - read-only state probe (SDM636/SDM660).
 + *
@@ -123,5 +123,5 @@ GCC USB block. Writes nothing; DWC3 is read only if GCC says it is powered.
 +	sweet_console_muted = muted;
 +}
 +#else
-static inline void tulip_usb_probe(void) { }
-#endif /* ARM64_BOARD_CONFIG_VINCE */
++static inline void tulip_usb_probe(void) { }
++#endif /* ARM64_BOARD_CONFIG_VINCE */
