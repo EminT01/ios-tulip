@@ -1,0 +1,134 @@
+TULIP 0432: read-only USB state probe (boot-arg tulipusb=1|2)
+
+Plugged into a PC the phone does not enumerate: no USB driver exists in the
+tulip build (the sweet_usb.c gadget is SM6150-only). Step 1 reports what the
+bootloader left in the SDM660 DWC3 (0x0a800000) / QUSB2 PHY (0x0c012000) /
+GCC USB block. Writes nothing; DWC3 is read only if GCC says it is powered.
+--- a/bsd/conf/files	2026-12-04 10:28:19.926239559 +0300
++++ b/bsd/conf/files	2026-12-04 10:28:19.934771136 +0300
+@@ -1,5 +1,6 @@
+ bsd/dev/memdev.c			standard
+ bsd/dev/sweet_ufs.c			standard
+ bsd/dev/tulip_sdhci.c			standard
++bsd/dev/tulip_usb.c			standard
+ bsd/dev/sweet_sample.c			standard
+ bsd/dev/sweet_keys.c			standard
+--- a/bsd/dev/tulip_sdhci.c	2026-12-04 10:28:19.936207183 +0300
++++ b/bsd/dev/tulip_sdhci.c	2026-12-04 10:28:27.499546476 +0300
+@@ -131,6 +131,7 @@
+  * resets the chip, reads the ID registers and then dumps the touch registers.
+  */
+ extern int sweet_console_muted;
++extern void tulip_usb_probe(void);
+ /*
+  * TULIP 0271: kernel_thread_start()/thread_deallocate() come from
+  * <kern/thread.h>, which this file now includes for exactly that reason.
+@@ -7118,6 +7119,8 @@
+ 	tulip_adma_init();
+ 	/* TULIP 0271: FTS touch probe (boot-arg touchprobe=1) */
+ 	tulip_touch_start();
++	/* TULIP 0432: USB state probe (boot-arg tulipusb=1|2) */
++	tulip_usb_probe();
+ 	/*
+ 	 * TULIP 0332: the power and volume keys over the PM660 SPMI arbiter.
+ 	 * sweet_ufs.c calls this for its boards, but tulip is built on the SDHCI
+--- /dev/null
++++ b/bsd/dev/tulip_usb.c
+@@ -0,0 +1,97 @@
++/*
++ * TULIP 0432: USB bring-up, step 1 - read-only state probe (SDM636/SDM660).
++ *
++ * Nothing in the tulip build drives USB yet: plugged into a PC the phone does
++ * not enumerate at all. Before writing a gadget driver we need to know what
++ * state the bootloader (Xiaomi LK/ABL fastboot) leaves the controller in after
++ * `fastboot reboot`. SDM660-family layout (Android msm-extra sdm660-common.dtsi):
++ *
++ *   DWC3 core   0x0a800000 (usb3 ssusb@a800000, 0xfc100 bytes)
++ *   QUSB2 PHY   0x0c012000 (HS PHY, 0x180 bytes)
++ *   AHB2PHY     0x0c016000
++ *   GCC         0x00100000 (USB30 GDSC / clocks live in 0x0f000..0x0f03f)
++ *
++ * Boot-arg tulipusb=N:
++ *   0 (default)  do nothing
++ *   1            read-only dump of the GCC USB block (safe: GCC is always clocked)
++ *   2            also read DWC3 identification registers, but only when the GCC
++ *                says the USB30 GDSC is on and the master clock runs (touching a
++ *                gated block hangs the SoC).
++ * It never writes a register.
++ */
++#if defined(ARM64_BOARD_CONFIG_VINCE)
++#include <sys/param.h>
++#include <sys/systm.h>
++#include <pexpert/pexpert.h>
++
++extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
++extern int sweet_console_muted;
++void tulip_usb_probe(void);
++
++#define TU_GCC_PA        0x00100000
++#define TU_GCC_SIZE      0x00094000
++#define TU_USB_BLK       0x0f000         /* GDSC at +0x004, clocks after it */
++#define TU_DWC3_PA       0x0a800000
++#define TU_DWC3_SIZE     0x000d0000
++#define TU_QUSB2_PA      0x0c012000
++
++static uint32_t
++tu_rd(vm_offset_t base, uint32_t off)
++{
++	uint32_t v = *(volatile uint32_t *)(base + off);
++	__asm__ volatile ("dmb oshld" ::: "memory");
++	return v;
++}
++
++void
++tulip_usb_probe(void)
++{
++	uint32_t mode = 0;
++	int muted;
++	uint32_t gdscr, i;
++	vm_offset_t gcc, dwc, phy;
++
++	if (!PE_parse_boot_argn("tulipusb", &mode, sizeof(mode)) || mode == 0) {
++		return;
++	}
++	muted = sweet_console_muted;
++	sweet_console_muted = 0;
++	gcc = ml_io_map(TU_GCC_PA, TU_GCC_SIZE);
++	if (gcc == 0) {
++		printf("TULIP USB: GCC map failed\n");
++		goto out;
++	}
++	gdscr = tu_rd(gcc, TU_USB_BLK + 0x004);
++	printf("TULIP USB: mode %u GDSC@f004 0x%08x (%s)\n", mode, gdscr, (gdscr & (1u << 31)) ? "on" : "off");
++	for (i = 0; i < 0x40; i += 4) {
++		printf("TULIP USB: GCC+0x%05x = 0x%08x\n", TU_USB_BLK + i, tu_rd(gcc, TU_USB_BLK + i));
++	}
++	/* Other USB-related CBCR candidates (CLK_OFF is bit 31). */
++	printf("TULIP USB: GCC cfg_noc_usb3_axi@5018 0x%08x ahb2phy@6a004 0x%08x aggre2_usb3_axi@81048 0x%08x\n",
++	    tu_rd(gcc, 0x05018), tu_rd(gcc, 0x6a004), tu_rd(gcc, 0x81048));
++	if (mode < 2) {
++		goto out;
++	}
++	/* master clock CBCR is at 0x0f008 on SDM660; require GDSC on + clock running. */
++	if (!(gdscr & (1u << 31)) || (tu_rd(gcc, TU_USB_BLK + 0x008) & (1u << 31))) {
++		printf("TULIP USB: controller unpowered or master clock off; DWC3 not read\n");
++		goto out;
++	}
++	dwc = ml_io_map(TU_DWC3_PA, TU_DWC3_SIZE);
++	if (dwc == 0) {
++		printf("TULIP USB: DWC3 map failed\n");
++		goto out;
++	}
++	printf("TULIP USB: DWC3 GSNPSID 0x%08x GCTL 0x%08x GSTS 0x%08x GUSB2PHYCFG 0x%08x\n",
++	    tu_rd(dwc, 0xc120), tu_rd(dwc, 0xc110), tu_rd(dwc, 0xc118), tu_rd(dwc, 0xc200));
++	printf("TULIP USB: DWC3 DCFG 0x%08x DCTL 0x%08x DEVTEN 0x%08x DSTS 0x%08x DALEPENA 0x%08x\n",
++	    tu_rd(dwc, 0xc700), tu_rd(dwc, 0xc704), tu_rd(dwc, 0xc708), tu_rd(dwc, 0xc70c), tu_rd(dwc, 0xc720));
++	phy = ml_io_map(TU_QUSB2_PA, 0x400);
++	if (phy != 0) {
++		printf("TULIP USB: QUSB2 PLL_STATUS 0x%08x PWR_CTRL1 0x%08x PORT_TUNE1 0x%08x\n",
++		    tu_rd(phy, 0x1a0), tu_rd(phy, 0x210), tu_rd(phy, 0x240));
++	}
++out:
++	sweet_console_muted = muted;
++}
++#endif /* ARM64_BOARD_CONFIG_VINCE */
