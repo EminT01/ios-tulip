@@ -41,6 +41,9 @@ and everything that is not the CPU: GPU, Wi-Fi, USB, battery.
   (750x1334) *with* the home-button identity, but the 2x notch sizes still show it. At the iPhone 8
   size there is no home button to unlock or leave apps (AssistiveTouch or a hardware key mapping
   is the way out).
+- **iPhone 8 mode (`tulip-wide-w750`, 750x1334 @2x)**: the ADT presents a real iPhone 8 layout
+  (no thin-bezel / OLED claims, artwork subtype 1334, `home-button-type 1`). The status bar is the
+  normal one, without the red bar. There is no physical home button, so AssistiveTouch is on by default.
 - **At 3x the status-bar content is partly under the physical notch**; `tulipfb_top` (now
   accepting negative values) moves the image.
 - **Touch release lag.** A short tap can be delivered as a long press. `fb_threads=8` starves the

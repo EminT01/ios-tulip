@@ -246,7 +246,11 @@ def build_tulip_adt(seed=None):
     buttons = node('buttons', [
         ph(),
         ('button-names', cstr('volup') + cstr('voldown') + cstr('hold')),
-        ('home-button-type', u32(2)),
+        # TULIP 0436: the classic iPhone sizes (--se / --w750) are iPhone 6/7/8 layouts: UIKit finds the
+        # right status-bar provider (no red rdar:45025538 bar) only when the device also has a home button.
+        # Type 1 = physical home button; type 2 = iPhone X gestures. Without a button, use AssistiveTouch
+        # (on by default, see tools/mkiosroot.sh).
+        ('home-button-type', u32(1 if SMALL_SCREEN else 2)),
         ('opposed-power-vol-buttons', u32(1)),
     ])
 
