@@ -1,0 +1,69 @@
+TULIP 0434: power up the QUSB2 HS PHY before starting the USB device
+
+ABL leaves the PHY tuned but powered down (PORT_POWERDOWN 0x23, PLL not
+locked), so the DWC3 gets no PHY clock and ep0 commands time out. Clear
+POWER_DOWN, wait, select the differential ref if the PLL is not locked.
+--- a/bsd/dev/tulip_usbd.c
++++ b/bsd/dev/tulip_usbd.c
+@@ -856,6 +856,52 @@
+ 	}
+ }
+ 
++/*
++ * TULIP 0434: power up the QUSB2 HS PHY. The bootloader leaves it tuned
++ * (PORT_TUNE1 0xf8) but powered down (PORT_POWERDOWN 0x23 = CLAMP_N_EN |
++ * FREEZIO_N | POWER_DOWN, PLL not locked), so the DWC3 gets no PHY clock and
++ * every endpoint command times out. Sequence from Linux phy-qcom-qusb2.c
++ * (sdm660 = msm8996 layout): clear POWER_DOWN, wait 150 us, then if the PLL
++ * still is not locked select the differential reference (clear CLK_REF_SEL
++ * in PLL_TEST), wait 100 us and check PLL_LOCKED (bit 5 of PLL_STATUS).
++ */
++#define QUSB2_PLL_TEST          0x04
++#define QUSB2_PLL_STATUS        0x38
++#define QUSB2_PORT_POWERDOWN    0xb4
++#define QUSB2_POWER_DOWN        (1u << 0)
++#define QUSB2_CLK_REF_SEL       (1u << 7)
++#define QUSB2_PLL_LOCKED        (1u << 5)
++
++static void
++tulip_qusb2_up(void)
++{
++	vm_offset_t phy = ml_io_map(QUSB2_PA, QUSB2_SIZE);
++	volatile uint32_t *pd, *pt;
++	uint32_t v;
++
++	if (phy == 0) {
++		return;
++	}
++	pd = (volatile uint32_t *)(phy + QUSB2_PORT_POWERDOWN);
++	pt = (volatile uint32_t *)(phy + QUSB2_PLL_TEST);
++	printf("TULIP USB: QUSB2 before: POWERDOWN 0x%08x PLL_TEST 0x%08x PLL_STATUS 0x%02x\n",
++	    *pd, *pt, *(volatile uint8_t *)(phy + QUSB2_PLL_STATUS));
++	v = *pd;
++	*pd = v & ~QUSB2_POWER_DOWN;
++	__asm__ volatile ("dsb sy" ::: "memory");
++	delay(150);
++	if (!(*(volatile uint8_t *)(phy + QUSB2_PLL_STATUS) & QUSB2_PLL_LOCKED)) {
++		v = *pt;
++		*pt = v & ~QUSB2_CLK_REF_SEL;
++		__asm__ volatile ("dsb sy" ::: "memory");
++		(void)*pt;
++		delay(110);
++	}
++	printf("TULIP USB: QUSB2 after: POWERDOWN 0x%08x PLL_TEST 0x%08x PLL_STATUS 0x%02x (%s)\n",
++	    *pd, *pt, *(volatile uint8_t *)(phy + QUSB2_PLL_STATUS),
++	    (*(volatile uint8_t *)(phy + QUSB2_PLL_STATUS) & QUSB2_PLL_LOCKED) ? "locked" : "NOT locked");
++}
++
+ static void
+ tulip_usbd_start(vm_offset_t dwc)
+ {
+@@ -874,6 +920,8 @@
+ 	ud.dma_pa = ptoa_64(pn);
+ 	ud_if_create();
+ 
++	tulip_qusb2_up();
++
+ 	/* Device controller soft reset (PHY and global setup stay as ABL left them). */
+ 	dwc_wr(DCTL, DCTL_CSFTRST);
+ 	int i;
