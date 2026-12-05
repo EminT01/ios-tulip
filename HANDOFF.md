@@ -54,6 +54,11 @@ RAM 2518 MiB (wide). 8 çekirdek. Rootfs `userdata` üzerinde HFS+ (journaled). 
 (cmdline sınırı 609 bayt). Fastboot çökerse: recovery + `adb push` + `dd` ile `mmcblk0p58` (boot),
 userdata `mmcblk0p64`.
 
+## Canlı log olmadan log okuma (SYSTEM bölümü)
+Konsol logu `userdata`'ya değil **SYSTEM bölümüne** yazılır (`mmcblk0p61`, blok 0x220000, 4 MiB ring,
+magic `TULIPLOG01`, "TULIP LOG: console log flusher active" satırı). Recovery'den `dd` ile çekip
+`TULIP USB` satırlarını ayıkla. Eski `sweet-log-pull.sh` (SWEETLOG, userdata sonu) bu yeri okumaz.
+
 ## Build ve flash
 
 ```
