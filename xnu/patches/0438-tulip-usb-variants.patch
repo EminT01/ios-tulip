@@ -1,0 +1,76 @@
+TULIP 0438: USB: tulipusbq variants (full speed, PHY soft reset) and stale event re-read
+
+0436 log: the host resets the bus (0x101) and the link goes ON -> reset -> early
+suspend (0x50301) -> suspend (0x30301) with no CONNECTDONE, in every attempt, so
+speed negotiation never finishes. Two untried differences from Linux:
+ - tulipusbq=2 pulses GUSB2PHYCFG/GUSB3PIPECTL PHYSOFTRST and GCTL CORESOFTRESET
+   after the UTMI clock switch (dwc3_core_reset), then does the device soft reset.
+ - tulipusbq=1 forces DCFG full speed so no HS chirp is needed.
+tulipusbq=3 does both. Also: an event word read as 0 (counted but not yet visible
+through the cache) is re-read once after another cache flush; two such events
+were seen after a bus reset.
+---
+--- a/bsd/dev/tulip_usbd.c
++++ b/bsd/dev/tulip_usbd.c
+@@ -714,6 +714,7 @@
+ 
+ /* TULIP 0436: set once CONNECTDONE was seen; ud_thread re-attaches while it is 0. */
+ static volatile int ud_conn;
++static uint32_t ud_q;           /* boot-arg tulipusbq */
+ 
+ static void
+ ud_event(uint32_t ev)
+@@ -800,6 +801,11 @@
+ 			ud_sync(UD_EVT, UD_EVT_SIZE);
+ 			for (uint32_t done = 0; done < count; done += 4) {
+ 				uint32_t ev = *(volatile uint32_t *)(ud.dma + UD_EVT + ud.evt_pos);
++				if (ev == 0) {          /* counted by the core but not visible yet: re-read through the cache */
++					ud_sync(UD_EVT, UD_EVT_SIZE);
++					delay(50);
++					ev = *(volatile uint32_t *)(ud.dma + UD_EVT + ud.evt_pos);
++				}
+ 				ud.evt_pos = (ud.evt_pos + 4) % UD_EVT_SIZE;
+ 				if (ud.events++ < 200) {
+ 					printf("TULIP USB: event 0x%08x\n", ev);
+@@ -982,6 +988,32 @@
+ 	tulip_qusb2_up();
+ 	tulip_usb_utmi_clk();
+ 
++	/*
++	 * TULIP 0438: boot-arg tulipusbq=N, bit 0: full speed only (no HS chirp); bit 1: pulse the PHY soft
++	 * resets (GUSB2PHYCFG/GUSB3PIPECTL bit 31) after the UTMI clock switch, as dwc3_core_reset() does.
++	 */
++	{
++		uint32_t q = 0;
++
++		PE_parse_boot_argn("tulipusbq", &q, sizeof(q));
++		ud_q = q;
++		printf("TULIP USB: tulipusbq 0x%x\n", q);
++		if (q & 2) {
++			dwc_wr(0xc200, dwc_rd(0xc200) | (1u << 31));
++			dwc_wr(0xc2c0, dwc_rd(0xc2c0) | (1u << 31));
++			delay(100000);
++			dwc_wr(0xc200, dwc_rd(0xc200) & ~(1u << 31));
++			dwc_wr(0xc2c0, dwc_rd(0xc2c0) & ~(1u << 31));
++			delay(100000);
++			dwc_wr(GCTL, dwc_rd(GCTL) | (1u << 11));        /* CORESOFTRESET */
++			delay(100000);
++			dwc_wr(GCTL, dwc_rd(GCTL) & ~(1u << 11));
++			delay(100000);
++			printf("TULIP USB: PHY/core soft reset pulsed, GCTL 0x%08x GUSB2PHYCFG 0x%08x GUSB3PIPECTL 0x%08x\n",
++			    dwc_rd(GCTL), dwc_rd(0xc200), dwc_rd(0xc2c0));
++		}
++	}
++
+ 	/* Device controller soft reset (PHY and global setup stay as ABL left them). */
+ 	dwc_wr(DCTL, DCTL_CSFTRST);
+ 	int i;
+@@ -1003,7 +1035,7 @@
+ 
+ 	/* High speed, address 0 */
+ 	uint32_t dcfg = dwc_rd(DCFG) & ~(7u | (0x7fu << 3));
+-	dwc_wr(DCFG, dcfg | 0);
++	dwc_wr(DCFG, dcfg | ((ud_q & 1) ? 1u : 0u));    /* 0 = high speed, 1 = full speed */
+ 	/* Events: disconnect, USB reset, connect done */
+ 	dwc_wr(DEVTEN, 0xe1f);   /* disconnect, reset, connect done, link state, wakeup, errors, cmd, overflow */
+ 
