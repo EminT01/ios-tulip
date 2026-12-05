@@ -53,7 +53,7 @@ TULIP SDHCI: command 6: card R1 error 0x.... (cc-error)
 
 ## Sıradaki işler
 
-1. Telefonu bağla → `bash flash.sh ~/tulip-0330.img`
+1. Telefonu bağla → `bash tools/flash.sh ~/tulip-0330.img`
 2. Boot süresini ölç (1.5 saat → beklenen 2-3 dk), yukarıdaki iki satırı doğrula.
 3. 25 MHz tutarsa 50 MHz'i "sadece son adımda" patch'i olarak ekle (0265).
 4. `U5Root` corruption 0264 ile hâlâ sürüyorsa: ACMD12 sonrası `BYTE_COUNT`
