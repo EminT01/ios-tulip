@@ -141,6 +141,23 @@ for d in diagnostics uuidtext diagnostics/timesync; do
 	sudo install -o 272 -g 272 -m 0644 /dev/null "$db/$d/.migrated"
 done
 
+# Accessibility defaults for a phone with no home button and no GPU:
+# AssistiveTouch on (on-screen Home), Reduce Motion + Reduce Transparency on
+# (blur/animation compositing is the most expensive thing the CPU renderer does,
+# and a busy SpringBoard run loop is what turns taps into long presses).
+pref="$work/root/private/var/mobile/Library/Preferences"
+sudo install -d -o 501 -g 501 -m 0755 "$pref"
+if ! sudo test -e "$pref/com.apple.Accessibility.plist"; then
+	printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+		'<plist version="1.0"><dict>' \
+		'<key>AssistiveTouchEnabled</key><true/>' \
+		'<key>ReduceMotionEnabled</key><true/>' \
+		'<key>EnhancedBackgroundContrastEnabled</key><true/>' \
+		'</dict></plist>' |
+		sudo install -m 0600 -o 501 -g 501 /dev/stdin "$pref/com.apple.Accessibility.plist"
+fi
+
 # System keybag for the built-in AppleKeyStore (no passcode).
 sudo install -d -m 0700 -o 0 -g 0 "$work/root/private/var/keybags"
 printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
