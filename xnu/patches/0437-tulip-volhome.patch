@@ -1,0 +1,41 @@
+TULIP 0437: sweetvolhome=1 makes the volume-down key act as Home
+
+On tulip there is no home button and no notch, so the iPhone 8 identity (needed to
+keep the red rdar:45025538 bar away) leaves the lock screen waiting for a home
+press. With this boot-arg volume-down dispatches kHIDUsage_Csmr_Menu instead of
+VolumeDecrement. Off by default: sweetvolhome=1.
+
+--- a/iokit/Kernel/arm/hid/SweetHID.cpp	2026-12-05 20:47:05.036178005 +0300
++++ b/iokit/Kernel/arm/hid/SweetHID.cpp	2026-12-05 20:47:05.040891692 +0300
+@@ -748,13 +748,25 @@
+ extern "C" void
+ sweet_hid_key(int key, int down)
+ {
+-	static const UInt32 usages[] = {
+-		kHIDUsage_Csmr_Power, kHIDUsage_Csmr_VolumeIncrement,
+-		kHIDUsage_Csmr_VolumeDecrement, kHIDUsage_Csmr_Menu,
+-	};
++	static int volhome = -1;
+ 
+-	if (gSweetButtons && key >= 0 && key < (int)(sizeof(usages) / sizeof(usages[0]))) {
+-		gSweetButtons->key(usages[key], down != 0);
++	if (volhome < 0) {
++		int v = 0;
++		volhome = (PE_parse_boot_argn("sweetvolhome", &v, sizeof(v)) && v) ? 1 : 0;
++	}
++	/* TULIP 0437: sweetvolhome=1 turns volume-down into Home on a device with no home button */
++	if (gSweetButtons && key >= 0 && key < 4) {
++		UInt32 usage;
++		if (key == 2 && volhome) {
++			usage = kHIDUsage_Csmr_Menu;
++		} else {
++			static const UInt32 usages[] = {
++				kHIDUsage_Csmr_Power, kHIDUsage_Csmr_VolumeIncrement,
++				kHIDUsage_Csmr_VolumeDecrement, kHIDUsage_Csmr_Menu,
++			};
++			usage = usages[key];
++		}
++		gSweetButtons->key(usage, down != 0);
+ 	}
+ }
+ 
