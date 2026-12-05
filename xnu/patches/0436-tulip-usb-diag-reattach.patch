@@ -1,0 +1,73 @@
+TULIP 0436: USB: show what the controller does after the first bus reset, and re-attach
+
+0435 works: the PHY is locked, GENERAL_CFG selects UTMI, run/stop starts and the
+host sends a bus reset (event 0x101). CONNECTDONE never follows and the PC sees
+nothing. This patch enables all device events (link state, errors, overflow),
+prints DSTS/DCTL/DCFG/GEVNTCOUNT every second for 30 s, and drops/raises the
+RUN_STOP pull-up at 4, 8 and 12 s while no connection exists, so the host
+enumerates again while the log is on screen.
+---
+--- a/bsd/dev/tulip_usbd.c
++++ b/bsd/dev/tulip_usbd.c
+@@ -712,6 +712,9 @@
+ 	printf("TULIP USB: ue0 192.168.7.2/24 %s (err %d)\n", err ? "NOT configured" : "up", err);
+ }
+ 
++/* TULIP 0436: set once CONNECTDONE was seen; ud_thread re-attaches while it is 0. */
++static volatile int ud_conn;
++
+ static void
+ ud_event(uint32_t ev)
+ {
+@@ -727,9 +730,13 @@
+ 			    (1u << 8) | (1u << 10) | (0u << 25), 0);
+ 			ud_epcmd(1, DEPCMD_SETEPCONFIG, (0u << 1) | (64u << 3) | (2u << 30),
+ 			    (1u << 8) | (1u << 10) | (1u << 25), 0);
++			ud_conn = 1;
+ 			printf("TULIP USB: connected, speed %u\n", speed);
+ 		} else if (type == 0) {
++			ud_conn = 0;
+ 			printf("TULIP USB: disconnect\n");
++		} else {
++			printf("TULIP USB: device event type %u info 0x%x (DSTS 0x%08x)\n", type, ev >> 16, dwc_rd(DSTS));
+ 		}
+ 		return;
+ 	}
+@@ -801,7 +808,27 @@
+ 			}
+ 			dwc_wr(GEVNTCOUNT, count);
+ 		}
+-		if ((++ticks % 30000) == 0) {
++		/*
++		 * TULIP 0436: the host reset the bus once (event 0x101) and CONNECTDONE never came. Report the
++		 * controller every second for 30 s, and if nothing connected, drop and raise the pull-up
++		 * (RUN_STOP) at 4, 8 and 12 s so the host enumerates again while we are watching.
++		 */
++		++ticks;
++		if (ticks <= 30000 && (ticks % 1000) == 0) {
++			printf("TULIP USB: t=%us DSTS 0x%08x DCTL 0x%08x DCFG 0x%08x GEVNTCOUNT %u conn %d\n", ticks / 1000,
++			    dwc_rd(DSTS), dwc_rd(DCTL), dwc_rd(DCFG), dwc_rd(GEVNTCOUNT) & 0xffff, ud_conn);
++		}
++		if (!ud_conn && (ticks == 4000 || ticks == 8000 || ticks == 12000)) {
++			int k;
++			dwc_wr(DCTL, dwc_rd(DCTL) & ~DCTL_RUN_STOP);
++			for (k = 0; k < 200 && !(dwc_rd(DSTS) & DSTS_DEVCTRLHLT); k++) {
++				delay(1000);
++			}
++			delay(100000);
++			dwc_wr(DCTL, dwc_rd(DCTL) | DCTL_RUN_STOP);
++			printf("TULIP USB: re-attach (halted after %d ms), DSTS 0x%08x\n", k, dwc_rd(DSTS));
++		}
++		if ((ticks % 30000) == 0) {
+ 			printf("TULIP USB: ue0 rx %llu tx %llu frames\n", ud.rx_frames, ud.tx_frames);
+ 		}
+ 		ud_sleep_ms(1);
+@@ -978,7 +1005,7 @@
+ 	uint32_t dcfg = dwc_rd(DCFG) & ~(7u | (0x7fu << 3));
+ 	dwc_wr(DCFG, dcfg | 0);
+ 	/* Events: disconnect, USB reset, connect done */
+-	dwc_wr(DEVTEN, 0x7);
++	dwc_wr(DEVTEN, 0xe1f);   /* disconnect, reset, connect done, link state, wakeup, errors, cmd, overflow */
+ 
+ 	/* Endpoint 0 OUT/IN: start config, control type, max packet 512 until connect done. */
+ 	if (ud_epcmd(0, DEPCMD_DEPSTARTCFG, 0, 0, 0) ||
