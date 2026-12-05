@@ -131,7 +131,8 @@ def build_tulip_adt(seed=None):
         # the red rdar:45025538 bar at any screen size. iPhone X: 39 pt corner radius, iPhone XR: 41.5 pt; stored in pixels.
         # TULIP 0428: 0 here is NOT "no notch"; UIKit reads a missing/zero radius as "red rdar:45025538 bar".
         # Small screens get a real but small radius (20 pt) so the status bar renders as a normal strip below the cutout.
-        ('display-corner-radius', u32(int(round((41.5 if XR else (20 if SMALL_SCREEN else 39)) * DISPLAY_SCALE)))),
+        ('display-corner-radius', u32(0 if SMALL_SCREEN == 'w750'
+            else int(round((41.5 if XR else (20 if SMALL_SCREEN else 39)) * DISPLAY_SCALE)))),
         ('unique-chip-id', u64(VINCE_ECID)),
         ('chip-id', u32(0x8015)),  # Apple A11 Bionic (iPhone X)
         ('board-id', u32(0x16)),
@@ -297,6 +298,27 @@ def build_tulip_adt(seed=None):
         # "notch phone whose status bar is drawn in the notch", and keeps the red rdar:45025538 bar unless the
         # display really is 828x1792. The no-notch sizes must not claim a thin bezel or an OLED panel, and they
         # must not claim the X's artwork subtype (0x700) either.
+        if SMALL_SCREEN == 'w750':
+            # TULIP: a real iPhone 8 (iPhone10,1) identity for the 750x1334 screen. UIKit then has a
+            # native status bar for this size and never draws rdar:45025538. The X-only properties are dropped.
+            fix = {
+                'product-name': cstr('iPhone 8'),
+                'product-description': cstr('iPhone 8'),
+                'product-id': None,
+                'artwork-device-subtype': u32(1334),
+                'artwork-scale-factor': u32(2),
+                'compatible-device-fallback': cstr('iPhone9,2'),
+                'oled-display': None, 'thin-bezel': None, 'has-applelpm': None,
+                'supports-burnin-mitigation': None, 'front-cam-offset-from-center': None,
+            }
+            np = []
+            for k, v in product_props:
+                if k in fix:
+                    if fix[k] is not None:
+                        np.append((k, fix[k]))
+                else:
+                    np.append((k, v))
+            product_props = np
         if SMALL_SCREEN:
             drop = {'thin-bezel', 'oled-display'}
             subtype = u32(SCREEN_MODES[SMALL_SCREEN][1])   # 1136 / 1334, the classic iPhone heights
@@ -318,8 +340,10 @@ def build_tulip_adt(seed=None):
 
     root = node('device-tree', [
         ph(),
-        ('compatible', cstr('D22AP') + cstr('iPhone10,3') + cstr('xiaomi,tulip') + cstr('xiaomi,vince') + cstr('qcom,sdm636') + cstr('AppleARM') + b'\0'),
-        ('model', cstr('iPhone10,3')),
+        ('compatible', cstr('D20AP' if SMALL_SCREEN == 'w750' else 'D22AP')
+         + cstr('iPhone10,1' if SMALL_SCREEN == 'w750' else 'iPhone10,3')
+         + cstr('xiaomi,tulip') + cstr('xiaomi,vince') + cstr('qcom,sdm636') + cstr('AppleARM') + b'\0'),
+        ('model', cstr('iPhone10,1' if SMALL_SCREEN == 'w750' else 'iPhone10,3')),
         ('target-type', cstr('vince')),   # IOKit/XNU patches key on the VINCE machine family
         ('target-sub-type', cstr('tulip')),
         ('manufacturer', cstr('Apple Inc.')),
