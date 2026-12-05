@@ -1,0 +1,119 @@
+TULIP 0439: USB: re-arm ep0 SETUP after a bus reset (CONNECTDONE or synthetic), ep0 max packet 64
+
+Findings (0438 runs): tulipusbq=2 (HS) changes nothing; tulipusbq=1 (full speed)
+stops the early-suspend/suspend sequence and Windows sees a device that fails the
+first GET_DESCRIPTOR (VID_0000&PID_0002), i.e. the pull-up works but ep0 never
+answers. No CONNECTDONE event is ever logged. DCTL 0x80000000 is RUN_STOP (bit 31),
+so the controller is running.
+ - A bus reset drops the SETUP transfer armed before RUN_STOP; nothing re-arms it.
+   ud_conn_done() (what Linux does on CONNECTDONE) sets ep0 to 64 bytes and
+   re-arms SETUP. It runs on the CONNECTDONE event, or from ud_thread 30 ms after a
+   bus reset if CONNECTDONE did not come ("no CONNECTDONE" in the log).
+ - tulipusbq=1 also starts ep0 at 64 bytes instead of 512.
+ - Event and bus-reset lines carry an uptime in ms, to see how soon after RUN the
+   reset arrives.
+---
+--- a/bsd/dev/tulip_usbd.c
++++ b/bsd/dev/tulip_usbd.c
+@@ -715,6 +715,41 @@
+ /* TULIP 0436: set once CONNECTDONE was seen; ud_thread re-attaches while it is 0. */
+ static volatile int ud_conn;
+ static uint32_t ud_q;           /* boot-arg tulipusbq */
++static uint32_t ud_mps0 = 512;  /* ep0 max packet until a speed is known: 64 when tulipusbq=1 */
++static volatile uint32_t ud_rst_ms;     /* time of the last bus reset event, 0 = none pending */
++
++extern uint64_t mach_absolute_time(void);
++
++static uint32_t
++ud_ms(void)
++{
++	uint64_t ns;
++
++	absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
++	return (uint32_t)(ns / 1000000ULL) | 1;
++}
++
++/*
++ * TULIP 0439: what Linux does on CONNECTDONE: ep0 gets its real max packet (64 at HS/FS) and the SETUP
++ * transfer is armed again - a bus reset drops the one armed before RUN_STOP, and until it is armed the
++ * controller has nothing to answer the host's first GET_DESCRIPTOR with (Windows: "Device Descriptor
++ * Request Failed", VID_0000&PID_0002). The log never shows CONNECTDONE, so ud_thread also calls this
++ * 30 ms after a bus reset when it did not come.
++ */
++static void
++ud_conn_done(const char *why)
++{
++	uint32_t speed = dwc_rd(DSTS) & 7;
++
++	ud_epcmd(0, DEPCMD_SETEPCONFIG, (0u << 1) | (64u << 3) | (2u << 30),
++	    (1u << 8) | (1u << 10) | (0u << 25), 0);
++	ud_epcmd(1, DEPCMD_SETEPCONFIG, (0u << 1) | (64u << 3) | (2u << 30),
++	    (1u << 8) | (1u << 10) | (1u << 25), 0);
++	ud_start_setup();
++	ud_conn = 1;
++	ud_rst_ms = 0;
++	printf("TULIP USB: connected (%s), speed %u, DSTS 0x%08x\n", why, speed, dwc_rd(DSTS));
++}
+ 
+ static void
+ ud_event(uint32_t ev)
+@@ -723,16 +758,11 @@
+ 		uint32_t type = (ev >> 8) & 0xf;
+ 		if (type == 1) {        /* USB reset */
+ 			dwc_wr(DCFG, dwc_rd(DCFG) & ~(0x7fu << 3));
+-			printf("TULIP USB: bus reset\n");
++			ud_rst_ms = ud_ms();
++			ud_conn = 0;
++			printf("TULIP USB: bus reset at %u ms\n", ud_rst_ms);
+ 		} else if (type == 2) { /* connect done */
+-			uint32_t speed = dwc_rd(DSTS) & 7;
+-			/* ep0 max packet: 64 at high/full speed (modify action) */
+-			ud_epcmd(0, DEPCMD_SETEPCONFIG, (0u << 1) | (64u << 3) | (2u << 30),
+-			    (1u << 8) | (1u << 10) | (0u << 25), 0);
+-			ud_epcmd(1, DEPCMD_SETEPCONFIG, (0u << 1) | (64u << 3) | (2u << 30),
+-			    (1u << 8) | (1u << 10) | (1u << 25), 0);
+-			ud_conn = 1;
+-			printf("TULIP USB: connected, speed %u\n", speed);
++			ud_conn_done("event");
+ 		} else if (type == 0) {
+ 			ud_conn = 0;
+ 			printf("TULIP USB: disconnect\n");
+@@ -808,7 +838,7 @@
+ 				}
+ 				ud.evt_pos = (ud.evt_pos + 4) % UD_EVT_SIZE;
+ 				if (ud.events++ < 200) {
+-					printf("TULIP USB: event 0x%08x\n", ev);
++					printf("TULIP USB: event 0x%08x at %u ms\n", ev, ud_ms());
+ 				}
+ 				ud_event(ev);
+ 			}
+@@ -820,6 +850,9 @@
+ 		 * (RUN_STOP) at 4, 8 and 12 s so the host enumerates again while we are watching.
+ 		 */
+ 		++ticks;
++		if (ud_rst_ms != 0 && !ud_conn && ud_ms() - ud_rst_ms >= 30) {
++			ud_conn_done("no CONNECTDONE");
++		}
+ 		if (ticks <= 30000 && (ticks % 1000) == 0) {
+ 			printf("TULIP USB: t=%us DSTS 0x%08x DCTL 0x%08x DCFG 0x%08x GEVNTCOUNT %u conn %d\n", ticks / 1000,
+ 			    dwc_rd(DSTS), dwc_rd(DCTL), dwc_rd(DCFG), dwc_rd(GEVNTCOUNT) & 0xffff, ud_conn);
+@@ -997,6 +1030,7 @@
+ 
+ 		PE_parse_boot_argn("tulipusbq", &q, sizeof(q));
+ 		ud_q = q;
++		ud_mps0 = (q & 1) ? 64 : 512;
+ 		printf("TULIP USB: tulipusbq 0x%x\n", q);
+ 		if (q & 2) {
+ 			dwc_wr(0xc200, dwc_rd(0xc200) | (1u << 31));
+@@ -1041,9 +1075,9 @@
+ 
+ 	/* Endpoint 0 OUT/IN: start config, control type, max packet 512 until connect done. */
+ 	if (ud_epcmd(0, DEPCMD_DEPSTARTCFG, 0, 0, 0) ||
+-	    ud_epcmd(0, DEPCMD_SETEPCONFIG, (0u << 1) | (512u << 3), (1u << 8) | (1u << 10) | (0u << 25), 0) ||
++	    ud_epcmd(0, DEPCMD_SETEPCONFIG, (0u << 1) | (ud_mps0 << 3), (1u << 8) | (1u << 10) | (0u << 25), 0) ||
+ 	    ud_epcmd(0, DEPCMD_SETTRANSFRESOURCE, 1, 0, 0) ||
+-	    ud_epcmd(1, DEPCMD_SETEPCONFIG, (0u << 1) | (512u << 3), (1u << 8) | (1u << 10) | (1u << 25), 0) ||
++	    ud_epcmd(1, DEPCMD_SETEPCONFIG, (0u << 1) | (ud_mps0 << 3), (1u << 8) | (1u << 10) | (1u << 25), 0) ||
+ 	    ud_epcmd(1, DEPCMD_SETTRANSFRESOURCE, 1, 0, 0)) {
+ 		printf("TULIP USB: endpoint 0 setup failed\n");
+ 		return;
