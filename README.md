@@ -41,9 +41,11 @@ and everything that is not the CPU: GPU, Wi-Fi, USB, battery.
   (750x1334) *with* the home-button identity, but the 2x notch sizes still show it. At the iPhone 8
   size there is no home button to unlock or leave apps (AssistiveTouch or a hardware key mapping
   is the way out).
-- **iPhone 8 mode (`tulip-wide-w750`, 750x1334 @2x)**: the ADT presents a real iPhone 8 layout
-  (no thin-bezel / OLED claims, artwork subtype 1334, `home-button-type 1`). The status bar is the
-  normal one, without the red bar. There is no physical home button, so AssistiveTouch is on by default.
+- **iPhone 8 mode (`tulip-wide-w750`, 750x1334 @2x): the red bar is solved.** The ADT presents a real
+  iPhone 8 (`iPhone10,1` / `D20AP`, artwork subtype 1334, corner radius 0, no thin-bezel/OLED flags,
+  `home-button-type 1`). The phone has no home button, so `sweetvolhome=1` (patch 0437) makes
+  **Volume Down act as Home** (unlock, leave apps). AssistiveTouch alone cannot unlock the lock screen.
+  Reference command line: `tulipfb_w=750 tulipfb_h=1334 vincefb_fill=1 sweetvolhome=1 fb_threads=4 sweetbattery=0`.
 - **At 3x the status-bar content is partly under the physical notch**; `tulipfb_top` (now
   accepting negative values) moves the image.
 - **Touch release lag.** A short tap can be delivered as a long press. `fb_threads=8` starves the
@@ -100,6 +102,8 @@ fastboot reboot
 ```
 
 `tools/mkboot.sh` writes the kernel command line into the payload and wraps it with the shim.
+If fastboot crashes with `AdbWriteEndpointSync failed`, boot recovery and `adb push` the image, then
+`dd if=/tmp/boot.img of=/dev/block/mmcblk0p58 bs=4096` (boot = `mmcblk0p58`, userdata = `mmcblk0p64`); compare md5sums first.
 Run it with no arguments to read its options (`NAME`, `EXTRA`, `FILL=1`, `gui`).
 
 ### Useful boot-args
@@ -112,6 +116,7 @@ Run it with no arguments to read its options (`NAME`, `EXTRA`, `FILL=1`, `gui`).
 | `touchpoll=US` | touch poll period in microseconds (default 3000) |
 | `tulipfb_top=N` | shift the image down by N px (negative values allowed) |
 | `tulipfb_scale=2`, `tulipfb_xr=1`, `tulipfb_w/h` | logical display size |
+| `sweetvolhome=1` | Volume Down sends Home (needed in iPhone 8 mode) |
 | `vincefb_fill=1` | stretch the image to the panel width |
 | `tulipusb=1\|2` | read-only USB state probe (2 also reads DWC3/PHY) |
 | `tulipusbd=1\|2`, `tulipusblog=0` | USB device: 1 report, 2 start the gadget (CDC-ECM `ue0`, UDP live log) |

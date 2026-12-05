@@ -26,11 +26,11 @@ RAM 2518 MiB (wide). 8 çekirdek. Rootfs `userdata` üzerinde HFS+ (journaled). 
    Şüphe: `fb_threads=8` poll thread'ini aç bırakıyor. `fb_threads=2` veya `4` ile test et;
    `touchpoll=3000` varsayılan.
 2. **Klavye** tuşları bazen kaydolmuyor (aynı sorunun parçası olabilir).
-3. **Kırmızı bar `rdar://45025538`**: sadece iPhone X boyutunda @3x (1125x2436) ve iPhone 8
-   boyutunda (750x1334) *home-button modu* ile kayboluyor. XR boyutu ve ADT artwork subtype 1792
-   işe yaramadı. iPhone 8 modunda home tuşu yok → arayüzde gezilemiyor.
-   Çözüm adayları: AssistiveTouch'ı varsayılan açık yapmak (plist) veya donanım tuşunu Home'a
-   eşlemek (yama). MobileGestalt plist düzenlemesi denenmedi.
+3. **Kırmızı bar `rdar://45025538`: ÇÖZÜLDÜ** (750x1334). `--w750` gerçek iPhone 8 kimliği sunar
+   (`iPhone10,1`/`D20AP`, subtype 1334, radius 0, `home-button-type 1`, X'e özel proplar düşürülür).
+   Fiziksel Home yok → `sweetvolhome=1` (0437): **ses kısma = Home**. AssistiveTouch kilit ekranını
+   açmaz. Denenip işe yaramayanlar: IOMobileGraphicsFamily plist, negatif `tulipfb_top`, XR boyutu
+   (çok yavaş), X kimliği + `home-button-type 2` (bar geri geliyor).
 4. **Hız**: GPU yok; maliyet piksel sayısıyla orantılı (750x1334 ≈ 1.0 M, 828x1792 ≈ 1.48 M,
    1125x2436 ≈ 2.74 M piksel).
 5. **Pil**: SPMI okuması boot'u donduruyor → `sweetbattery=0` zorunlu, yüzde sabit.
@@ -38,16 +38,21 @@ RAM 2518 MiB (wide). 8 çekirdek. Rootfs `userdata` üzerinde HFS+ (journaled). 
    yeniden yazıldıktan sonra kontrol et).
 7. **İnternet yok**: Wi-Fi uygun değil (tulip için sürücü yok); USB ethernet yolu deneniyor.
 
-## USB (0432-0435), en son iş
+## USB (0432-0436), en son iş
 
 - DWC3 3.00a `0x0a800000`, QSCRATCH `0x0a8f8800`, QUSB2 PHY `0x0c012000` (msm8996 yerleşimi:
   PLL_STATUS 0x38, TUNE1 0x80, POWERDOWN 0xb4, TEST1 0xb8, PLL_TEST 0x04), GCC `0x100000`.
 - ABL GDSC/saatleri açık bırakıyor, PHY ayarlı ama kapalı (`0x23`), kontrolcü durmuş.
 - 0434 PHY'yi uyandırıyor (PLL kilitleniyor). ep0 `DEPSTARTCFG` geçiyor ama `SET_EP_CONFIG`
-  zaman aşımına uğruyordu → 0435 UTMI'yi PIPE saati seçiyor (`GENERAL_CFG` +0x08 bit8). **Test edilmedi.**
+  zaman aşımına uğruyordu → 0435 UTMI'yi PIPE saati seçiyor (`GENERAL_CFG` +0x08 bit8). **Çalıştı:** PLL kilitli, ep0 zaman aşımı yok, host `bus reset` gönderiyor (event 0x101) ama CONNECTDONE gelmiyor, PC tarafı tepkisiz. 0436: tüm device event'leri, saniyelik DSTS/DCTL dökümü, 4/8/12. sn'de RUN_STOP ile yeniden bağlanma.
 - Test: `tulipusbd=2` ile aç; logda `QSCRATCH GENERAL_CFG before/after`, `ep0 cmd 0x1 timeout`
   yokluğu ve `TULIP USB: running` ara. Windows'ta ECM sürücüsü yok: usbipd-win + WSL veya Linux.
 - Tasarım: CDC-ECM `ue0` 192.168.7.2/24, PC 192.168.7.1, log UDP 192.168.7.1:5140 (`nc -ukl 5140`).
+
+## Çalışan referans cmdline (iPhone 8 modu)
+`tulipfb_w=750 tulipfb_h=1334 vincefb_fill=1 sweetvolhome=1 fb_threads=4 touchpoll=1000 sweetbattery=0 cpus=8 tulipcpu=1 touchprobe=3`
+(cmdline sınırı 609 bayt). Fastboot çökerse: recovery + `adb push` + `dd` ile `mmcblk0p58` (boot),
+userdata `mmcblk0p64`.
 
 ## Build ve flash
 
