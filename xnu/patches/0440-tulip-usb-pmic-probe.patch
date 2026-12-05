@@ -1,0 +1,117 @@
+TULIP 0440: USB: read-only PM660L LDO probe (tulipusbpmic=1)
+
+Nothing on the PC side sees the device in any run, and the log is identical with
+and without the cable, so the D+ pull-up (and the HS driver) are suspect. Both are
+fed by the PHY's vdda-phy-dpdm supply, PM660L L7 (~3.1 V) on SDM660 device trees,
+which the bootloader may have switched off with the PHY. This prints type/subtype,
+status1 (bit 7 = VREG_READY), VSET and ENABLE_CTL (bit 7 = enabled) of PM660L
+L1..L19 through the same observer-channel reads the key lane uses. No PMIC writes.
+---
+--- a/bsd/dev/tulip_usbd.c
++++ b/bsd/dev/tulip_usbd.c
+@@ -1000,9 +1000,105 @@
+ 	printf("TULIP USB: QSCRATCH GENERAL_CFG after 0x%08x\n", *gc);
+ }
+ 
++/*
++ * TULIP 0440: read-only look at the PM660L LDOs (boot-arg tulipusbpmic=1).
++ *
++ * The HS PHY's D+/D- driver and the D+ pull-up are fed by vdda-phy-dpdm, which the SDM660 device trees
++ * wire to PM660L L7 (about 3.1 V); vdd is L1 (about 0.9 V) and the PLL supply PM660 L10 (1.8 V, already
++ * on since the PLL locks). If the bootloader switched L7 off when it powered the PHY down, the host would
++ * never see the pull-up. PM660L is SPMI SID 2 (see sweet_keys), LDO n lives at 0x4000 + 0x100 * (n - 1),
++ * i.e. peripheral 0x40 + n - 1. Same arbiter and observer-channel read as the key lane (0328): nothing
++ * is written to the PMIC here.
++ */
++#define UP_CORE_PA      0x0800f000u
++#define UP_CNFG_PA      0x0800a000u
++#define UP_OBS_PA       0x09400000u
++#define UP_OBS_STRIDE   0x8000u
++#define UP_LDOS         19
++
++static bool
++ud_pmic_read(vm_offset_t chan, unsigned reg, uint8_t *out)
++{
++	uint32_t cmd = (1u << 27) | ((reg & 0xffu) << 4);
++
++	__asm__ volatile ("dmb oshst" ::: "memory");
++	*(volatile uint32_t *)chan = cmd;
++	__asm__ volatile ("dsb osh" ::: "memory");
++	for (unsigned i = 0; i < 100; i++) {
++		uint32_t st = *(volatile uint32_t *)(chan + 0x08);
++
++		__asm__ volatile ("dmb oshld" ::: "memory");
++		if (st & 1u) {
++			if (st & 0x0eu) {
++				return false;
++			}
++			*out = (uint8_t) * (volatile uint32_t *)(chan + 0x18);
++			return true;
++		}
++		delay(1);
++	}
++	return false;
++}
++
++static void
++ud_pmic_probe(void)
++{
++	uint16_t apid[UP_LDOS];
++	vm_offset_t core = ml_io_map(UP_CORE_PA, 0x1000), cnfg = ml_io_map(UP_CNFG_PA, 0x1000);
++
++	if (!core || !cnfg) {
++		printf("TULIP PMIC: arbiter mapping failed\n");
++		return;
++	}
++	printf("TULIP PMIC: arb version 0x%08x\n", *(volatile uint32_t *)core);
++	for (int n = 0; n < UP_LDOS; n++) {
++		apid[n] = 0xffff;
++	}
++	for (unsigned i = 0; i < 512; i++) {
++		uint32_t map = *(volatile uint32_t *)(core + 0x800 + 4u * i);
++		unsigned ppid = (map >> 8) & 0xfffu;
++
++		if (!map || ppid < 0x240u || ppid >= 0x240u + UP_LDOS) {
++			continue;
++		}
++		unsigned n = ppid - 0x240u;
++		unsigned owner = *(volatile uint32_t *)(cnfg + 0x700 + 4u * i) & 7u;
++
++		if (apid[n] == 0xffff || owner == 0) {
++			apid[n] = (uint16_t)i;
++		}
++	}
++	for (int n = 0; n < UP_LDOS; n++) {
++		uint8_t type = 0, sub = 0, st1 = 0, lb = 0, ub = 0, en = 0;
++
++		if (apid[n] == 0xffff) {
++			printf("TULIP PMIC: PM660L L%d no APID\n", n + 1);
++			continue;
++		}
++		vm_offset_t chan = ml_io_map(UP_OBS_PA + (vm_offset_t)UP_OBS_STRIDE * apid[n], 0x1000);
++
++		if (!chan) {
++			continue;
++		}
++		bool ok = ud_pmic_read(chan, 0x04, &type) && ud_pmic_read(chan, 0x05, &sub) &&
++		    ud_pmic_read(chan, 0x08, &st1) && ud_pmic_read(chan, 0x40, &lb) &&
++		    ud_pmic_read(chan, 0x41, &ub) && ud_pmic_read(chan, 0x46, &en);
++		printf("TULIP PMIC: PM660L L%d apid %u type %02x/%02x st1 %02x vset %02x%02x en %02x%s%s\n",
++		    n + 1, apid[n], type, sub, st1, ub, lb, en, ok ? "" : " (read error)",
++		    n == 6 ? "   <-- vdda-phy-dpdm" : (n == 0 ? "   <-- vdd" : ""));
++	}
++}
++
+ static void
+ tulip_usbd_start(vm_offset_t dwc)
+ {
++	{
++		uint32_t pm = 0;
++
++		if (PE_parse_boot_argn("tulipusbpmic", &pm, sizeof(pm)) && pm) {
++			ud_pmic_probe();
++		}
++	}
+ 	thread_t thread;
+ 
+ 	ud.dwc = dwc;
