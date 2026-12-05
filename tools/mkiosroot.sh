@@ -158,6 +158,22 @@ if ! sudo test -e "$pref/com.apple.Accessibility.plist"; then
 		sudo install -m 0600 -o 501 -g 501 /dev/stdin "$pref/com.apple.Accessibility.plist"
 fi
 
+# Language / region: Turkish, Turkey, Istanbul time zone.
+gp="$pref/.GlobalPreferences.plist"
+if ! sudo test -e "$gp"; then
+	printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+		'<plist version="1.0"><dict>' \
+		'<key>AppleLanguages</key><array><string>tr-TR</string><string>en-TR</string></array>' \
+		'<key>AppleLocale</key><string>tr_TR</string>' \
+		'<key>AppleKeyboards</key><array><string>tr_TR@sw=Turkish;hw=Automatic</string><string>emoji@sw=Emoji</string></array>' \
+		'</dict></plist>' |
+		sudo install -m 0644 -o 501 -g 501 /dev/stdin "$gp"
+fi
+if sudo test -e "$work/root/private/var/db/timezone/zoneinfo/Europe/Istanbul"; then
+	sudo ln -sfn /private/var/db/timezone/zoneinfo/Europe/Istanbul "$work/root/private/var/db/timezone/localtime"
+fi
+
 # System keybag for the built-in AppleKeyStore (no passcode).
 sudo install -d -m 0700 -o 0 -g 0 "$work/root/private/var/keybags"
 printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
