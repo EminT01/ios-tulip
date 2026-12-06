@@ -1,0 +1,82 @@
+TULIP 0446: fix the tulipnvtlog gate - STAT / RAW / UPRAW never printed
+
+0443-0445 test "tt_nvt_limit() < 300u" to mean "logging is on", but
+tt_nvt_limit() is 4000 with tulipnvtlog=1 and 0x40000000 without, so the test was
+false in both cases and none of the poll counters, the RAW slots or the UPRAW lift
+lines could ever appear. tt_nvt_on() now says what was meant. The RAW line (every
+7th poll) is only printed while a finger is down or just lifted and is capped at
+1500 lines so it cannot flood the log ring. 0443's own STAT line is removed: the
+0445 line carries the same counters plus the poll gap.
+---
+--- a/bsd/dev/tulip_sdhci.c
++++ b/bsd/dev/tulip_sdhci.c
+@@ -474,6 +474,18 @@
+ 	return cap;
+ }
+ 
++/*
++ * TULIP 0446: 0443-0445 gated their diagnostics on tt_nvt_limit() < 300u, but the limit is 4000 with
++ * tulipnvtlog=1 and 0x40000000 without, so STAT / RAW / UPRAW never printed. This is the real test.
++ */
++static inline int
++tt_nvt_on(void)
++{
++	return tt_nvt_limit() < 0x40000000u;
++}
++
++static unsigned int tt_raw_lines;       /* TULIP 0446: cap for the NVT RAW lines */
++
+ static int
+ tt_write(uint8_t addr, const uint8_t *d, int n)
+ {
+@@ -587,7 +599,7 @@
+ 		static uint64_t last_poll_ns;
+ 		static uint32_t max_gap_ms, over50;
+ 
+-		if (last_poll_ns != 0 && tt_nvt_limit() < 300u) {
++		if (last_poll_ns != 0 && tt_nvt_on()) {
+ 			uint64_t gap = (ns - last_poll_ns) / 1000000ULL;
+ 
+ 			if (gap > max_gap_ms) {
+@@ -598,7 +610,7 @@
+ 			}
+ 		}
+ 		last_poll_ns = ns;
+-		if (tt_nvt_limit() < 300u && (tulip_nvt[8] % 200u) == 0u && tulip_nvt[8] != 0u) {
++		if (tt_nvt_on() && (tulip_nvt[8] % 200u) == 0u && tulip_nvt[8] != 0u) {
+ 			muted = sweet_console_muted;
+ 			sweet_console_muted = 0;
+ 			printf("TULIP NVT STAT: polls %u failed %u downs %u gapmax %u over50 %u\n",
+@@ -640,14 +652,6 @@
+ 		}
+ 		tulip_nvt[8]++;
+ 		tulip_nvt[15] = (uint32_t)tt_get(67);
+-		/* TULIP 0443: poll/read counters, only with tulipnvtlog=1 */
+-		if ((tulip_nvt[8] % 200u) == 0u && tt_nvt_limit() < 300u) {
+-			muted = sweet_console_muted;
+-			sweet_console_muted = 0;
+-			printf("TULIP NVT STAT: polls %u failed %u downs %u\n",
+-			    tulip_nvt[8], tulip_nvt[9], tulip_nvt[10]);
+-			sweet_console_muted = muted;
+-		}
+ 		if (tt_nvt_read(tt_ev_page, b, 65) != 0) {
+ 			tulip_nvt[9]++;
+ 			return;
+@@ -671,7 +675,7 @@
+ 			mask |= 1u << (id - 1);
+ 		}
+ 		/* TULIP 0444: the first four raw slots with the poll tick, only when logging is on */
+-		if (tt_nvt_limit() < 300u && (tulip_nvt[8] % 7u) == 0u) {
++		if (tt_nvt_on() && (mask != 0 || down_mask != 0) && (tulip_nvt[8] % 7u) == 0u && tt_raw_lines++ < 1500u) {
+ 			muted = sweet_console_muted;
+ 			sweet_console_muted = 0;
+ 			printf("TULIP NVT RAW: t=%llu st %u %u %u %u b0 %02x %02x %02x %02x\n",
+@@ -699,7 +703,7 @@
+ 				py[k] = y[k];
+ 			} else if (down_mask & (1u << k)) {
+ 				/* TULIP 0445: which raw report byte said "gone" (st 3 / empty slot) */
+-				if (tt_nvt_limit() < 300u) {
++				if (tt_nvt_on()) {
+ 					muted = sweet_console_muted;
+ 					sweet_console_muted = 0;
+ 					printf("TULIP NVT UPRAW: k %d p0 %02x st %u t=%llu\n",
