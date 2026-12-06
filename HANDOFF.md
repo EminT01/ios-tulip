@@ -54,6 +54,15 @@ RAM 2518 MiB (wide). 8 çekirdek. Rootfs `userdata` üzerinde HFS+ (journaled). 
 (cmdline sınırı 609 bayt). Fastboot çökerse: recovery + `adb push` + `dd` ile `mmcblk0p58` (boot),
 userdata `mmcblk0p64`.
 
+### USB: bulgular (0436-0440, 2026-12-06)
+- PHY kilitli, DWC3 çalışıyor, ep0 SETUP kurulu (`ep0 cmd 0x6 status 1` = zaten aktif). PC **hiçbir testte** cihazı görmedi.
+- Kablosuz boot'ta da aynı `0x301/0x101/...` olay dizisi çıkıyor → olayları PC üretmiyor.
+- `tulipusbq=1` (FS) HS'deki early-suspend/suspend'i kaldırıyor; `tulipusbq=2` (PHY soft reset) etkisiz.
+- Şüphe: D+ pull-up ve HS sürücüsü `vdda-phy-dpdm` (PM660L **L7**, ~3.1 V) besliyor; L7 RPM regülatörü
+  (SPMI değil). 0440 SPMI probu: PM660L LDO'ları arbiter tablosunda **yok** ("no APID") → SPMI ile
+  okunamaz/yazılamaz. Açmak için RPM (SMD `rpm_requests`, kaynak `ldob` id 7, `swen`=1) oyu gerekir.
+- Doğrulanmadı: L7 gerçekten kapalı mı bilmiyoruz.
+
 ## Canlı log olmadan log okuma (SYSTEM bölümü)
 Konsol logu `userdata`'ya değil **SYSTEM bölümüne** yazılır (`mmcblk0p61`, blok 0x220000, 4 MiB ring,
 magic `TULIPLOG01`, "TULIP LOG: console log flusher active" satırı). Recovery'den `dd` ile çekip
