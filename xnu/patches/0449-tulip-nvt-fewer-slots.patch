@@ -1,0 +1,45 @@
+--- a/bsd/dev/tulip_sdhci.c
++++ b/bsd/dev/tulip_sdhci.c
+@@ -150,9 +150,10 @@
+ /*
+  * TULIP 0448: the 65-byte NVT frame read is ~600 bit times at 3 delays each; at 50 us that is
+  * ~90 ms, which is exactly the 83-100 ms poll period seen in log447 (touch lag, late lift).
+- * tt_half_us is boot-arg touchi2c=us (default 6, range 1..100). SCL rise is still waited for.
++ * tt_half_us is boot-arg touchi2c=us (default 3, range 1..100). SCL rise is still waited for.
+  */
+-static uint32_t tt_half_us = 6;
++static uint32_t tt_half_us = 3;
++static uint32_t tt_nfing = 4;   /* 0449: slots read per poll, boot-arg touchfingers=1..10 */
+ #define TT_HALF tt_half_us
+ 
+ static volatile uint32_t *
+@@ -658,7 +659,9 @@
+ 		}
+ 		tulip_nvt[8]++;
+ 		tulip_nvt[15] = (uint32_t)tt_get(67);
+-		if (tt_nvt_read(tt_ev_page, b, 65) != 0) {
++		/* TULIP 0449: only the first tt_nfing slots (6 bytes each); the rest stays empty (st 0) */
++		memset(b, 0, 65);
++		if (tt_nvt_read(tt_ev_page, b, (int)(6 * tt_nfing + 1)) != 0) {
+ 			tulip_nvt[9]++;
+ 			return;
+ 		}
+@@ -822,7 +825,17 @@
+ 			}
+ 			tt_half_us = h;
+ 		}
+-		printf("TULIP NVT: i2c half bit %u us\n", tt_half_us);
++		h = tt_nfing;
++		if (PE_parse_boot_argn("touchfingers", &h, sizeof(h))) {
++			if (h < 1) {
++				h = 1;
++			}
++			if (h > 10) {
++				h = 10;
++			}
++			tt_nfing = h;
++		}
++		printf("TULIP NVT: i2c half bit %u us, %u slots per poll\n", tt_half_us, tt_nfing);
+ 	}
+ 	/*
+ 	 * 0315: no reset pulse. The stock driver has NVT_TOUCH_SUPPORT_HW_RST 0 and uses only the I2C
