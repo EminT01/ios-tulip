@@ -1,0 +1,81 @@
+TULIP 0443: tulipnvtlog=1 re-enables the NVT touch lines and poll counters
+
+0367 raised tt_nvt_lines past every limit so the TULIP NVT: finger down/up
+lines stopped printing. Without them a release that arrives late cannot be
+told from one that never arrived. With tulipnvtlog=1 the cap is lifted (4000
+lines) and every 200 polls a "TULIP NVT STAT: polls N failed N downs N" line
+records the poll, failure and down counters. Default stays silent.
+
+--- a/bsd/dev/tulip_sdhci.c	2026-12-06 18:33:27.665764517 +0300
++++ b/bsd/dev/tulip_sdhci.c	2026-12-06 18:33:27.670823451 +0300
+@@ -453,7 +453,27 @@
+  * the counter unsigned and seed it high enough that a boot cannot reach the
+  * limit.
+  */
+-static unsigned int tt_nvt_lines = 0x40000000u;	/* TULIP 0367: no NVT console lines */
++static unsigned int tt_nvt_lines;   /* TULIP 0443: 0 = normal; boot-arg tulipnvtlog=1 lifts the cap */
++
++/* TULIP 0443: diagnostics. Without this the NVT lines are suppressed by 0367 and a lagging
++ * release cannot be told from a release that never arrived. */
++static unsigned int
++tt_nvt_limit(void)
++{
++	static int once;
++	static unsigned int cap;
++
++	if (!once) {
++		int on = 0;
++
++		once = 1;
++		cap = 0x40000000u;
++		if (PE_parse_boot_argn("tulipnvtlog", &on, sizeof(on)) && on) {
++			cap = 4000u;
++		}
++	}
++	return cap;
++}
+ 
+ static int
+ tt_write(uint8_t addr, const uint8_t *d, int n)
+@@ -591,6 +611,14 @@
+ 		}
+ 		tulip_nvt[8]++;
+ 		tulip_nvt[15] = (uint32_t)tt_get(67);
++		/* TULIP 0443: poll/read counters, only with tulipnvtlog=1 */
++		if ((tulip_nvt[8] % 200u) == 0u && tt_nvt_limit() < 300u) {
++			muted = sweet_console_muted;
++			sweet_console_muted = 0;
++			printf("TULIP NVT STAT: polls %u failed %u downs %u\n",
++			    tulip_nvt[8], tulip_nvt[9], tulip_nvt[10]);
++			sweet_console_muted = muted;
++		}
+ 		if (tt_nvt_read(tt_ev_page, b, 65) != 0) {
+ 			tulip_nvt[9]++;
+ 			return;
+@@ -613,7 +641,7 @@
+ 					tulip_nvt[10]++;
+ 					tulip_nvt[11] = (uint32_t)x[k];
+ 					tulip_nvt[12] = (uint32_t)y[k];
+-					if (tt_nvt_lines++ < 300) {
++					if (tt_nvt_lines++ < tt_nvt_limit()) {
+ 						muted = sweet_console_muted;
+ 						sweet_console_muted = 0;
+ 						printf("TULIP NVT: finger %d down x %d y %d\n", k, x[k], y[k]);
+@@ -624,7 +652,7 @@
+ 				py[k] = y[k];
+ 			} else if (down_mask & (1u << k)) {
+ 				sweet_hid_touch(k, 0, px[k], py[k]);
+-				if (tt_nvt_lines++ < 300) {
++				if (tt_nvt_lines++ < tt_nvt_limit()) {
+ 					muted = sweet_console_muted;
+ 					sweet_console_muted = 0;
+ 					printf("TULIP NVT: finger %d up\n", k);
+@@ -643,7 +671,7 @@
+ 		}
+ 		if (memcmp(b, last[i], 8) != 0) {
+ 			memcpy(last[i], b, 8);
+-			if (tt_nvt_lines++ < 300) {
++			if (tt_nvt_lines++ < tt_nvt_limit()) {
+ 				muted = sweet_console_muted;
+ 				sweet_console_muted = 0;
+ 				printf("TULIP NVT: page 0x%05x irq %d  %02x %02x %02x %02x %02x %02x %02x %02x\n",
