@@ -1,0 +1,78 @@
+TULIP 0443: USB: read-only GLINK-RPM message RAM probe (tulipusbrpm=2)
+
+0441 log: SMEM is fine (version 12 partitions, global partition at 0x1000) but items
+13 and 266, the SMD allocation tables, do not exist - SDM660 reaches the RPM over
+GLINK-RPM (message RAM 0x00778000, FIFOs "ap2r"/"r2ap" in a table at the end), not
+SMD. Print that table, the FIFO head/tail and the first words of both FIFOs.
+tulipusbrpm is now a bit mask: 1 = SMEM/SMD probe, 2 = GLINK-RPM probe.
+---
+--- a/bsd/dev/tulip_usbd.c
++++ b/bsd/dev/tulip_usbd.c
+@@ -1229,6 +1229,53 @@
+ 	}
+ }
+ 
++/*
++ * TULIP 0443: read-only look at the GLINK-RPM message RAM (boot-arg tulipusbrpm=2, or 3 with the SMEM probe).
++ *
++ * 0441: SMEM has no SMD allocation tables (items 13 / 266 absent), so SDM660 talks to the RPM over
++ * GLINK-RPM, not SMD: two FIFOs in the RPM message RAM (0x00778000, 0x7000 bytes), described by a table at
++ * its end ("grt0", entries "ap2r" = we send, "r2ap" = RPM sends). FIFO layout from Linux
++ * qcom_glink_rpm.c: tail at +0, head at +4, data at +8, length = entry size. Print the table and the
++ * FIFO pointers and first words to see whether the RPM already started the handshake.
++ */
++#define RG_RAM_PA       0x00778000u
++#define RG_RAM_SIZE     0x7000u
++#define RG_TOC_SIZE     256u
++
++static void
++ud_rpm_glink_probe(void)
++{
++	vm_offset_t base = ml_io_map(RG_RAM_PA, RG_RAM_SIZE);
++
++	if (!base) {
++		printf("TULIP RPM: msg RAM mapping failed\n");
++		return;
++	}
++	uint32_t toc = RG_RAM_SIZE - RG_TOC_SIZE, magic = rp_r32(base, toc), count = rp_r32(base, toc + 4);
++
++	printf("TULIP RPM: msg RAM toc magic 0x%08x (want 0x67727430) count %u\n", magic, count);
++	if (magic != 0x67727430u) {
++		for (uint32_t w = 0; w < 16; w += 4) {
++			printf("TULIP RPM: msg RAM +0x%04x: %08x %08x %08x %08x\n", w * 4, rp_r32(base, w * 4),
++			    rp_r32(base, w * 4 + 4), rp_r32(base, w * 4 + 8), rp_r32(base, w * 4 + 12));
++		}
++		return;
++	}
++	for (uint32_t i = 0; i < count && i < 20; i++) {
++		uint32_t e = toc + 8 + 12 * i, id = rp_r32(base, e), off = rp_r32(base, e + 4), size = rp_r32(base, e + 8);
++
++		printf("TULIP RPM: toc #%u id 0x%08x \"%c%c%c%c\" offset 0x%x size 0x%x\n", i, id,
++		    (char)(id & 0xff), (char)((id >> 8) & 0xff), (char)((id >> 16) & 0xff), (char)(id >> 24), off, size);
++		if ((id == 0x61703272u || id == 0x72326170u) && off + 8 + 64 <= RG_RAM_SIZE) {
++			printf("TULIP RPM:   tail 0x%x head 0x%x\n", rp_r32(base, off), rp_r32(base, off + 4));
++			for (uint32_t w = 0; w < 16; w += 4) {
++				printf("TULIP RPM:   fifo +0x%02x: %08x %08x %08x %08x\n", w * 4, rp_r32(base, off + 8 + w * 4),
++				    rp_r32(base, off + 12 + w * 4), rp_r32(base, off + 16 + w * 4), rp_r32(base, off + 20 + w * 4));
++			}
++		}
++	}
++}
++
+ static void
+ tulip_usbd_start(vm_offset_t dwc)
+ {
+@@ -1236,7 +1283,12 @@
+ 		uint32_t rp = 0;
+ 
+ 		if (PE_parse_boot_argn("tulipusbrpm", &rp, sizeof(rp)) && rp) {
+-			ud_rpm_probe();
++			if (rp & 1) {
++				ud_rpm_probe();
++			}
++			if (rp & 2) {
++				ud_rpm_glink_probe();
++			}
+ 		}
+ 	}
+ 	{
