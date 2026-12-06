@@ -1,0 +1,65 @@
+TULIP 0444: timestamps on the NVT down/up lines and the raw st bytes
+
+0443 re-enabled the NVT lines but they carried no time and no raw status, so a
+lift that arrives late could not be measured. Down and up now print
+t=<milliseconds since boot>, and every 7th poll logs the first four slots' st
+value with the four report bytes, so a lift row can be told from an empty one.
+Only with tulipnvtlog=1.
+
+--- a/bsd/dev/tulip_sdhci.c	2026-12-06 19:51:52.791014997 +0300
++++ b/bsd/dev/tulip_sdhci.c	2026-12-06 19:51:52.794734396 +0300
+@@ -623,10 +623,17 @@
+ 			tulip_nvt[9]++;
+ 			return;
+ 		}
++		/*
++		 * TULIP 0444: record the raw st byte of every slot this poll, so a lift row
++		 * (which 0444 does not decode) can be told from an empty one in the log.
++		 */
++		uint8_t st_seen[10];
++
+ 		for (k = 0; k < 10; k++) {
+ 			const uint8_t *p = &b[6 * k];
+ 			int id = p[0] >> 3, st = p[0] & 7;
+ 
++			st_seen[k] = (uint8_t)st;
+ 			if (id < 1 || id > 10 || (st != 1 && st != 2)) {
+ 				continue;
+ 			}
+@@ -634,6 +641,16 @@
+ 			y[id - 1] = (p[2] << 4) | (p[3] & 0x0f);
+ 			mask |= 1u << (id - 1);
+ 		}
++		/* TULIP 0444: the first four raw slots with the poll tick, only when logging is on */
++		if (tt_nvt_limit() < 300u && (tulip_nvt[8] % 7u) == 0u) {
++			muted = sweet_console_muted;
++			sweet_console_muted = 0;
++			printf("TULIP NVT RAW: t=%llu st %u %u %u %u b0 %02x %02x %02x %02x\n",
++			    (unsigned long long)(ns / 1000000ULL),
++			    st_seen[0], st_seen[1], st_seen[2], st_seen[3],
++			    b[0], b[6], b[12], b[18]);
++			sweet_console_muted = muted;
++		}
+ 		for (k = 0; k < 10; k++) {
+ 			if (mask & (1u << k)) {
+ 				if (!(down_mask & (1u << k)) || x[k] != px[k] || y[k] != py[k]) {
+@@ -644,7 +661,8 @@
+ 					if (tt_nvt_lines++ < tt_nvt_limit()) {
+ 						muted = sweet_console_muted;
+ 						sweet_console_muted = 0;
+-						printf("TULIP NVT: finger %d down x %d y %d\n", k, x[k], y[k]);
++						printf("TULIP NVT: finger %d down x %d y %d t=%llu\n", k, x[k], y[k],
++					    (unsigned long long)(ns / 1000000ULL));
+ 						sweet_console_muted = muted;
+ 					}
+ 				}
+@@ -655,7 +673,8 @@
+ 				if (tt_nvt_lines++ < tt_nvt_limit()) {
+ 					muted = sweet_console_muted;
+ 					sweet_console_muted = 0;
+-					printf("TULIP NVT: finger %d up\n", k);
++					printf("TULIP NVT: finger %d up t=%llu\n", k,
++					    (unsigned long long)(ns / 1000000ULL));
+ 					sweet_console_muted = muted;
+ 				}
+ 			}
