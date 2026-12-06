@@ -1,0 +1,43 @@
+TULIP 0442: boot-arg touchprio=N sets the touch poll thread priority
+
+The touch poll thread (0422/0423) is a kernel thread and starts at the
+scheduler's default kernel priority, exactly like the framebuffer helper
+threads of 0409. With fb_threads>1 the helpers can keep it off the CPU for
+several frames, so a quick tap is only seen after the finger is gone and the
+window server turns it into a long press.
+
+touchprio=N raises it with thread_kern_set_pri(), clamped to
+[BASEPRI_DEFAULT, BASEPRI_PREEMPT]; 0 or absent leaves the current behaviour
+untouched, so the default boot is unchanged.
+
+--- a/bsd/dev/tulip_sdhci.c	2026-12-06 11:15:10.045509150 +0300
++++ b/bsd/dev/tulip_sdhci.c	2026-12-06 11:15:10.049147427 +0300
+@@ -784,6 +784,28 @@
+ 		poll_us = us;
+ 	}
+ 
++	/*
++	 * TULIP 0442: the poll thread is a kernel thread and starts at the scheduler's default
++	 * kernel priority, the same as the framebuffer helper threads. With fb_threads>1 the
++	 * helpers can keep it off the CPU long enough that a finger release is only seen a few
++	 * frames later, which shows up as a tap turning into a long press. touchprio=N raises it
++	 * (0 = leave it alone), clamped to [BASEPRI_DEFAULT, BASEPRI_PREEMPT].
++	 */
++	{
++		int prio = 0;
++
++		if (PE_parse_boot_argn("touchprio", &prio, sizeof(prio)) && prio != 0) {
++			if (prio < BASEPRI_DEFAULT) {
++				prio = BASEPRI_DEFAULT;
++			}
++			if (prio > BASEPRI_PREEMPT) {
++				prio = BASEPRI_PREEMPT;
++			}
++			thread_kern_set_pri(current_thread(), prio);
++			printf("TULIP NVT: poll thread priority %d\n", prio);
++		}
++	}
++
+ 	/* tt_ready is set by the probe thread once the event page is known. */
+ 	while (!tt_ready) {
+ 		tulip_touch_sleep_us(10000);
