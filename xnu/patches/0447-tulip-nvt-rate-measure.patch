@@ -1,0 +1,65 @@
+TULIP 0447: measure how often the NT36672A delivers a new report (tulipnvtlog=1)
+
+The touch IC is a TDDI: its scan is locked to the panel frame (Android: two
+scans per frame, 70 Hz panel -> ~140 Hz touch), so there is no command that
+sets the rate. With a finger down, compare each poll's 65 bytes with the previous
+poll's and print the mean/max interval between changes every 100 changes
+("TULIP NVT RATE: ..."). ~8 ms = the panel still runs at 60 Hz as ABL left it
+and the polling is not the limit; a much larger interval means the touch rate
+itself is low.
+---
+--- a/bsd/dev/tulip_sdhci.c
++++ b/bsd/dev/tulip_sdhci.c
+@@ -657,6 +657,52 @@
+ 			return;
+ 		}
+ 		/*
++		 * TULIP 0447: how often does the IC really deliver a new report? NT36672A is a TDDI: its
++		 * touch scan is locked to the panel frame (Android: 2 scans per frame, 60 Hz panel -> ~120 Hz,
++		 * 70 Hz panel -> ~140 Hz), so the rate cannot be set by a command. Compare each poll with the
++		 * previous one while a finger is down and print the interval between changes every 100
++		 * changes: ~8 ms means the panel runs at 60 Hz as ABL left it, a much larger value means the
++		 * touch rate is slow because of the panel timing, not because of our polling.
++		 */
++		if (tt_nvt_on()) {
++			static uint8_t prev_b[65];
++			static uint64_t last_chg_ns, sum_ms10;
++			static uint32_t chg_n, max_ms, rate_lines;
++			int finger = 0;
++
++			for (k = 0; k < 10; k++) {
++				if (((b[6 * k] >> 3) >= 1) && ((b[6 * k] >> 3) <= 10) && ((b[6 * k] & 7) == 1 || (b[6 * k] & 7) == 2)) {
++					finger = 1;
++				}
++			}
++			if (finger && memcmp(prev_b, b, 65) != 0) {
++				if (last_chg_ns != 0 && ns - last_chg_ns < 1000000000ULL) {
++					uint64_t d = (ns - last_chg_ns) / 100000ULL;  /* 0.1 ms units */
++
++					sum_ms10 += d;
++					chg_n++;
++					if ((uint32_t)(d / 10) > max_ms) {
++						max_ms = (uint32_t)(d / 10);
++					}
++					if (chg_n >= 100 && rate_lines++ < 60) {
++						muted = sweet_console_muted;
++						sweet_console_muted = 0;
++						printf("TULIP NVT RATE: %u changes, mean %u.%u ms (%u Hz), max %u ms\n", chg_n,
++						    (unsigned)(sum_ms10 / chg_n / 10), (unsigned)(sum_ms10 / chg_n % 10),
++						    (unsigned)(10000ULL * chg_n / (sum_ms10 ? sum_ms10 : 1)), max_ms);
++						sweet_console_muted = muted;
++						sum_ms10 = 0;
++						chg_n = 0;
++						max_ms = 0;
++					}
++				}
++				last_chg_ns = ns;
++			} else if (!finger) {
++				last_chg_ns = 0;
++			}
++			memcpy(prev_b, b, 65);
++		}
++		/*
+ 		 * TULIP 0444: record the raw st byte of every slot this poll, so a lift row
+ 		 * (which 0444 does not decode) can be told from an empty one in the log.
+ 		 */
