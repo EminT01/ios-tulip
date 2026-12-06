@@ -1,0 +1,168 @@
+TULIP 0441: USB: read-only SMEM / SMD "rpm_requests" probe (tulipusbrpm=1)
+
+0440 showed the PM660L LDOs are not in the SPMI arbiter table: they belong to the
+RPM. Linux switches them with a request on the SMD channel "rpm_requests" (resource
+"ldob" id 7, key "swen" for L7, the PHY's D+/D- supply). Before writing a vote, print
+the SMEM partition table, the SMD allocation tables and the state of both ends of
+the rpm_requests channel (layouts from Linux smem.c / qcom_smd.c). Reads only.
+---
+--- a/bsd/dev/tulip_usbd.c
++++ b/bsd/dev/tulip_usbd.c
+@@ -1089,10 +1089,157 @@
+ 	}
+ }
+ 
++/*
++ * TULIP 0441: read-only look at SMEM / the SMD "rpm_requests" channel (boot-arg tulipusbrpm=1).
++ *
++ * PM660L L7 (the PHY's D+/D- supply) is an RPM-owned regulator: it is switched by a request on the SMD
++ * channel "rpm_requests" (resource "ldob" id 7, key "swen"), not over SPMI (0440: no APID). Before a vote
++ * is written, find out whether the channel exists and what state both ends are in. Layouts are those of
++ * Linux drivers/soc/qcom/smem.c and drivers/rpmsg/qcom_smd.c. Only reads; SMEM is at 0x86000000, 2 MiB
++ * on SDM660/636. The global partition is searched for items 13 / 266 (SMD allocation tables).
++ */
++#define RP_SMEM_PA      0x86000000u
++#define RP_SMEM_SIZE    0x200000u
++
++static uint32_t
++rp_r32(vm_offset_t base, uint32_t off)
++{
++	uint32_t v = *(volatile uint32_t *)(base + off);
++
++	__asm__ volatile ("dmb oshld" ::: "memory");
++	return v;
++}
++
++static uint32_t
++rp_r16(vm_offset_t base, uint32_t off)
++{
++	uint16_t v = *(volatile uint16_t *)(base + off);
++
++	__asm__ volatile ("dmb oshld" ::: "memory");
++	return v;
++}
++
++/* qcom_smem_get_private(): offset of an item's data inside SMEM (0 = not found) and its size. */
++static uint32_t
++rp_get(vm_offset_t base, uint32_t poff, uint32_t cl, unsigned item, uint32_t *size)
++{
++	uint32_t psize = rp_r32(base, poff + 8), free_unc = rp_r32(base, poff + 12), free_c = rp_r32(base, poff + 16);
++	uint32_t e = poff + 32, end = poff + free_unc, stop = poff + free_c, hdr = (16 + cl - 1) & ~(cl - 1);
++
++	for (unsigned n = 0; e < end && n < 4096; n++) {
++		if (rp_r16(base, e) != 0xa5a5) {
++			break;
++		}
++		uint32_t esize = rp_r32(base, e + 4), pd = rp_r16(base, e + 8), ph = rp_r16(base, e + 10);
++
++		if (rp_r16(base, e + 2) == item) {
++			*size = esize - pd;
++			return e + 16 + ph;
++		}
++		e += 16 + ph + esize;
++	}
++	e = poff + psize - hdr;
++	for (unsigned n = 0; e > stop && n < 4096; n++) {
++		if (rp_r16(base, e) != 0xa5a5) {
++			break;
++		}
++		uint32_t esize = rp_r32(base, e + 4), pd = rp_r16(base, e + 8);
++
++		if (rp_r16(base, e + 2) == item) {
++			*size = esize - pd;
++			return e - esize;
++		}
++		e = e - esize - hdr;
++	}
++	return 0;
++}
++
++static void
++ud_rpm_probe(void)
++{
++	static const struct {
++		unsigned alloc, info, fifo;
++	} items[2] = { { 13, 14, 338 }, { 266, 138, 202 } };
++	vm_offset_t base = ml_io_map(RP_SMEM_PA, RP_SMEM_SIZE);
++
++	if (!base) {
++		printf("TULIP RPM: SMEM mapping failed\n");
++		return;
++	}
++	uint32_t ver = rp_r32(base, 64 + 4 * 7);
++
++	printf("TULIP RPM: smem version[7] 0x%08x initialized %u reserved %u\n", ver, rp_r32(base, 192), rp_r32(base, 204));
++	uint32_t pt = RP_SMEM_SIZE - 4096;
++
++	printf("TULIP RPM: ptable magic 0x%08x (want 0x434f5424) version %u entries %u\n", rp_r32(base, pt),
++	    rp_r32(base, pt + 4), rp_r32(base, pt + 8));
++	if (rp_r32(base, pt) != 0x434f5424u) {
++		return;
++	}
++	uint32_t num = rp_r32(base, pt + 8), gpart = 0, gcl = 0;
++
++	for (uint32_t i = 0; i < num && i < 16; i++) {
++		uint32_t e = pt + 32 + 48 * i, off = rp_r32(base, e), sz = rp_r32(base, e + 4);
++		uint32_t h0 = rp_r16(base, e + 12), h1 = rp_r16(base, e + 14), cl = rp_r32(base, e + 16);
++
++		printf("TULIP RPM: partition %u offset 0x%x size 0x%x flags 0x%x hosts %u/%u cacheline %u magic 0x%08x\n",
++		    i, off, sz, rp_r32(base, e + 8), h0, h1, cl, off ? rp_r32(base, off) : 0);
++		if (h0 == 0xfffe && h1 == 0xfffe) {
++			gpart = off;
++			gcl = cl;
++		}
++	}
++	if (!gpart || !gcl || (gcl & (gcl - 1))) {
++		printf("TULIP RPM: no global partition (legacy heap %u): stopping\n", (ver >> 16) == 11);
++		return;
++	}
++	for (int t = 0; t < 2; t++) {
++		uint32_t size = 0, off = rp_get(base, gpart, gcl, items[t].alloc, &size);
++
++		printf("TULIP RPM: alloc table item %u at 0x%x size %u\n", items[t].alloc, off, size);
++		if (!off) {
++			continue;
++		}
++		for (uint32_t i = 0; i < 64 && (i + 1) * 32 <= size; i++) {
++			uint32_t e = off + 32 * i, ref = rp_r32(base, e + 28), cid = rp_r32(base, e + 20), fl = rp_r32(base, e + 24);
++			char name[21];
++
++			for (int k = 0; k < 20; k++) {
++				name[k] = *(volatile char *)(base + e + k);
++			}
++			name[20] = 0;
++			if (!name[0] || !ref) {
++				continue;
++			}
++			printf("TULIP RPM: tbl %d #%u \"%s\" cid %u flags 0x%x (edge %u %s) ref %u\n", t, i, name, cid, fl,
++			    fl & 0xff, (fl & 0x200) ? "packet" : ((fl & 0x100) ? "stream" : "?"), ref);
++			if (strncmp(name, "rpm_requests", 12) == 0) {
++				uint32_t isz = 0, fsz = 0;
++				uint32_t io = rp_get(base, gpart, gcl, items[t].info + cid, &isz);
++				uint32_t fo = rp_get(base, gpart, gcl, items[t].fifo + cid, &fsz);
++
++				printf("TULIP RPM: rpm_requests info item %u at 0x%x size %u, fifo item %u at 0x%x size %u\n",
++				    items[t].info + cid, io, isz, items[t].fifo + cid, fo, fsz);
++				for (uint32_t w = 0; io && w < isz / 4 && w < 22; w += 4) {
++					printf("TULIP RPM: info +0x%02x: %08x %08x %08x %08x\n", w * 4, rp_r32(base, io + w * 4),
++					    rp_r32(base, io + w * 4 + 4), rp_r32(base, io + w * 4 + 8), rp_r32(base, io + w * 4 + 12));
++				}
++			}
++		}
++	}
++}
++
+ static void
+ tulip_usbd_start(vm_offset_t dwc)
+ {
+ 	{
++		uint32_t rp = 0;
++
++		if (PE_parse_boot_argn("tulipusbrpm", &rp, sizeof(rp)) && rp) {
++			ud_rpm_probe();
++		}
++	}
++	{
+ 		uint32_t pm = 0;
+ 
+ 		if (PE_parse_boot_argn("tulipusbpmic", &pm, sizeof(pm)) && pm) {
