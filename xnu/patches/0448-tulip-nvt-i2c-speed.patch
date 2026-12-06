@@ -1,0 +1,38 @@
+--- a/bsd/dev/tulip_sdhci.c
++++ b/bsd/dev/tulip_sdhci.c
+@@ -147,7 +147,13 @@
+  * pull-ups sit on pm660_l11, which XNU does not power, so only the weak
+  * internal pull-up is left: slow half bit.
+  */
+-#define TT_HALF 50
++/*
++ * TULIP 0448: the 65-byte NVT frame read is ~600 bit times at 3 delays each; at 50 us that is
++ * ~90 ms, which is exactly the 83-100 ms poll period seen in log447 (touch lag, late lift).
++ * tt_half_us is boot-arg touchi2c=us (default 6, range 1..100). SCL rise is still waited for.
++ */
++static uint32_t tt_half_us = 6;
++#define TT_HALF tt_half_us
+ 
+ static volatile uint32_t *
+ tt_cfg(int pin)
+@@ -804,6 +810,20 @@
+ 	sweet_console_muted = 0;
+ 	tt_a = (volatile uint32_t *)ml_io_map(0x03102000, 0x2000);
+ 	tt_b = (volatile uint32_t *)ml_io_map(0x03942000, 0x2000);
++	{
++		uint32_t h = tt_half_us;
++
++		if (PE_parse_boot_argn("touchi2c", &h, sizeof(h))) {
++			if (h < 1) {
++				h = 1;
++			}
++			if (h > 100) {
++				h = 100;
++			}
++			tt_half_us = h;
++		}
++		printf("TULIP NVT: i2c half bit %u us\n", tt_half_us);
++	}
+ 	/*
+ 	 * 0315: no reset pulse. The stock driver has NVT_TOUCH_SUPPORT_HW_RST 0 and uses only the I2C
+ 	 * commands; the NT36672A is the panel's TDDI chip, so GPIO 66 may reset the display too.
