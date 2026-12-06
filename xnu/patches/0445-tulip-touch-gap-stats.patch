@@ -1,0 +1,68 @@
+TULIP 0445: poll gap statistics and the raw byte behind the lift
+
+0444 stamped the down/up lines but could not say where the lag comes from. Two
+more counters settle it:
+
+  * the largest gap between two consecutive polls and how many exceeded 50 ms,
+    printed every 200 polls. A growing gap means the poll thread is starved
+    (touchprio of 0442 is the knob) and the lag is in the kernel.
+  * TULIP NVT UPRAW: k N p0 XX st N t=MS on every lift, so a controller that
+    keeps reporting the finger after the release can be seen for what it is.
+
+Only with tulipnvtlog=1.
+
+--- a/bsd/dev/tulip_sdhci.c	2026-12-06 19:57:09.543744747 +0300
++++ b/bsd/dev/tulip_sdhci.c	2026-12-06 19:57:09.550913437 +0300
+@@ -579,6 +579,36 @@
+ 	if (ns < next_ns) {
+ 		return;
+ 	}
++	/*
++	 * TULIP 0445: gap between two consecutive polls. If this grows past a few ms the
++	 * poll thread is starved (touchprio of 0442 is the knob) and the lag is ours, not
++	 * UIKit's. Kept only while tulipnvtlog=1 so a normal boot pays nothing extra.
++	 */
++	{
++		static uint64_t last_poll_ns;
++		static uint32_t max_gap_ms, over50;
++
++		if (last_poll_ns != 0 && tt_nvt_limit() < 300u) {
++			uint64_t gap = (ns - last_poll_ns) / 1000000ULL;
++
++			if (gap > max_gap_ms) {
++				max_gap_ms = (uint32_t)gap;
++			}
++			if (gap > 50) {
++				over50++;
++			}
++		}
++		last_poll_ns = ns;
++		if (tt_nvt_limit() < 300u && (tulip_nvt[8] % 200u) == 0u && tulip_nvt[8] != 0u) {
++			muted = sweet_console_muted;
++			sweet_console_muted = 0;
++			printf("TULIP NVT STAT: polls %u failed %u downs %u gapmax %u over50 %u\n",
++			    tulip_nvt[8], tulip_nvt[9], tulip_nvt[10], max_gap_ms, over50);
++			sweet_console_muted = muted;
++			max_gap_ms = 0;
++			over50 = 0;
++		}
++	}
+ 	if (tt_ev_page) {
+ 		uint32_t mask = 0;
+ 		int x[10] = {0}, y[10] = {0};
+@@ -669,6 +699,15 @@
+ 				px[k] = x[k];
+ 				py[k] = y[k];
+ 			} else if (down_mask & (1u << k)) {
++				/* TULIP 0445: which raw report byte said "gone" (st 3 / empty slot) */
++				if (tt_nvt_limit() < 300u) {
++					muted = sweet_console_muted;
++					sweet_console_muted = 0;
++					printf("TULIP NVT UPRAW: k %d p0 %02x st %u t=%llu\n",
++					    k, b[6 * k], st_seen[k],
++					    (unsigned long long)(ns / 1000000ULL));
++					sweet_console_muted = muted;
++				}
+ 				sweet_hid_touch(k, 0, px[k], py[k]);
+ 				if (tt_nvt_lines++ < tt_nvt_limit()) {
+ 					muted = sweet_console_muted;
