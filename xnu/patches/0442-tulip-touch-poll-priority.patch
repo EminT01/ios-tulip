@@ -10,9 +10,9 @@ touchprio=N raises it with thread_kern_set_pri(), clamped to
 [BASEPRI_DEFAULT, BASEPRI_PREEMPT]; 0 or absent leaves the current behaviour
 untouched, so the default boot is unchanged.
 
---- a/bsd/dev/tulip_sdhci.c	2026-12-06 11:15:10.045509150 +0300
-+++ b/bsd/dev/tulip_sdhci.c	2026-12-06 11:15:10.049147427 +0300
-@@ -784,6 +784,28 @@
+--- a/bsd/dev/tulip_sdhci.c	2026-12-06 12:05:42.631324238 +0300
++++ b/bsd/dev/tulip_sdhci.c	2026-12-06 12:05:42.638506803 +0300
+@@ -784,6 +784,30 @@
  		poll_us = us;
  	}
  
@@ -27,11 +27,13 @@ untouched, so the default boot is unchanged.
 +		int prio = 0;
 +
 +		if (PE_parse_boot_argn("touchprio", &prio, sizeof(prio)) && prio != 0) {
-+			if (prio < BASEPRI_DEFAULT) {
-+				prio = BASEPRI_DEFAULT;
++			/* BASEPRI_DEFAULT (31) and BASEPRI_PREEMPT (92) are not visible from the BSD layer;
++			 * kern/sched.h hides them behind MACH_KERNEL_PRIVATE. Keep the numbers here. */
++			if (prio < 31) {
++				prio = 31;
 +			}
-+			if (prio > BASEPRI_PREEMPT) {
-+				prio = BASEPRI_PREEMPT;
++			if (prio > 92) {
++				prio = 92;
 +			}
 +			thread_kern_set_pri(current_thread(), prio);
 +			printf("TULIP NVT: poll thread priority %d\n", prio);
