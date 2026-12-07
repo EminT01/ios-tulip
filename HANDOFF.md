@@ -1,6 +1,6 @@
 # ios-tulip — Devir Teslim Notu
 
-Son güncelleme: 2026-12-05
+Son güncelleme: 2026-12-07
 
 ## Proje
 
@@ -22,26 +22,44 @@ RAM 2518 MiB (wide). 8 çekirdek. Rootfs `userdata` üzerinde HFS+ (journaled). 
 - Wide RAM: ADT delikleri (0412/0414), loader payload'ı taşıyor
 
 ### Açık / bilinen sorunlar
-1. **Dokunma gecikmesi: ÇÖZÜLDÜ** (0446-0451, 2026-12-07). Sebep `fb_threads` değil, yazılım I2C hızıydı:
+1. **Dokunma gecikmesi: ÇÖZÜLDÜ** (0446-0459, 2026-12-07). Sebep `fb_threads` değil, yazılım I2C hızıydı:
    yarım bit 50 us idi, 65 baytlık okuma ~90 ms sürüyordu (poll periyodu 83 ms, bırakma geç).
    - 0448: `touchi2c=us` (yarım bit); 0449: yalnızca ilk N slotu oku (`touchfingers=1..10`, 6 bayt/slot);
      0450: `TIME` log satırı (i2c okuma süresi) ve `touchspin=1` (parmak basılıyken uyku yerine spin);
-     0451: `touchcpu=N` poll thread'ini CPU N'e bağlar (çekirdekler açılınca).
-   - Sonuç: `touchi2c=1 touchfingers=2` ile okuma ~0,8 ms, dokunma raporu 65-105 Hz (ort. ~86 Hz,
-     `failed 0`); eski durum ~12 Hz. Şimdi sınır büyük ihtimalle NT36672A'nın kendi tarama hızı
-     (TDDI, panel kareye kilitli; komutla değiştirilemez).
-   - `mkboot.sh` tabanında: `touchi2c=1 touchfingers=2 touchpoll=1000 touchprio=60 touchcpu=7 touchspin=1`
-     (`touchfingers=2` = en fazla 2 parmak; 3+ parmak hareketleri yok). `touchspin` ablation testi yapılmadı,
-     ısı/pil etkisi için gerekirse kapat. Cmdline: ~443/608 bayt.
-   - Teşhis: `tulipnvtlog=1` -> `STAT`, `TIME`, `RATE` satırları.
+     0451: `touchcpu=N` poll thread'ini CPU N'e bağlar (çekirdekler açılınca);
+     0454: ölçülen değerler **çekirdek varsayılanı** oldu (aşağıdaki tabloya bak).
+   - Sonuç: `touchi2c=1 touchfingers=2` ile okuma ~0,79 ms, dokunma raporu 65-105 Hz (ort. ~86 Hz,
+     `failed 0`); 30 Hz ekranla ölçülen tepe 117 Hz. Eski durum ~12 Hz.
+   - **Ekran Hz ile dokunma Hz bağlı:** ölçülen oran ≈ 2,6-3×. 30 Hz → ~90 Hz, 49 Hz → ~129 Hz.
+     NT36672A donanım sınırı **150 Hz** → ekran için pratik tavan **49 Hz**; 50 Hz'de dokunma ölür.
+   - `touchfingers=2` = en fazla 2 parmak (3+ parmak hareketleri yok).
 2. **Klavye** tuşları bazen kaydolmuyor (aynı sorunun parçası olabilir).
 3. **Kırmızı bar `rdar://45025538`: ÇÖZÜLDÜ** (750x1334). `--w750` gerçek iPhone 8 kimliği sunar
    (`iPhone10,1`/`D20AP`, subtype 1334, radius 0, `home-button-type 1`, X'e özel proplar düşürülür).
    Fiziksel Home yok → `sweetvolhome=1` (0437): **ses kısma = Home**. AssistiveTouch kilit ekranını
    açmaz. Denenip işe yaramayanlar: IOMobileGraphicsFamily plist, negatif `tulipfb_top`, XR boyutu
    (çok yavaş), X kimliği + `home-button-type 2` (bar geri geliyor).
-4. **Hız**: GPU yok; maliyet piksel sayısıyla orantılı (750x1334 ≈ 1.0 M, 828x1792 ≈ 1.48 M,
-   1125x2436 ≈ 2.74 M piksel).
+4. **Hız / ekran Hz**: GPU yok, CPU ile çizim. `sweetfb_hz` yalnızca 30/60 ayrımı yapar
+   (`fFlushTicks = (hz>=60||hz==0) ? 1 : 60/hz`), arasındaki değerler aynı sonucu verir. Panel
+   donanımı 75 Hz'e kadar çıkabiliyor ama dokunma 150 Hz sınırı 50 Hz'de dolduğu için pratik tavan 49 Hz.
+   0457 ile `tulipfbtime=1`: `TULIP FB TIME: ticks N shown M over X ms -> F fps` (gerçek ekran hızı).
+   İlk ölçüm: timer 58 Hz, `shown` çok düşük → backboardd kare göndermedikçe Hz artırmak boşa.
+
+### Çekirdek varsayılanları (0454/0459 — boot-arg gerekmez)
+
+| Ayar | Varsayılan |
+|---|---|
+| `touchi2c` | 1 µs (okuma 0,79 ms) |
+| `touchfingers` | 2 slot |
+| `touchpoll` | 1000 µs |
+| `touchprio` | 60 (`touchprio=0` kapatır) |
+| `tulipfb_top` | 88 |
+
+### Log altyapısı (0455-0459)
+- `tulipnvtlog=1` olmadan `TULIP NVT` satırı basılmaz (0455 `tt_nvt_limit` = 0, 0456 `tt_nvt_on` = `!= 0`).
+- 0458: NVT printf'leri artık `sweet_console_muted = 0` yapmıyor → `sweetfb_noconsole=1` gerçekten susuyor.
+- 0459: `sweetlog=1` yoksa `tulip_log_append()` hemen döner (4 MiB ring'e kopyalama ve eMMC flush yok).
+- Özet: cmdline'a hiçbir log argümanı yazmazsan ekranda ve arka planda hiçbir log maliyeti yoktur.
 5. **Pil**: SPMI okuması boot'u donduruyor → `sweetbattery=0` zorunlu, yüzde sabit.
 6. **Uygulamalar ana ekranda görünüyor mu**: LaunchServices kaydı doğrulanmadı (userdata
    yeniden yazıldıktan sonra kontrol et).
@@ -58,10 +76,12 @@ RAM 2518 MiB (wide). 8 çekirdek. Rootfs `userdata` üzerinde HFS+ (journaled). 
   yokluğu ve `TULIP USB: running` ara. Windows'ta ECM sürücüsü yok: usbipd-win + WSL veya Linux.
 - Tasarım: CDC-ECM `ue0` 192.168.7.2/24, PC 192.168.7.1, log UDP 192.168.7.1:5140 (`nc -ukl 5140`).
 
-## Çalışan referans cmdline (iPhone 8 modu)
-`tulipfb_w=750 tulipfb_h=1334 vincefb_fill=1 sweetvolhome=1 fb_threads=4 touchpoll=1000 sweetbattery=0 cpus=8 tulipcpu=1 touchprobe=3`
-(cmdline sınırı 609 bayt). Fastboot çökerse: recovery + `adb push` + `dd` ile `mmcblk0p58` (boot),
-userdata `mmcblk0p64`.
+## Çalışan referans cmdline (iPhone 8 modu, log yok)
+`tulipfb_w=750 tulipfb_h=1334 vincefb_fill=1 sweetvolhome=1 fb_threads=6 sweetfb_hz=30 sweetbattery=0 cpus=8 tulipcpu=1 touchprobe=3 touchcpu=7 touchspin=1`
+(cmdline sınırı 608 bayt; dokunma ayarları çekirdek varsayılanı). `sweetfb_noconsole` gerekmez (log yok).
+49 Hz için `sweetfb_hz=49` — üstünde (`>=50`) dokunma sınırı aşılır ve dokunma ölür.
+Fastboot çökerse: recovery + `adb push` + `dd` ile `mmcblk0p58` (boot), userdata `mmcblk0p64`.
+USB düşerse (`adb offline`): kablo çıkar-tak, ya da cihazı kapat + USB çıkar + OrangeFox aç + sonra tak.
 
 ### USB: bulgular (0436-0440, 2026-12-06)
 - PHY kilitli, DWC3 çalışıyor, ep0 SETUP kurulu (`ep0 cmd 0x6 status 1` = zaten aktif). PC **hiçbir testte** cihazı görmedi.
@@ -104,8 +124,9 @@ Yerelde düzenleme: `mount -t hfsplus -o loop,rw,force`.
 
 ## Yol haritası
 
-1. USB ep0 çalıştır → UDP canlı log → ECM ile internet.
-2. ~~Dokunma gecikmesi~~ çözüldü (bkz. yukarı). Yeni: Ayarlar'da Erişilebilirlik çöküyor, Tarih ve Saat donuyor.
-3. AssistiveTouch varsayılan / donanım tuşu → Home; sonra kırmızı barsız iPhone 8 modu.
-4. Gerçek pil yüzdesi (PM660 SPMI).
-5. Uzun vadede: GPU, Wi-Fi, BT, ses.
+1. **GPU (Adreno 509)** — `gpu-test` dalında, Gemini yürütüyor (`tulipgpu=1..6`, 0449/0453 ora adanmış).
+   `main`'e dokunmadan ayrı dalda devam. GPU açılırsa CPU renderer darboğazı kalkar ve 49 Hz kapanı da biter.
+2. USB ep0 çalıştır → UDP canlı log → ECM ile internet (D+ pull-up / PM660L L7 açık soru).
+3. Gerçek pil yüzdesi (PM660 SPMI).
+4. Ayarlar'da Erişilebilirlik çöküyor, Tarih ve Saat donuyor.
+5. Uzun vadede: Wi-Fi, BT, ses, kamera (Apple ISP ile uyumsuz → pratikte imkânsız).

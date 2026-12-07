@@ -26,7 +26,7 @@ The remaining work is everything that is not the CPU: GPU (bring-up started), Wi
 | RAM | works | **2518 MiB** usable (wide layout, holes handled in `pmap_startup`); the phone has ~2.77 GiB usable DRAM in total |
 | Storage | works | eMMC 5.1, SDHCI v5 ADMA2 driver, ~31 MiB/s; HFS+ root on `userdata` |
 | Userland | works | iOS 16.7.16 (20H392), iPhone X userland, all 32 staged system apps installed into `/Applications` by `tools/mkiosroot.sh` |
-| Display | works | 1080x2280 panel, CPU-rendered framebuffer; iPhone 8 identity (750x1334 @2x) by default, `tulipfb_top=88`; 30 fps flush |
+| Display | works | 1080x2280 panel, CPU-rendered framebuffer; iPhone 8 identity (750x1334 @2x) by default, `tulipfb_top=88`. `sweetfb_hz` only distinguishes 30 vs 60 (see below); the panel itself can do 75 Hz but touch caps it at 49 |
 | Touch | **works, fast** | Novatek NT36672A over bit-banged I2C; 1 us half bit + 2 slots + 1 ms poll + pinned CPU 7 -> **65-105 Hz** (was 10 Hz). Zero I2C failures (patches 0448-0456) |
 | Buttons | works | PM660 power / volume keys |
 | Battery | partial | synthetic 100 %; the real SPMI read freezes boot (`sweetbattery=0` skips it) |
@@ -54,7 +54,17 @@ The remaining work is everything that is not the CPU: GPU (bring-up started), Wi
   renderer on 0-3) take it to 65-105 Hz with `failed 0`. All of it is the kernel default now (0454/0456),
   so no boot-arg is needed.
 - **NVT console noise.** `tulipnvtlog=1` prints the touch diagnostics; without it a boot is silent
-  (0443-0456 fixed a guard that made the lines print all the time).
+  (0443-0459 fixed a guard that made the lines print all the time, and 0458 stopped them from
+  forcing the console back on over the UI). `sweetlog=1` copies console output into a 4 MiB ring on
+  SYSTEM; without it 0459 makes the copy a no-op, so an ordinary boot pays nothing.
+- **Screen refresh vs touch.** They share the panel timing at roughly 3:1 (30 Hz screen -> ~90 Hz
+  touch, 49 Hz -> ~129 Hz) and the NT36672A stops reporting above 150 Hz. **49 Hz is the practical
+  ceiling**: at 50 Hz the touch rate crosses 150 and the digitiser goes dead. `sweetfb_hz` values
+  between 30 and 59 all behave as 60 (`fFlushTicks = (hz >= 60 || hz == 0) ? 1 : 60 / hz`).
+- **Frame rate is not the copy.** `tulipfbtime=1` prints `TULIP FB TIME: ticks N shown M -> F fps`.
+  The vsync timer fires at ~58 Hz, but `shown` stays low: backboardd only hands over a frame when
+  something changes, so raising the panel rate alone does not make the UI faster. GPU or renderer
+  work is the real fix.
 - **`sweetbattery=0` is required** until the PM660/SPMI battery read is fixed.
 
 ## Hardware (tulip / SDM636)
@@ -125,6 +135,8 @@ Run it with no arguments to read its options (`NAME`, `EXTRA`, `FILL=1`, `gui`).
 | `touchcpu=N` | pin the touch poll thread to CPU N (default off; 7 works well) |
 | `touchspin=1` | spin instead of sleeping between polls while a finger is down |
 | `tulipnvtlog=1` | print the `TULIP NVT` touch diagnostics |
+| `tulipfbtime=1` | print the real vsync / shown frame rate every 2 s |
+| `sweetlog=1` | copy console output to the 4 MiB ring on SYSTEM (default off since 0459) |
 | `tulipfb_top=N` | shift the image down by N px (default 88, negative values allowed) |
 | `tulipfb_scale=2`, `tulipfb_xr=1`, `tulipfb_w/h` | logical display size |
 | `sweetvolhome=1` | Volume Down sends Home (needed in iPhone 8 mode) |
