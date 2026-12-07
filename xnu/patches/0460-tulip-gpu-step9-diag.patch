@@ -1,0 +1,26 @@
+--- a/bsd/dev/vince_adreno.c	2026-12-07 14:09:15.944508608 +0000
++++ b/bsd/dev/vince_adreno.c	2026-12-07 14:44:43.631949872 +0000
+@@ -1125,7 +1125,9 @@
+ 	uint32_t gfx_cbcr, ahb_cbcr;
+ 
+ 	reg_write(t_gcc_va, TULIP_GCC_GPU_CFG_AHB, reg_read(t_gcc_va, TULIP_GCC_GPU_CFG_AHB) | 1u);
++	reg_write(t_gcc_va, 0x7100cu, reg_read(t_gcc_va, 0x7100cu) | 1u); /* bimc_gfx_src */
+ 	reg_write(t_gcc_va, TULIP_GCC_GPU_BIMC_GFX, reg_read(t_gcc_va, TULIP_GCC_GPU_BIMC_GFX) | 1u);
++	reg_write(t_gcc_va, 0x71018u, reg_read(t_gcc_va, 0x71018u) | 1u); /* snoc_dvm_gfx */
+ 	reg_write(t_gpucc_va, TULIP_GPUCC_CXO_CBCR, reg_read(t_gpucc_va, TULIP_GPUCC_CXO_CBCR) | 1u);
+ 
+ 	/* Select XO (0x1) safely for GFX3D RCG, update and enable root */
+@@ -1280,6 +1282,14 @@
+ 	delay(10000);
+ 	printf("TULIP GPU: step 8: ME running, RBBM_STATUS=%#x INT0=%#x CP_HW_FAULT=%#x\n",
+ 	    gr(A5_RBBM_STATUS), gr(A5_RBBM_INT_0_STATUS), gr(A5_CP_HW_FAULT));
++	{
++		vm_offset_t smmu = ml_io_map(0x05040000u, 0x1000u);
++		if (smmu) {
++			printf("TULIP GPU: step 8: SMMU GFSR=%#x SYNR0=%#x SYNR1=%#x GCC_7100c=%#x 71010=%#x 71018=%#x\n",
++			    reg_read(smmu, 0x48u), reg_read(smmu, 0x50u), reg_read(smmu, 0x54u),
++			    reg_read(t_gcc_va, 0x7100cu), reg_read(t_gcc_va, 0x71010u), reg_read(t_gcc_va, 0x71018u));
++		}
++	}
+ 	return true;
+ }
