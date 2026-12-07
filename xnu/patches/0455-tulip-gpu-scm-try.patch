@@ -1,0 +1,34 @@
+--- a/bsd/dev/vince_adreno.c
++++ b/bsd/dev/vince_adreno.c
+@@ -1160,14 +1160,26 @@
+ static bool
+ tulip_gpu_step6(void)
+ {
+ 	uint64_t ans = 0;
+-	int32_t sret;
++	int32_t sret = -1;
++	static const uint64_t fnids[] = {
++		0xC2000C02ull, /* SMCCC64 fastcall */
++		0x82000C02ull, /* SMCCC32 fastcall */
++		0x02000C02ull, /* legacy yielding */
++	};
++	uint32_t k;
+ 
+-	sret = vince_scm_invoke("TULIP RESTORE_SEC_CFG(GPU)", SCM_MP_RESTORE_SEC_CFG, ARGS_TWO_PLAIN,
+-	    GPU_IOMMU_SEC_ID, 0, 0, &ans);
+-	printf("TULIP GPU: step 6: restore_sec_cfg(%d, 0) -> ret=%d ans=%#llx\n",
+-	    GPU_IOMMU_SEC_ID, sret, ans);
++	for (k = 0; k < 3; k++) {
++		ans = 0;
++		sret = vince_scm_invoke("TULIP RESTORE_SEC_CFG", fnids[k], ARGS_TWO_PLAIN,
++		    GPU_IOMMU_SEC_ID, 0, 0, &ans);
++		printf("TULIP GPU: step 6: fn=%#llx sec=%d -> ret=%d ans=%#llx\n",
++		    fnids[k], GPU_IOMMU_SEC_ID, sret, ans);
++		if (sret == 0) {
++			break;
++		}
++	}
+ 	if (sret != 0) {
+ 		printf("TULIP GPU: step 6: TZ refused restore_sec_cfg, NOT touching 0x05000000\n");
+ 		return false;
+ 	}
