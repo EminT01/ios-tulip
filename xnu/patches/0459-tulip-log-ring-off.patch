@@ -1,0 +1,35 @@
+TULIP 0459: no sweetlog=1 means no console ring at all
+
+Without the boot-arg there is no reader (tulip_log_copy) and no flusher
+(tulip_log_thread returns early), yet tulip_log_append still copied every console
+byte into the 4 MiB ring: an atomic add plus a byte loop on each console write,
+for a ring nobody will ever look at. It returns immediately now unless
+sweetlog=1 is on the command line.
+
+--- a/bsd/dev/tulip_sdhci.c	2026-12-07 21:18:37.551964827 +0300
++++ b/bsd/dev/tulip_sdhci.c	2026-12-07 21:18:37.554756913 +0300
+@@ -7441,9 +7441,24 @@
+ void
+ tulip_log_append(const char *c, int size)
+ {
++	/*
++	 * TULIP 0459: without sweetlog=1 there is no reader and no flusher, so copying
++	 * every console byte into the 4 MiB ring is pure work: 8 bytes of atomic add
++	 * plus a byte loop per console write, and the ring never empties. Skip it.
++	 */
++	static int on = -1;
++
+ 	if (size <= 0) {
+ 		return;
+ 	}
++	if (on < 0) {
++		int v = 0;
++
++		on = (PE_parse_boot_argn("sweetlog", &v, sizeof(v)) && v) ? 1 : 0;
++	}
++	if (!on) {
++		return;
++	}
+ 	uint64_t at = os_atomic_add_orig(&tulip_log_total, (uint64_t)size,
+ 	    relaxed);
+ 
