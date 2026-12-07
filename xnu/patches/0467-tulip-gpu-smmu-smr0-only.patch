@@ -1,0 +1,20 @@
+--- a/bsd/dev/vince_adreno.c
++++ b/bsd/dev/vince_adreno.c
+@@ -1276,15 +1276,8 @@
+ 
+ 			(void)gr1; (void)cb0; (void)cbar0; (void)cbar1; (void)sctlr0; (void)sctlr1;
+ 			(void)id1; (void)id2; (void)nsmr;
+-			/* Scan restore_sec_cfg(sec=0..31) to see if any sec_id unlocks GPU SMMU */
+-			for (s = 0; s < 32u; s++) {
+-				uint64_t ans = 0;
+-				int32_t r = vince_scm_invoke("scan_sec", 0xc2000c02ULL, 2ULL, s, 0ULL, 0ULL, &ans);
+-				if (r == 0 || (r != -2 && ans != 0xfffffffffffffffcULL)) {
+-					printf("TULIP GPU: step 8b: restore_sec_cfg(%u) -> ret=%d ans=%#llx\n",
+-					    s, r, (unsigned long long)ans);
+-				}
+-			}
++			/* No scan_sec, no GR1/CB0 access: only test SMR0 + S2CR0=0 */
++			(void)s;
+ 			/* Keep GFIE=0 (bit 2), try USFCFG=0 & CLIENTPD=1, and test SMR0/S2CR0=0 (no GR1/CB0 access) */
+ 			reg_write(smmu, 0x0u, (scr0 & ~((1u << 10) | (1u << 2))) | 1u);
+ 			reg_write(smmu, 0x0800u, (1u << 31) | (0x7fffu << 16));
