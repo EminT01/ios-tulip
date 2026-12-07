@@ -1,0 +1,203 @@
+--- a/bsd/dev/tulip_usbd.c
++++ b/bsd/dev/tulip_usbd.c
+@@ -1276,6 +1276,190 @@
+ 	}
+ }
+ 
++/*
++ * TULIP 0452: a minimal GLINK-RPM client, just enough to ask the RPM to switch PM660L L7 on.
++ *
++ * L7 is vdda-phy-dpdm of the QUSB2 PHY (the D+/D- 3.1 V supply, and with it the D+ pull-up the host sees).
++ * It belongs to the RPM, not to the SPMI arbiter, and the bootloader's USB teardown probably left it off
++ * (0440/0441: no APID; 0443: the AP->RPM fifo still holds ABL's rpm_requests traffic, head = tail = 0).
++ * Protocol (drivers/rpmsg/qcom_glink_{rpm,native}.c, qcom_smd_rpm.c):
++ *   - msg RAM 0x778000: TOC "grt0" in the last 256 B, ids "ap2r" (AP->RPM, 0x61703272) and "r2ap" (0x72326170);
++ *     each fifo: tail @+0, head @+4, data @+8; Linux resets tx head and rx tail to 0 first.
++ *   - doorbell: APCS_HMSS_GLOBAL 0x17911000 + 8, bit 0.
++ *   - GLINK: 8-byte header {le16 cmd, le16 param1, le32 param2}; VERSION 0, VERSION_ACK 1, OPEN 2, OPEN_ACK 4,
++ *     TX_DATA 9 (+ chunk_size, left_size); INTENTLESS feature = bit 1; everything padded to 8 bytes.
++ *   - RPM request on channel "rpm_requests": {0x00716572 "req", len}, {msg_id, flags, type, id, data_len},
++ *     then key/len/value triples: type "ldob" (0x626f646c) id 7, keys "uv" (0x7675) and "swen" (0x6e657773).
++ * Only runs with tulipusbrpm bit 2 (value 4); everything is logged, nothing is retried.
++ */
++#define RV_APCS_PA      0x17911000u
++#define RV_FEATURES     2u
++#define RV_FIFO_MAX     (0x6f8u - 8u)
++
++static uint32_t rv_txo, rv_rxo, rv_txhead, rv_rxtail;
++static vm_offset_t rv_ram, rv_apcs;
++
++static void
++rv_w32(uint32_t off, uint32_t v)
++{
++	*(volatile uint32_t *)(rv_ram + off) = v;
++}
++
++static int
++rv_send(const uint32_t *w, uint32_t bytes)
++{
++	uint32_t total = (bytes + 7u) & ~7u, i;
++
++	if (rv_txhead + total > RV_FIFO_MAX) {
++		printf("TULIP RPM: tx fifo would wrap, stop\n");
++		return -1;
++	}
++	for (i = 0; i < total / 4; i++) {
++		rv_w32(rv_txo + 8 + rv_txhead + 4 * i, i < bytes / 4 ? w[i] : 0);
++	}
++	rv_txhead += total;
++	__asm__ volatile ("dsb sy" ::: "memory");
++	rv_w32(rv_txo + 4, rv_txhead);
++	__asm__ volatile ("dsb sy" ::: "memory");
++	*(volatile uint32_t *)(rv_apcs + 8) = 1u;
++	__asm__ volatile ("dsb sy" ::: "memory");
++	return 0;
++}
++
++static void
++rv_cmd(uint32_t cmd, uint32_t p1, uint32_t p2)
++{
++	uint32_t w[2] = { cmd | (p1 << 16), p2 };
++
++	rv_send(w, 8);
++}
++
++static void
++ud_rpm_glink_vote(void)
++{
++	uint32_t toc, count, i, e;
++	int got_ver = 0, got_open = 0, sent_open = 0, opened = 0, sent_req = 0, done = 0;
++	uint32_t rxs = 0, txs = 0, n;
++
++	rv_ram = ml_io_map(RG_RAM_PA, RG_RAM_SIZE);
++	rv_apcs = ml_io_map(RV_APCS_PA, 0x1000);
++	if (!rv_ram || !rv_apcs) {
++		printf("TULIP RPM: vote: mapping failed\n");
++		return;
++	}
++	toc = RG_RAM_SIZE - RG_TOC_SIZE;
++	if (rp_r32(rv_ram, toc) != 0x67727430u) {
++		printf("TULIP RPM: vote: no TOC\n");
++		return;
++	}
++	count = rp_r32(rv_ram, toc + 4);
++	for (i = 0; i < count && i < 20; i++) {
++		e = toc + 8 + 12 * i;
++		if (rp_r32(rv_ram, e) == 0x61703272u) {
++			rv_txo = rp_r32(rv_ram, e + 4);
++			txs = rp_r32(rv_ram, e + 8);
++		} else if (rp_r32(rv_ram, e) == 0x72326170u) {
++			rv_rxo = rp_r32(rv_ram, e + 4);
++			rxs = rp_r32(rv_ram, e + 8);
++		}
++	}
++	if (!rv_txo || !rv_rxo || txs != 0x6f8u || rxs != 0x6f8u) {
++		printf("TULIP RPM: vote: fifos tx 0x%x/0x%x rx 0x%x/0x%x not as expected\n", rv_txo, txs, rv_rxo, rxs);
++		return;
++	}
++	printf("TULIP RPM: vote: start, tx tail %u head %u, rx tail %u head %u, apcs ipc reg 0x%08x\n",
++	    rp_r32(rv_ram, rv_txo), rp_r32(rv_ram, rv_txo + 4), rp_r32(rv_ram, rv_rxo), rp_r32(rv_ram, rv_rxo + 4),
++	    rp_r32(rv_apcs, 8));
++	/* as Linux does: tx head = 0, rx tail = 0 (the RPM's rx fifo then replays what is stored from 0 up to head) */
++	rv_txhead = 0;
++	rv_rxtail = 0;
++	rv_w32(rv_txo + 4, 0);
++	rv_w32(rv_rxo, 0);
++	rv_cmd(0, 1, RV_FEATURES);
++
++	for (n = 0; n < 3000 && !done; n++) {
++		uint32_t head = rp_r32(rv_ram, rv_rxo + 4);
++
++		while (rv_rxtail != head && !done) {
++			uint32_t w0, p2, cmd, p1, len = 8;
++			uint32_t *dummy = NULL;
++
++			(void)dummy;
++			if (rv_rxtail + 8 > RV_FIFO_MAX) {
++				printf("TULIP RPM: rx would wrap, stop\n");
++				return;
++			}
++			w0 = rp_r32(rv_ram, rv_rxo + 8 + rv_rxtail);
++			p2 = rp_r32(rv_ram, rv_rxo + 12 + rv_rxtail);
++			cmd = w0 & 0xffffu;
++			p1 = w0 >> 16;
++			if (cmd == 2) {
++				len = (8 + p2 + 7u) & ~7u;
++			} else if (cmd == 9) {
++				len = (16 + rp_r32(rv_ram, rv_rxo + 16 + rv_rxtail) + 7u) & ~7u;
++			}
++			printf("TULIP RPM: rx @%u cmd %u p1 %u p2 0x%x len %u:", rv_rxtail, cmd, p1, p2, len);
++			for (i = 2; i < len / 4 && i < 14; i++) {
++				printf(" %08x", rp_r32(rv_ram, rv_rxo + 8 + rv_rxtail + 4 * i));
++			}
++			printf("\n");
++			switch (cmd) {
++			case 0:
++				rv_cmd(1, p1, p2 & RV_FEATURES);
++				got_ver = 1;
++				break;
++			case 1:
++				got_ver = 1;
++				break;
++			case 2:
++				rv_cmd(4, p1, 0);
++				got_open = 1;
++				break;
++			case 4:
++				if (p1 == 1) {
++					opened = 1;
++				}
++				break;
++			case 9:
++				done = sent_req;
++				break;
++			default:
++				break;
++			}
++			if (len < 8 || rv_rxtail + len > RV_FIFO_MAX) {
++				printf("TULIP RPM: bad length, stop\n");
++				return;
++			}
++			rv_rxtail += len;
++			rv_w32(rv_rxo, rv_rxtail);
++		}
++		if (got_ver && !sent_open) {
++			uint32_t w[6] = { 2u | (1u << 16), 13u, 0x5f6d7072u, 0x75716572u, 0x73747365u, 0u };
++
++			sent_open = 1;
++			rv_send(w, 24);
++			printf("TULIP RPM: vote: sent OPEN rpm_requests (after %u ms)\n", n);
++		}
++		if (opened && got_open && !sent_req) {
++			uint32_t w[18] = {
++				9u | (1u << 16), 0u, 52u, 0u,
++				0x00716572u, 44u,
++				1u, 0u, 0x626f646cu, 7u, 24u,
++				0x00007675u, 4u, 3100000u,
++				0x6e657773u, 4u, 1u, 0u
++			};
++
++			sent_req = 1;
++			rv_send(w, 68);
++			printf("TULIP RPM: vote: sent ldob 7 uv=3100000 swen=1 (after %u ms)\n", n);
++		}
++		delay(1000);
++	}
++	printf("TULIP RPM: vote: end after %u ms, ver %d open %d opened %d req %d reply %d; tx head %u, rx tail %u head %u\n",
++	    n, got_ver, got_open, opened, sent_req, done, rv_txhead, rv_rxtail, rp_r32(rv_ram, rv_rxo + 4));
++	delay(20000);
++}
++
+ static void
+ tulip_usbd_start(vm_offset_t dwc)
+ {
+@@ -1289,6 +1473,9 @@
+ 			if (rp & 2) {
+ 				ud_rpm_glink_probe();
+ 			}
++			if (rp & 4) {
++				ud_rpm_glink_vote();
++			}
+ 		}
+ 	}
+ 	{
