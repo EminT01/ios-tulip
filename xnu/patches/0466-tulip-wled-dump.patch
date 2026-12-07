@@ -1,4 +1,4 @@
-TULIP 0460: read the backlight controller, write nothing
+TULIP 0466: read the backlight controller, write nothing
 
 Two things the user asked for depend on the same missing piece: turning the
 display off does not really switch the panel off, and there is no brightness
@@ -25,7 +25,7 @@ registers once at init and prints them:
 
 A wrong base address costs a log line, not a black screen: nothing is written
 and no state-changing register is touched. Once the dump shows where the panel
-brightness actually sits, 0461 can add the set path (brightness from the user
+brightness actually sits, 0467 can add the set path (brightness from the user
 client selector, and 0 on kSweetFBRequestPowerChange) on top of real values.
 
 Co-authored-by: Chatbox <chatbox@chatboxai.com>
@@ -36,7 +36,7 @@ Co-authored-by: Chatbox <chatbox@chatboxai.com>
  #if defined(ARM64_BOARD_CONFIG_VINCE)
  /* TULIP 0417: lazily mapped observer channels, one entry per APID we touch. */
 -#define SP_CHAN_MAX 8
-+#define SP_CHAN_MAX 16      /* TULIP 0460: the backlight lanes share this arena */
++#define SP_CHAN_MAX 16      /* TULIP 0466: the backlight lanes share this arena */
  static struct {
  	unsigned apid;
  	vm_offset_t va;
@@ -44,7 +44,7 @@ Co-authored-by: Chatbox <chatbox@chatboxai.com>
  				mapped++;
  			}
  		}
-+		/* TULIP 0460: the panel backlight is PM660L's WLED block, i.e. sid 25
++		/* TULIP 0466: the panel backlight is PM660L's WLED block, i.e. sid 25
 +		 * peripherals 0xd8/0xd9 (PM660 is sid 24). Map those lanes up front so
 +		 * the read-only dump below never has to call ml_io_map(). */
 +		sp_map_channel((25u << 8) | 0xd8u);
@@ -57,7 +57,7 @@ Co-authored-by: Chatbox <chatbox@chatboxai.com>
  	sp_ready = true;
  	printf("TULIP BATTERY: SPMI arb=%#x APIDs=%u, observer reads only\n",
  	    arb_version, sp_count);
-+	/* TULIP 0460: one read-only look at the backlight controller. Nothing is
++	/* TULIP 0466: one read-only look at the backlight controller. Nothing is
 +	 * written, so a wrong base address costs a log line, not a black panel. */
 +	{
 +		void sweet_spmi_wled_dump(void);
@@ -76,7 +76,7 @@ Co-authored-by: Chatbox <chatbox@chatboxai.com>
 +	bool battery = (sid == 0) &&
 +	    (peripheral == 0x10 || peripheral == 0x11 || peripheral == 0x12 ||
 +	    peripheral == 0x13 || peripheral == 0x16 || peripheral == 0x48);
-+	/* TULIP 0460: WLED block on PM660L (sid 25) and PM660 (sid 24). */
++	/* TULIP 0466: WLED block on PM660L (sid 25) and PM660 (sid 24). */
 +	bool wled = ((sid == 24) || (sid == 25)) &&
 +	    (peripheral == 0xd8 || peripheral == 0xd9);
 +	if (!sp_ready || !out || addr > 0xffffu || !(battery || wled)) {
@@ -89,7 +89,7 @@ Co-authored-by: Chatbox <chatbox@chatboxai.com>
  int sweet_spmi_init(void);
  /* Thread context only; 0 success, -1 failure; *out unchanged on failure. */
  int sweet_spmi_read(unsigned sid, unsigned addr, uint8_t *out);
-+/* TULIP 0460: read-only WLED register dump, no writes. */
++/* TULIP 0466: read-only WLED register dump, no writes. */
 +void sweet_spmi_wled_dump(void);
  #ifdef __cplusplus
  }
@@ -98,7 +98,7 @@ Co-authored-by: Chatbox <chatbox@chatboxai.com>
 +++ b/bsd/dev/sweet_wled_dump.c
 @@ -0,0 +1,86 @@
 +/*
-+ * TULIP 0460: read-only backlight (PM660L WLED) register dump over SPMI.
++ * TULIP 0466: read-only backlight (PM660L WLED) register dump over SPMI.
 + *
 + * sweet_spmi.c only ever talked to slave 0, the PMIC the battery lane and the
 + * power keys sit on. On this board the panel backlight is PM660L's WLED block

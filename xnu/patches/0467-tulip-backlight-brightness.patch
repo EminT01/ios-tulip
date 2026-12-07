@@ -1,6 +1,6 @@
-TULIP 0461: brightness control, and a backlight that actually goes dark
+TULIP 0467: brightness control, and a backlight that actually goes dark
 
-0460 read the WLED block and wrote nothing. This is the write half, built on
+0466 read the WLED block and wrote nothing. This is the write half, built on
 what the vendor device tree says about it: qpnp-wled lives at 0xd800 (ctrl) and
 0xd900 (sink) inside PM660L, SPMI slave 25, and the panel uses bl_ctrl_wled with
 bl_max 4095.
@@ -37,7 +37,7 @@ Co-authored-by: Chatbox <chatbox@chatboxai.com>
  }
 +
 +/*
-+ * TULIP 0461: one EXT_WRITEL, the same lane the read path uses.
++ * TULIP 0467: one EXT_WRITEL, the same lane the read path uses.
 + *
 + * Only the WLED block is writable here, and only the three brightness bytes and
 + * the module enable bit are ever touched by the caller: the boost converter's
@@ -94,9 +94,9 @@ Co-authored-by: Chatbox <chatbox@chatboxai.com>
 +++ b/bsd/dev/sweet_spmi.h
 @@ -10,6 +10,8 @@
  int sweet_spmi_read(unsigned sid, unsigned addr, uint8_t *out);
- /* TULIP 0460: read-only WLED register dump, no writes. */
+ /* TULIP 0466: read-only WLED register dump, no writes. */
  void sweet_spmi_wled_dump(void);
-+/* TULIP 0461: one byte into the WLED block; 0 success. */
++/* TULIP 0467: one byte into the WLED block; 0 success. */
 +int sweet_spmi_write(unsigned sid, unsigned addr, uint8_t value);
  #ifdef __cplusplus
  }
@@ -107,11 +107,11 @@ Co-authored-by: Chatbox <chatbox@chatboxai.com>
  	kSweetFBIsMainDisplay           = 18,
  	kSweetFBGetDotPitch             = 28,
  	kSweetFBNotifications           = 72,
-+	kSweetFBSetBrightness           = 73,   /* TULIP 0461: 0..4095, WLED */
++	kSweetFBSetBrightness           = 73,   /* TULIP 0467: 0..4095, WLED */
  };
  
 +/*
-+ * TULIP 0461: backlight over SPMI.
++ * TULIP 0467: backlight over SPMI.
 + *
 + * The vendor DTS puts qpnp-wled at 0xd800 (ctrl) and 0xd900 (sink) inside
 + * PM660L, SPMI slave 25. Each of the three LED strings has a 12-bit brightness
@@ -173,7 +173,7 @@ Co-authored-by: Chatbox <chatbox@chatboxai.com>
  	bool          fDirty;
  	uint32_t      fFlushTicks;    /* vsync ticks between panel copies */
  	bool          fPowerOff;      /* RequestPowerChange(0) */
-+	/* TULIP 0461: panel brightness, 0..4095 like the vendor bl_max */
++	/* TULIP 0467: panel brightness, 0..4095 like the vendor bl_max */
 +	uint32_t      fBrightness;
 +	uint32_t      fBrightnessMax;
 +	bool          fBacklightKnown; /* dump found PM660L WLED */
@@ -196,7 +196,7 @@ Co-authored-by: Chatbox <chatbox@chatboxai.com>
  			}
  			IOLockUnlock(fFB->fLock);
 +			/*
-+			 * TULIP 0461: actually kill the light. The frozen frame is only
++			 * TULIP 0467: actually kill the light. The frozen frame is only
 +			 * the first half of "screen off"; without this the panel keeps
 +			 * showing the last image lit by a full backlight.
 +			 */
@@ -215,7 +215,7 @@ Co-authored-by: Chatbox <chatbox@chatboxai.com>
  		break;
 +	case kSweetFBSetBrightness:
 +		/*
-+		 * TULIP 0461: the panel backlight. 0 turns the WLED module off, any
++		 * TULIP 0467: the panel backlight. 0 turns the WLED module off, any
 +		 * other value enables it and programs the three strings, exactly the
 +		 * order the vendor panel driver uses (level first, then module on).
 +		 */
