@@ -1,6 +1,6 @@
 --- a/bsd/dev/vince_adreno.c	2026-12-07 00:33:50.065259337 +0000
 +++ b/bsd/dev/vince_adreno.c	2026-12-07 00:34:14.283259478 +0000
-@@ -992,12 +992,243 @@
+@@ -992,12 +992,248 @@
  	step11_post_zap,
  };
  
@@ -207,9 +207,12 @@
 +	return true;
 +}
 +
++extern int sweet_console_muted;
++
 +static void
 +tulip_adreno_probe(uint32_t max_step)
 +{
++	int muted = sweet_console_muted;
 +	typedef bool (*tstep_fn)(void);
 +	static const tstep_fn tsteps[] = {
 +		tulip_gpu_step1, tulip_gpu_step2, tulip_gpu_step3,
@@ -220,6 +223,7 @@
 +	if (max_step > 6) {
 +		max_step = 6;
 +	}
++	sweet_console_muted = 0;
 +	printf("TULIP GPU: Adreno 509 probe steps 1..%u\n", max_step);
 +	for (i = 1; i <= max_step; i++) {
 +		if (!tsteps[i - 1]()) {
@@ -228,6 +232,7 @@
 +		}
 +		printf("TULIP GPU: step %u OK\n", i);
 +	}
++	sweet_console_muted = muted;
 +}
 +
  void
