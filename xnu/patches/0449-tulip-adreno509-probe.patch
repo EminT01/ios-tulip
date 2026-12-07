@@ -1,0 +1,246 @@
+--- a/bsd/dev/vince_adreno.c	2026-12-07 00:33:50.065259337 +0000
++++ b/bsd/dev/vince_adreno.c	2026-12-07 00:34:14.283259478 +0000
+@@ -992,12 +992,243 @@
+ 	step11_post_zap,
+ };
+ 
++
++/* ============================================================================
++ * TULIP 0449: SDM636 / Adreno 509 safe bringup probe (boot-arg tulipgpu=1..6)
++ *
++ * Verified hardware map from STRIX_kernel_xiaomi-sdm660 & mainline gpucc-sdm660:
++ *   GCC:      0x00100000 (size 0x80000) -> cfg_ahb 0x71004, bimc_gfx 0x71010
++ *   QFPROM:   0x00780000 (size 0x7000)
++ *   GPU Core: 0x05000000 (size 0x40000)
++ *   GPUCC:    0x05065000 (size 0x10000) -> cx_gdsc 0x1004, gx_gdsc 0x1094,
++ *             clamp_io 0x130, cxo 0x1020, gfx3d_rcgr 0x1070/0x1074,
++ *             gfx3d_cbcr 0x1098, rbbmtimer_cbcr 0x10d0
++ * ============================================================================ */
++#define TULIP_GCC_PA            0x00100000u
++#define TULIP_GCC_SIZE          0x00080000u
++#define TULIP_GCC_GPU_CFG_AHB   0x71004u
++#define TULIP_GCC_GPU_BIMC_GFX  0x71010u
++
++#define TULIP_QFPROM_PA         0x00780000u
++#define TULIP_QFPROM_SIZE       0x00007000u
++
++#define TULIP_GPU_PA            0x05000000u
++#define TULIP_GPU_SIZE          0x00040000u
++
++#define TULIP_GPUCC_PA          0x05065000u
++#define TULIP_GPUCC_SIZE        0x00010000u
++#define TULIP_GPUCC_CLAMP_IO    0x0130u
++#define TULIP_GPUCC_CX_GDSCR    0x1004u
++#define TULIP_GPUCC_CX_HW_CTRL  0x1008u
++#define TULIP_GPUCC_CXO_CBCR    0x1020u
++#define TULIP_GPUCC_GFX3D_CMD   0x1070u
++#define TULIP_GPUCC_GFX3D_CFG   0x1074u
++#define TULIP_GPUCC_GX_GDSCR    0x1094u
++#define TULIP_GPUCC_GFX3D_CBCR  0x1098u
++#define TULIP_GPUCC_TIMER_CMD   0x10b0u
++#define TULIP_GPUCC_TIMER_CBCR  0x10d0u
++
++static vm_offset_t t_gcc_va = 0;
++static vm_offset_t t_gpucc_va = 0;
++static vm_offset_t t_qfprom_va = 0;
++static vm_offset_t t_gpu_va = 0;
++
++static bool
++tulip_gpu_step1(void)
++{
++	if (!t_gcc_va) {
++		t_gcc_va = ml_io_map(TULIP_GCC_PA, TULIP_GCC_SIZE);
++	}
++	if (!t_gpucc_va) {
++		t_gpucc_va = ml_io_map(TULIP_GPUCC_PA, TULIP_GPUCC_SIZE);
++	}
++	if (!t_gcc_va || !t_gpucc_va) {
++		printf("TULIP GPU: step 1 FAILED to map GCC/GPUCC\n");
++		return false;
++	}
++	printf("TULIP GPU: step 1: CX_GDSC=%#x GX_GDSC=%#x CLAMP=%#x CXO=%#x GFX_CBCR=%#x (CMD=%#x CFG=%#x) GCC_AHB=%#x BIMC_GFX=%#x\n",
++	    reg_read(t_gpucc_va, TULIP_GPUCC_CX_GDSCR),
++	    reg_read(t_gpucc_va, TULIP_GPUCC_GX_GDSCR),
++	    reg_read(t_gpucc_va, TULIP_GPUCC_CLAMP_IO),
++	    reg_read(t_gpucc_va, TULIP_GPUCC_CXO_CBCR),
++	    reg_read(t_gpucc_va, TULIP_GPUCC_GFX3D_CBCR),
++	    reg_read(t_gpucc_va, TULIP_GPUCC_GFX3D_CMD),
++	    reg_read(t_gpucc_va, TULIP_GPUCC_GFX3D_CFG),
++	    reg_read(t_gcc_va, TULIP_GCC_GPU_CFG_AHB),
++	    reg_read(t_gcc_va, TULIP_GCC_GPU_BIMC_GFX));
++	return true;
++}
++
++static bool
++tulip_gpu_step2(void)
++{
++	if (!t_qfprom_va) {
++		t_qfprom_va = ml_io_map(TULIP_QFPROM_PA, TULIP_QFPROM_SIZE);
++	}
++	if (!t_qfprom_va) {
++		printf("TULIP GPU: step 2 FAILED to map QFPROM\n");
++		return false;
++	}
++	printf("TULIP GPU: step 2: QFPROM +0xa0=%#x +0xa4=%#x\n",
++	    reg_read(t_qfprom_va, 0x00a0u),
++	    reg_read(t_qfprom_va, 0x00a4u));
++	return true;
++}
++
++static bool
++tulip_gpu_step3(void)
++{
++	uint32_t val = reg_read(t_gpucc_va, TULIP_GPUCC_CX_GDSCR);
++	int i;
++
++	if (val & GDSC_PWR_ON) {
++		printf("TULIP GPU: step 3: GPU_CX_GDSC already on (%#x)\n", val);
++		return true;
++	}
++	reg_write(t_gpucc_va, TULIP_GPUCC_CX_GDSCR, val & ~GDSC_SW_COLLAPSE);
++	for (i = 0; i < 1000; i++) {
++		val = reg_read(t_gpucc_va, TULIP_GPUCC_CX_GDSCR);
++		if (val & GDSC_PWR_ON) {
++			printf("TULIP GPU: step 3: GPU_CX_GDSC powered on (%#x)\n", val);
++			return true;
++		}
++		delay(10);
++	}
++	printf("TULIP GPU: step 3: GPU_CX_GDSC timed out (%#x)\n", val);
++	return false;
++}
++
++static bool
++tulip_gpu_step4(void)
++{
++	uint32_t val;
++	int i;
++
++	reg_write(t_gpucc_va, TULIP_GPUCC_CLAMP_IO,
++	    reg_read(t_gpucc_va, TULIP_GPUCC_CLAMP_IO) & ~1u);
++	val = reg_read(t_gpucc_va, TULIP_GPUCC_GX_GDSCR);
++	if (!(val & GDSC_PWR_ON)) {
++		reg_write(t_gpucc_va, TULIP_GPUCC_GX_GDSCR, val & ~GDSC_SW_COLLAPSE);
++		for (i = 0; i < 1000; i++) {
++			val = reg_read(t_gpucc_va, TULIP_GPUCC_GX_GDSCR);
++			if (val & GDSC_PWR_ON) {
++				break;
++			}
++			delay(10);
++		}
++	}
++	if (!(val & GDSC_PWR_ON)) {
++		printf("TULIP GPU: step 4: GPU_GX_GDSC timed out (%#x) - pm660l_s3 may be off\n", val);
++		return false;
++	}
++	printf("TULIP GPU: step 4: GPU_GX_GDSC on (%#x)\n", val);
++	delay(50);
++	return true;
++}
++
++static bool
++tulip_gpu_step5(void)
++{
++	int i;
++	uint32_t gfx_cbcr, ahb_cbcr;
++
++	reg_write(t_gcc_va, TULIP_GCC_GPU_CFG_AHB, reg_read(t_gcc_va, TULIP_GCC_GPU_CFG_AHB) | 1u);
++	reg_write(t_gcc_va, TULIP_GCC_GPU_BIMC_GFX, reg_read(t_gcc_va, TULIP_GCC_GPU_BIMC_GFX) | 1u);
++	reg_write(t_gpucc_va, TULIP_GPUCC_CXO_CBCR, reg_read(t_gpucc_va, TULIP_GPUCC_CXO_CBCR) | 1u);
++
++	/* Select XO (0x1) safely for GFX3D RCG, update and enable root */
++	reg_write(t_gpucc_va, TULIP_GPUCC_GFX3D_CFG, 0x1u);
++	reg_write(t_gpucc_va, TULIP_GPUCC_GFX3D_CMD, reg_read(t_gpucc_va, TULIP_GPUCC_GFX3D_CMD) | 1u);
++	for (i = 0; i < 1000; i++) {
++		if (!(reg_read(t_gpucc_va, TULIP_GPUCC_GFX3D_CMD) & 1u)) {
++			break;
++		}
++		delay(2);
++	}
++	reg_write(t_gpucc_va, TULIP_GPUCC_GFX3D_CMD, reg_read(t_gpucc_va, TULIP_GPUCC_GFX3D_CMD) | 2u);
++	reg_write(t_gpucc_va, TULIP_GPUCC_GFX3D_CBCR, reg_read(t_gpucc_va, TULIP_GPUCC_GFX3D_CBCR) | 1u);
++	reg_write(t_gpucc_va, TULIP_GPUCC_TIMER_CBCR, reg_read(t_gpucc_va, TULIP_GPUCC_TIMER_CBCR) | 1u);
++
++	for (i = 0; i < 1000; i++) {
++		if (!(reg_read(t_gpucc_va, TULIP_GPUCC_GFX3D_CBCR) & (1u << 31))) {
++			break;
++		}
++		delay(2);
++	}
++	gfx_cbcr = reg_read(t_gpucc_va, TULIP_GPUCC_GFX3D_CBCR);
++	ahb_cbcr = reg_read(t_gcc_va, TULIP_GCC_GPU_CFG_AHB);
++	printf("TULIP GPU: step 5: AHB=%#x (OFF=%u) GFX=%#x (OFF=%u) BIMC=%#x\n",
++	    ahb_cbcr, (ahb_cbcr >> 31) & 1u,
++	    gfx_cbcr, (gfx_cbcr >> 31) & 1u,
++	    reg_read(t_gcc_va, TULIP_GCC_GPU_BIMC_GFX));
++	delay(50);
++	return true;
++}
++
++static bool
++tulip_gpu_step6(void)
++{
++	uint64_t ans = 0;
++	int32_t sret;
++
++	sret = vince_scm_invoke("TULIP RESTORE_SEC_CFG(GPU)", SCM_MP_RESTORE_SEC_CFG, ARGS_TWO_PLAIN,
++	    GPU_IOMMU_SEC_ID, 0, 0, &ans);
++	printf("TULIP GPU: step 6: restore_sec_cfg(%d, 0) -> ret=%d ans=%#llx\n",
++	    GPU_IOMMU_SEC_ID, sret, ans);
++	if (sret != 0) {
++		printf("TULIP GPU: step 6: TZ refused restore_sec_cfg, NOT touching 0x05000000\n");
++		return false;
++	}
++	if (!t_gpu_va) {
++		t_gpu_va = ml_io_map(TULIP_GPU_PA, TULIP_GPU_SIZE);
++		if (!t_gpu_va) {
++			printf("TULIP GPU: step 6: FAILED to map 0x05000000\n");
++			return false;
++		}
++	}
++	printf("TULIP GPU: step 6: RBBM_AHB_CNTL0=%#x RBBM_STATUS=%#x STATUS3=%#x INT0=%#x VBIF_VER=%#x\n",
++	    reg_read(t_gpu_va, REG_A5XX_RBBM_AHB_CNTL0),
++	    reg_read(t_gpu_va, REG_A5XX_RBBM_STATUS),
++	    reg_read(t_gpu_va, REG_A5XX_RBBM_STATUS3),
++	    reg_read(t_gpu_va, REG_A5XX_RBBM_INT_0_STATUS),
++	    reg_read(t_gpu_va, REG_A5XX_VBIF_VERSION));
++	return true;
++}
++
++static void
++tulip_adreno_probe(uint32_t max_step)
++{
++	typedef bool (*tstep_fn)(void);
++	static const tstep_fn tsteps[] = {
++		tulip_gpu_step1, tulip_gpu_step2, tulip_gpu_step3,
++		tulip_gpu_step4, tulip_gpu_step5, tulip_gpu_step6,
++	};
++	uint32_t i;
++
++	if (max_step > 6) {
++		max_step = 6;
++	}
++	printf("TULIP GPU: Adreno 509 probe steps 1..%u\n", max_step);
++	for (i = 1; i <= max_step; i++) {
++		if (!tsteps[i - 1]()) {
++			printf("TULIP GPU: step %u FAILED\n", i);
++			break;
++		}
++		printf("TULIP GPU: step %u OK\n", i);
++	}
++}
++
+ void
+ vince_adreno_init(void)
+ {
+ 	uint32_t arg = 0;
+ 	uint32_t i;
+ 
++	if (PE_parse_boot_argn("tulipgpu", &arg, sizeof(arg)) && arg) {
++		tulip_adreno_probe(arg);
++		return;
++	}
++
+ 	if (!PE_parse_boot_argn("adreno", &last_step, sizeof(last_step))) {
+ 		if (PE_parse_boot_argn("gpu", &arg, sizeof(arg)) && arg) {
+ 			last_step = 11;
