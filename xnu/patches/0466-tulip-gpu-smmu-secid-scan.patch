@@ -1,0 +1,44 @@
+--- a/bsd/dev/vince_adreno.c
++++ b/bsd/dev/vince_adreno.c
+@@ -1274,25 +1274,24 @@
+ 			vm_offset_t cb0 = smmu + 0x8000u;
+ 			uint32_t cbar0, cbar1, sctlr0, sctlr1;
+ 
+-			/* Keep GFIE=0 (bit 2) so ME release does not hang; also try USFCFG=0 & CLIENTPD=1 */
+-			reg_write(smmu, 0x0u, (scr0 & ~((1u << 10) | (1u << 2))) | 1u);
+-			for (s = 0; s < nsmr && s < 32u; s++) {
+-				reg_write(smmu, 0x0c00u + s * 4u, (1u << 16));
++			(void)gr1; (void)cb0; (void)cbar0; (void)cbar1; (void)sctlr0; (void)sctlr1;
++			(void)id1; (void)id2; (void)nsmr;
++			/* Scan restore_sec_cfg(sec=0..31) to see if any sec_id unlocks GPU SMMU */
++			for (s = 0; s < 32u; s++) {
++				uint64_t ans = 0;
++				int32_t r = vince_scm_invoke("scan_sec", 0xc2000c02ULL, 2ULL, s, 0ULL, 0ULL, &ans);
++				if (r == 0 || (r != -2 && ans != 0xfffffffffffffffcULL)) {
++					printf("TULIP GPU: step 8b: restore_sec_cfg(%u) -> ret=%d ans=%#llx\n",
++					    s, r, (unsigned long long)ans);
++				}
+ 			}
++			/* Keep GFIE=0 (bit 2), try USFCFG=0 & CLIENTPD=1, and test SMR0/S2CR0=0 (no GR1/CB0 access) */
++			reg_write(smmu, 0x0u, (scr0 & ~((1u << 10) | (1u << 2))) | 1u);
++			reg_write(smmu, 0x0800u, (1u << 31) | (0x7fffu << 16));
++			reg_write(smmu, 0x0c00u, 0u);
+ 			__asm__ volatile("dsb sy" ::: "memory");
+-			printf("TULIP GPU: step 8b: sCR0 %#x->%#x, reading GR1...\n",
+-			    scr0, reg_read(smmu, 0x0u));
+-			delay(100000);
+-			cbar0 = reg_read(gr1, 0x0u);
+-			cbar1 = reg_read(gr1, 0x4u);
+-			printf("TULIP GPU: step 8b: CBAR0=%#x CBAR1=%#x, reading CB0...\n", cbar0, cbar1);
+-			delay(100000);
+-			sctlr0 = reg_read(cb0, 0x0u);
+-			printf("TULIP GPU: step 8b: CB0_SCTLR=%#x, reading CB1...\n", sctlr0);
+-			delay(100000);
+-			sctlr1 = reg_read(cb0 + 0x1000u, 0x0u);
+-			printf("TULIP GPU: step 8b: CB1_SCTLR=%#x\n", sctlr1);
+-			delay(100000);
++			printf("TULIP GPU: step 8b: sCR0 %#x->%#x SMR0=%#x S2CR0=%#x\n",
++			    scr0, reg_read(smmu, 0x0u), reg_read(smmu, 0x0800u), reg_read(smmu, 0x0c00u));
+ 		}
+ 	}
+ 	printf("TULIP GPU: step 8b: releasing ME\n");
