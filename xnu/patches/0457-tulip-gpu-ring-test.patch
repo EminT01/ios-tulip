@@ -1,0 +1,124 @@
+--- a/bsd/dev/vince_adreno.c	2026-12-07 13:11:54.593404581 +0000
++++ b/bsd/dev/vince_adreno.c	2026-12-07 13:11:54.593404581 +0000
+@@ -1195,9 +1195,106 @@
+ 	    reg_read(t_gpu_va, REG_A5XX_RBBM_STATUS3),
+ 	    reg_read(t_gpu_va, REG_A5XX_RBBM_INT_0_STATUS),
+ 	    reg_read(t_gpu_va, REG_A5XX_VBIF_VERSION));
++	gpu_va = t_gpu_va;
+ 	return true;
+ }
+ 
++static uint8_t tulip_gpu_buf[256u * 1024u] __attribute__((aligned(4096)));
++static uint32_t t_gpu_mem_pa = 0;
++
++static bool
++tulip_gpu_step7(void)
++{
++	return step7_hw_init();
++}
++
++static bool
++tulip_gpu_step8(void)
++{
++	uint64_t pa = kvtophys((vm_offset_t)tulip_gpu_buf);
++	uint32_t i;
++
++	if (pa == 0 || pa > 0xffffffffULL) {
++		printf("TULIP GPU: step 8: bad PA %#llx\n", (unsigned long long)pa);
++		return false;
++	}
++	t_gpu_mem_pa = (uint32_t)pa;
++	for (i = 0; i < sizeof(tulip_gpu_buf); i += 64) {
++		__asm__ volatile("dc civac, %0" :: "r"(&tulip_gpu_buf[i]) : "memory");
++	}
++	__asm__ volatile("dsb sy" ::: "memory");
++	printf("TULIP GPU: step 8: loading PM4 (%u B) / PFP (%u B) at PA %#x\n",
++	    a530_pm4_fw_size, a530_pfp_fw_size, t_gpu_mem_pa);
++	if (!gmem_va) {
++		gmem_va = ml_io_map(t_gpu_mem_pa, sizeof(tulip_gpu_buf));
++		if (!gmem_va) {
++			printf("TULIP GPU: step 8: FAILED to map GPU buffer\n");
++			return false;
++		}
++	}
++	gmem_copy(GPU_PM4_OFF, &a530_pm4_fw[4], a530_pm4_fw_size - 4);
++	gmem_copy(GPU_PFP_OFF, &a530_pfp_fw[4], a530_pfp_fw_size - 4);
++	if (gmem_r32(GPU_PM4_OFF) != *(const uint32_t *)&a530_pm4_fw[4] ||
++	    gmem_r32(GPU_PFP_OFF) != *(const uint32_t *)&a530_pfp_fw[4]) {
++		printf("TULIP GPU: step 8: microcode readback mismatch\n");
++		return false;
++	}
++	for (i = 0; i < 0x1000u; i += 4) {
++		gmem_w32(GPU_RB_OFF + i, 0);
++	}
++	gmem_w32(GPU_SCRATCH_OFF, 0xdeaddeadu);
++	gmem_w32(GPU_SCRATCH_OFF + 4, 0xdeaddeadu);
++	rb_wptr = 0;
++
++	gw(A5_CP_ME_INSTR_BASE_LO, t_gpu_mem_pa + GPU_PM4_OFF);
++	gw(A5_CP_ME_INSTR_BASE_HI, 0);
++	gw(A5_CP_PFP_INSTR_BASE_LO, t_gpu_mem_pa + GPU_PFP_OFF);
++	gw(A5_CP_PFP_INSTR_BASE_HI, 0);
++	gw(A5_CP_RB_BASE, t_gpu_mem_pa + GPU_RB_OFF);
++	gw(A5_CP_RB_BASE_HI, 0);
++	gw(A5_CP_RB_CNTL, 12u | (2u << 8) | 0x08000000u);
++	gw(A5_CP_RB_WPTR, 0);
++	gw(A5_RBBM_INT_0_MASK, A5XX_INT_MASK);
++	__asm__ volatile("dsb sy" ::: "memory");
++	gw(A5_CP_PFP_ME_CNTL, 0);
++	delay(10000);
++	printf("TULIP GPU: step 8: ME running, RBBM_STATUS=%#x INT0=%#x CP_HW_FAULT=%#x\n",
++	    gr(A5_RBBM_STATUS), gr(A5_RBBM_INT_0_STATUS), gr(A5_CP_HW_FAULT));
++	return true;
++}
++
++static bool
++tulip_gpu_step9(void)
++{
++	uint32_t got;
++
++	printf("TULIP GPU: step 9: CP_ME_INIT\n");
++	rb_emit(pkt7(CP_ME_INIT, 8));
++	rb_emit(0x2f);
++	rb_emit(0x3);
++	rb_emit(0x20000000u);
++	rb_emit(0);
++	rb_emit(0);
++	rb_emit(0xb);
++	rb_emit(0);
++	rb_emit(0);
++	if (!rb_flush("TULIP CP_ME_INIT")) {
++		return false;
++	}
++	rb_emit(pkt7(CP_MEM_WRITE, 3));
++	rb_emit(t_gpu_mem_pa + GPU_SCRATCH_OFF);
++	rb_emit(0);
++	rb_emit(0xc0ffee01u);
++	if (!rb_flush("TULIP CP_MEM_WRITE")) {
++		return false;
++	}
++	delay(1000);
++	got = gmem_r32(GPU_SCRATCH_OFF);
++	printf("TULIP GPU: step 9: CP_MEM_WRITE -> %#x (%s), RPTR=%u\n", got,
++	    got == 0xc0ffee01u ? "GPU EXECUTED FIRST COMMAND" : "NOT written", gr(A5_CP_RB_RPTR));
++	return got == 0xc0ffee01u;
++}
++
+ extern int sweet_console_muted;
+ 
+ static void
+@@ -1208,11 +1305,12 @@
+ 	static const tstep_fn tsteps[] = {
+ 		tulip_gpu_step1, tulip_gpu_step2, tulip_gpu_step3,
+ 		tulip_gpu_step4, tulip_gpu_step5, tulip_gpu_step6,
++		tulip_gpu_step7, tulip_gpu_step8, tulip_gpu_step9,
+ 	};
+ 	uint32_t i;
+ 
+-	if (max_step > 6) {
+-		max_step = 6;
++	if (max_step > 9) {
++		max_step = 9;
+ 	}
+ 	sweet_console_muted = 0;
+ 	printf("TULIP GPU: Adreno 509 probe steps 1..%u\n", max_step);
