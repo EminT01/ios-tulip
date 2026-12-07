@@ -1,0 +1,82 @@
+--- a/bsd/dev/tulip_sdhci.c
++++ b/bsd/dev/tulip_sdhci.c
+@@ -578,6 +578,10 @@
+ 	busy = 0;
+ }
+ 
++/* TULIP 0450: read time of one poll (us) and whether a finger is down, for the poll thread */
++static uint32_t tt_rd_sum_us, tt_rd_max_us, tt_rd_n;
++static volatile int tt_touching;
++
+ static void
+ tulip_touch_poll_inner(void)
+ {
+@@ -622,6 +626,9 @@
+ 			sweet_console_muted = 0;
+ 			printf("TULIP NVT STAT: polls %u failed %u downs %u gapmax %u over50 %u\n",
+ 			    tulip_nvt[8], tulip_nvt[9], tulip_nvt[10], max_gap_ms, over50);
++			printf("TULIP NVT TIME: i2c read avg %u max %u us\n",
++			    tt_rd_n ? tt_rd_sum_us / tt_rd_n : 0u, tt_rd_max_us);
++			tt_rd_sum_us = tt_rd_max_us = tt_rd_n = 0;
+ 			sweet_console_muted = muted;
+ 			max_gap_ms = 0;
+ 			over50 = 0;
+@@ -661,7 +668,20 @@
+ 		tulip_nvt[15] = (uint32_t)tt_get(67);
+ 		/* TULIP 0449: only the first tt_nfing slots (6 bytes each); the rest stays empty (st 0) */
+ 		memset(b, 0, 65);
+-		if (tt_nvt_read(tt_ev_page, b, (int)(6 * tt_nfing + 1)) != 0) {
++		uint64_t rd_t0 = mach_absolute_time(), rd_ns;
++		int rd_rc = tt_nvt_read(tt_ev_page, b, (int)(6 * tt_nfing + 1));
++
++		absolutetime_to_nanoseconds(mach_absolute_time() - rd_t0, &rd_ns);
++		{
++			uint32_t rd_us = (uint32_t)(rd_ns / 1000ULL);
++
++			tt_rd_sum_us += rd_us;
++			tt_rd_n++;
++			if (rd_us > tt_rd_max_us) {
++				tt_rd_max_us = rd_us;
++			}
++		}
++		if (rd_rc != 0) {
+ 			tulip_nvt[9]++;
+ 			return;
+ 		}
+@@ -777,6 +797,7 @@
+ 			}
+ 		}
+ 		down_mask = mask;
++		tt_touching = (mask != 0);
+ 		return;
+ 	}
+ 	next_ns = ns + 300000000ULL;
+@@ -982,9 +1003,25 @@
+ 	}
+ 	printf("TULIP NVT: poll thread running every %u us\n", poll_us);
+ 
+-	for (;;) {
+-		tulip_touch_poll();
+-		tulip_touch_sleep_us(poll_us);
++	/*
++	 * TULIP 0450: touchspin=1 - while a finger is down, wait the poll interval by spinning on the
++	 * counter instead of blocking on a timer. delay_for_interval() may round a 1 ms sleep up to
++	 * the timer tick (poll gaps of 13-21 ms in log449 against a 4-9 ms read). The spin is short
++	 * (touchpoll us) and only runs during a touch; an idle screen still sleeps.
++	 */
++	{
++		int spin = 0;
++
++		PE_parse_boot_argn("touchspin", &spin, sizeof(spin));
++		printf("TULIP NVT: touchspin %d\n", spin);
++		for (;;) {
++			tulip_touch_poll();
++			if (spin && tt_touching) {
++				tulip_udelay(poll_us);
++			} else {
++				tulip_touch_sleep_us(poll_us);
++			}
++		}
+ 	}
+ }
+ 
