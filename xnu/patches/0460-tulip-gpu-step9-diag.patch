@@ -1,5 +1,5 @@
---- a/bsd/dev/vince_adreno.c	2026-12-07 14:09:15.944508608 +0000
-+++ b/bsd/dev/vince_adreno.c	2026-12-07 14:44:43.631949872 +0000
+--- a/bsd/dev/vince_adreno.c
++++ b/bsd/dev/vince_adreno.c
 @@ -1125,7 +1125,9 @@
  	uint32_t gfx_cbcr, ahb_cbcr;
  
@@ -10,7 +10,7 @@
  	reg_write(t_gpucc_va, TULIP_GPUCC_CXO_CBCR, reg_read(t_gpucc_va, TULIP_GPUCC_CXO_CBCR) | 1u);
  
  	/* Select XO (0x1) safely for GFX3D RCG, update and enable root */
-@@ -1280,6 +1282,14 @@
+@@ -1280,5 +1282,13 @@
  	delay(10000);
  	printf("TULIP GPU: step 8: ME running, RBBM_STATUS=%#x INT0=%#x CP_HW_FAULT=%#x\n",
  	    gr(A5_RBBM_STATUS), gr(A5_RBBM_INT_0_STATUS), gr(A5_CP_HW_FAULT));
