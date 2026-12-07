@@ -113,6 +113,8 @@ jobs:
     # Kernel + ADT -> payload, and the boot shim. Runs on Linux, no Apple tooling needed.
     needs: build
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
@@ -187,3 +189,17 @@ jobs:
         with:
           name: tulip-payload
           path: out/
+
+      # TULIP 0470: the same payload as a public release asset ("latest"), so tools/mk.sh can fetch it with
+      # curl (no GitHub login, no browser download) and build the boot image in one command.
+      - name: Publish payload as release "latest"
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          (cd out && zip -q ../tulip-payload.zip *)
+          gh release delete latest -y --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create latest tulip-payload.zip -R "$GITHUB_REPOSITORY" --prerelease \
+            --title "latest payload" --target "$GITHUB_SHA" \
+            --notes "commit ${GITHUB_SHA::7} $(git log -1 --pretty=%s) | built $(date -u '+%F %T') UTC"
