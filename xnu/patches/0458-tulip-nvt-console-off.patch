@@ -1,0 +1,90 @@
+TULIP 0458: the NVT diagnostics no longer switch the console back on
+
+Every TULIP NVT printf was preceded by "sweet_console_muted = 0", so with
+tulipnvtlog=1 the touch lines were drawn over the UI even when the boot
+command line asked for sweetfb_noconsole=1. The console flag is left alone
+now: the lines still go to the sweetlog ring on the SYSTEM partition, they
+just no longer force themselves onto the screen.
+
+--- a/bsd/dev/tulip_sdhci.c	2026-12-07 20:53:34.951260456 +0300
++++ b/bsd/dev/tulip_sdhci.c	2026-12-07 20:53:34.955823401 +0300
+@@ -380,7 +380,6 @@
+ 	(void)arg; (void)w;
+ 	tt_nap(30 * hz);
+ 	muted = sweet_console_muted;
+-	sweet_console_muted = 0;
+ 	tt_a = (volatile uint32_t *)ml_io_map(0x03102000, 0x2000);
+ 	tt_b = (volatile uint32_t *)ml_io_map(0x03942000, 0x2000);
+ 	printf("TULIP TOUCH: probe start, TLMM %p %p\n", (void *)tt_a, (void *)tt_b);
+@@ -429,7 +428,6 @@
+ 			since = 0;
+ 			last2 = b[2];
+ 			muted = sweet_console_muted;
+-			sweet_console_muted = 0;
+ 			tt_dump("data", b, rc);
+ 			if ((b[2] & 0xf) != 0) {
+ 				printf("TULIP TOUCH: n=%u event=%u x=%u y=%u id=%u\n", b[2] & 0xf,
+@@ -631,7 +629,6 @@
+ 		last_poll_ns = ns;
+ 		if (tt_nvt_on() && (tulip_nvt[8] % 200u) == 0u && tulip_nvt[8] != 0u) {
+ 			muted = sweet_console_muted;
+-			sweet_console_muted = 0;
+ 			printf("TULIP NVT STAT: polls %u failed %u downs %u gapmax %u over50 %u\n",
+ 			    tulip_nvt[8], tulip_nvt[9], tulip_nvt[10], max_gap_ms, over50);
+ 			printf("TULIP NVT TIME: i2c read avg %u max %u us\n",
+@@ -723,7 +720,6 @@
+ 					}
+ 					if (chg_n >= 100 && rate_lines++ < 60) {
+ 						muted = sweet_console_muted;
+-						sweet_console_muted = 0;
+ 						printf("TULIP NVT RATE: %u changes, mean %u.%u ms (%u Hz), max %u ms\n", chg_n,
+ 						    (unsigned)(sum_ms10 / chg_n / 10), (unsigned)(sum_ms10 / chg_n % 10),
+ 						    (unsigned)(10000ULL * chg_n / (sum_ms10 ? sum_ms10 : 1)), max_ms);
+@@ -760,7 +756,6 @@
+ 		/* TULIP 0444: the first four raw slots with the poll tick, only when logging is on */
+ 		if (tt_nvt_on() && (mask != 0 || down_mask != 0) && (tulip_nvt[8] % 7u) == 0u && tt_raw_lines++ < 1500u) {
+ 			muted = sweet_console_muted;
+-			sweet_console_muted = 0;
+ 			printf("TULIP NVT RAW: t=%llu st %u %u %u %u b0 %02x %02x %02x %02x\n",
+ 			    (unsigned long long)(ns / 1000000ULL),
+ 			    st_seen[0], st_seen[1], st_seen[2], st_seen[3],
+@@ -776,7 +771,6 @@
+ 					tulip_nvt[12] = (uint32_t)y[k];
+ 					if (tt_nvt_lines++ < tt_nvt_limit()) {
+ 						muted = sweet_console_muted;
+-						sweet_console_muted = 0;
+ 						printf("TULIP NVT: finger %d down x %d y %d t=%llu\n", k, x[k], y[k],
+ 					    (unsigned long long)(ns / 1000000ULL));
+ 						sweet_console_muted = muted;
+@@ -788,7 +782,6 @@
+ 				/* TULIP 0445: which raw report byte said "gone" (st 3 / empty slot) */
+ 				if (tt_nvt_on()) {
+ 					muted = sweet_console_muted;
+-					sweet_console_muted = 0;
+ 					printf("TULIP NVT UPRAW: k %d p0 %02x st %u t=%llu\n",
+ 					    k, b[6 * k], st_seen[k],
+ 					    (unsigned long long)(ns / 1000000ULL));
+@@ -797,7 +790,6 @@
+ 				sweet_hid_touch(k, 0, px[k], py[k]);
+ 				if (tt_nvt_lines++ < tt_nvt_limit()) {
+ 					muted = sweet_console_muted;
+-					sweet_console_muted = 0;
+ 					printf("TULIP NVT: finger %d up t=%llu\n", k,
+ 					    (unsigned long long)(ns / 1000000ULL));
+ 					sweet_console_muted = muted;
+@@ -818,7 +810,6 @@
+ 			memcpy(last[i], b, 8);
+ 			if (tt_nvt_lines++ < tt_nvt_limit()) {
+ 				muted = sweet_console_muted;
+-				sweet_console_muted = 0;
+ 				printf("TULIP NVT: page 0x%05x irq %d  %02x %02x %02x %02x %02x %02x %02x %02x\n",
+ 				    tt_nvt_pages[i], tt_get(67), b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
+ 				sweet_console_muted = muted;
+@@ -839,7 +830,6 @@
+ 	tt_nap(5 * hz);
+ 	tt_spin = 0;
+ 	muted = sweet_console_muted;
+-	sweet_console_muted = 0;
+ 	tt_a = (volatile uint32_t *)ml_io_map(0x03102000, 0x2000);
+ 	tt_b = (volatile uint32_t *)ml_io_map(0x03942000, 0x2000);
+ 	{
