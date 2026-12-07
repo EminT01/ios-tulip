@@ -1,0 +1,195 @@
+TULIP 0460: read the backlight controller, write nothing
+
+Two things the user asked for depend on the same missing piece: turning the
+display off does not really switch the panel off, and there is no brightness
+control at all. Both need PM660L's WLED block, and the kernel currently has no
+code for it whatsoever - ADT has a backlight node, but no panel path, and
+SweetFramebuffer only paints the shadow buffer black.
+
+Before writing anything to a boost converter that drives the panel LEDs, read
+the block. The vendor DTS (arch/arm/boot/dts/qcom/msm-pm660l.dtsi, tulip branch)
+puts qpnp-wled at 0xd800 (ctrl) and 0xd900 (sink) inside PM660L, which is SPMI
+slave 25; PM660 is slave 24. The brightness of the three strings lives in
+BRT< n>_LSB/MSB at sink 0x50+0x10*n + 0x07/0x08, twelve bits, 1..4095, and the
+module is switched on with bit 7 of ctrl 0x46. MDSS on this panel uses
+bl_ctrl_wled with bl_max 4095.
+
+So this patch only reads. sweet_spmi_read() learns to accept slaves 24/25 for
+peripherals 0xd8/0xd9 (observer channels are mapped up front in init, so no
+ml_io_map() ever runs on the boot thread), and a new sweet_wled_dump.c walks the
+registers once at init and prints them:
+
+  TULIP WLED: PM660L (sid 25) MODULE_RDY=..
+    WLED PM660L MODULE_EN   [0xd846] = ..
+    WLED PM660L BRT0_LSB    [0xd957] = ..
+
+A wrong base address costs a log line, not a black screen: nothing is written
+and no state-changing register is touched. Once the dump shows where the panel
+brightness actually sits, 0461 can add the set path (brightness from the user
+client selector, and 0 on kSweetFBRequestPowerChange) on top of real values.
+
+Co-authored-by: Chatbox <chatbox@chatboxai.com>
+--- a/bsd/dev/sweet_spmi.c
++++ b/bsd/dev/sweet_spmi.c
+@@ -52,7 +52,7 @@
+ static vm_offset_t sp_core, sp_obs, sp_cfg;
+ #if defined(ARM64_BOARD_CONFIG_VINCE)
+ /* TULIP 0417: lazily mapped observer channels, one entry per APID we touch. */
+-#define SP_CHAN_MAX 8
++#define SP_CHAN_MAX 16      /* TULIP 0460: the backlight lanes share this arena */
+ static struct {
+ 	unsigned apid;
+ 	vm_offset_t va;
+@@ -212,6 +212,12 @@
+ 				mapped++;
+ 			}
+ 		}
++		/* TULIP 0460: the panel backlight is PM660L's WLED block, i.e. sid 25
++		 * peripherals 0xd8/0xd9 (PM660 is sid 24). Map those lanes up front so
++		 * the read-only dump below never has to call ml_io_map(). */
++		sp_map_channel((25u << 8) | 0xd8u);
++		sp_map_channel((25u << 8) | 0xd9u);
++		sp_map_channel((24u << 8) | 0xd8u);
+ 		if (!mapped) {
+ 			printf("TULIP BATTERY: no observer channel resolved, lane off\n");
+ 			return -1;
+@@ -222,6 +228,12 @@
+ 	sp_ready = true;
+ 	printf("TULIP BATTERY: SPMI arb=%#x APIDs=%u, observer reads only\n",
+ 	    arb_version, sp_count);
++	/* TULIP 0460: one read-only look at the backlight controller. Nothing is
++	 * written, so a wrong base address costs a log line, not a black panel. */
++	{
++		void sweet_spmi_wled_dump(void);
++		sweet_spmi_wled_dump();
++	}
+ 	return 0;
+ }
+ 
+@@ -286,9 +298,13 @@
+ {
+ 	/* Restrict access to the battery blocks; keys retain their own lanes. */
+ 	unsigned peripheral = addr >> 8;
+-	if (!sp_ready || !out || sid != 0 || addr > 0xffffu ||
+-	    (peripheral != 0x10 && peripheral != 0x11 && peripheral != 0x12 &&
+-	    peripheral != 0x13 && peripheral != 0x16 && peripheral != 0x48)) {
++	bool battery = (sid == 0) &&
++	    (peripheral == 0x10 || peripheral == 0x11 || peripheral == 0x12 ||
++	    peripheral == 0x13 || peripheral == 0x16 || peripheral == 0x48);
++	/* TULIP 0460: WLED block on PM660L (sid 25) and PM660 (sid 24). */
++	bool wled = ((sid == 24) || (sid == 25)) &&
++	    (peripheral == 0xd8 || peripheral == 0xd9);
++	if (!sp_ready || !out || addr > 0xffffu || !(battery || wled)) {
+ 		return -1;
+ 	}
+ 	IOLockLock(sp_lock);
+--- a/bsd/dev/sweet_spmi.h
++++ b/bsd/dev/sweet_spmi.h
+@@ -8,6 +8,8 @@
+ int sweet_spmi_init(void);
+ /* Thread context only; 0 success, -1 failure; *out unchanged on failure. */
+ int sweet_spmi_read(unsigned sid, unsigned addr, uint8_t *out);
++/* TULIP 0460: read-only WLED register dump, no writes. */
++void sweet_spmi_wled_dump(void);
+ #ifdef __cplusplus
+ }
+ #endif
+--- /dev/null
++++ b/bsd/dev/sweet_wled_dump.c
+@@ -0,0 +1,86 @@
++/*
++ * TULIP 0460: read-only backlight (PM660L WLED) register dump over SPMI.
++ *
++ * sweet_spmi.c only ever talked to slave 0, the PMIC the battery lane and the
++ * power keys sit on. On this board the panel backlight is PM660L's WLED block
++ * (qpnp-wled at 0xd800 ctrl / 0xd900 sink in the vendor DTS), which is SPMI
++ * slave 25; PM660 is slave 24. Both are read here, never written: one EXT_READL
++ * per byte, and no register that changes state is touched.
++ *
++ * The point is to learn what the bootloader left behind - in particular whether
++ * the WLED module is enabled and what brightness the sink currently holds - so
++ * that the brightness path in SweetFramebuffer can be written against real
++ * values instead of guessed ones.
++ */
++#include <sys/types.h>
++#include <sys/systm.h>
++#include "sweet_spmi.h"
++
++/* Offsets inside the WLED control block (0xd800) and sink block (0xd900). */
++static const struct sweet_wled_reg {
++	unsigned base;          /* 0xd800 ctrl, 0xd900 sink */
++	unsigned off;
++	const char *name;
++} sweet_wled_regs[] = {
++	{ 0xd800, 0x00, "FAULT_STATUS" },
++	{ 0xd800, 0x10, "INT_RT_STS"   },
++	{ 0xd800, 0x44, "DISP_SEL"     },
++	{ 0xd800, 0x45, "MODULE_RDY"   },
++	{ 0xd800, 0x46, "MODULE_EN"    },
++	{ 0xd800, 0x48, "FDBK_OP"      },
++	{ 0xd800, 0x49, "VREF"         },
++	{ 0xd800, 0x4b, "BOOST_DUTY"   },
++	{ 0xd800, 0x4c, "SWITCH_FREQ"  },
++	{ 0xd800, 0x4d, "OVP"          },
++	{ 0xd800, 0x4e, "ILIM"         },
++	{ 0xd800, 0x53, "SOFTSTART"    },
++	{ 0xd800, 0x5f, "SWIRE_AVDD"   },
++	{ 0xd900, 0x46, "CURR_SINK"    },
++	{ 0xd900, 0x47, "SYNC"         },
++	{ 0xd900, 0x4a, "MOD"          },
++	{ 0xd900, 0x50, "MOD_EN0"      },
++	{ 0xd900, 0x52, "FS_CURR0"     },
++	{ 0xd900, 0x57, "BRT0_LSB"     },
++	{ 0xd900, 0x58, "BRT0_MSB"     },
++	{ 0xd900, 0x60, "MOD_EN1"      },
++	{ 0xd900, 0x62, "FS_CURR1"     },
++	{ 0xd900, 0x67, "BRT1_LSB"     },
++	{ 0xd900, 0x68, "BRT1_MSB"     },
++	{ 0xd900, 0x70, "MOD_EN2"      },
++	{ 0xd900, 0x72, "FS_CURR2"     },
++	{ 0xd900, 0x77, "BRT2_LSB"     },
++	{ 0xd900, 0x78, "BRT2_MSB"     },
++};
++
++void
++sweet_spmi_wled_dump(void)
++{
++	static const unsigned sids[] = { 25u, 24u };      /* PM660L, then PM660 */
++	static const char *names[] = { "PM660L", "PM660" };
++	unsigned answered = 0;
++
++	for (unsigned s = 0; s < 2; ++s) {
++		uint8_t probe = 0;
++
++		/* MODULE_RDY also proves the peripheral exists before the walk. */
++		if (sweet_spmi_read(sids[s], 0xd845u, &probe) != 0) {
++			printf("TULIP WLED: %s (sid %u) no answer\n",
++			    names[s], sids[s]);
++			continue;
++		}
++		printf("TULIP WLED: %s (sid %u) MODULE_RDY=%#x\n",
++		    names[s], sids[s], probe);
++		answered++;
++		for (unsigned i = 0;
++		    i < sizeof(sweet_wled_regs) / sizeof(sweet_wled_regs[0]); ++i) {
++			uint8_t v = 0;
++			unsigned addr = sweet_wled_regs[i].base + sweet_wled_regs[i].off;
++
++			if (sweet_spmi_read(sids[s], addr, &v) == 0) {
++				printf("  WLED %s %-11s [%#x] = %#x\n",
++				    names[s], sweet_wled_regs[i].name, addr, v);
++			}
++		}
++	}
++	printf("TULIP WLED: %u slave(s) answered\n", answered);
++}
+--- a/bsd/conf/files
++++ b/bsd/conf/files
+@@ -111,6 +111,7 @@
+ bsd/dev/sweet_touch.c			standard
+ bsd/dev/sweet_rpmh.c			standard
+ bsd/dev/sweet_spmi.c			standard
++bsd/dev/sweet_wled_dump.c		standard
+ bsd/dev/sweet_usb.c			standard
+ bsd/dev/vince_mmc.c			standard
+ bsd/dev/vince_input.c			standard
