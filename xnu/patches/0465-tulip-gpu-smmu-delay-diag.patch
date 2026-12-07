@@ -1,8 +1,11 @@
 --- a/bsd/dev/vince_adreno.c
 +++ b/bsd/dev/vince_adreno.c
-@@ -1280,12 +1280,17 @@
+@@ -1280,14 +1280,19 @@
+ 				reg_write(smmu, 0x0c00u + s * 4u, (1u << 16));
+ 			}
  			__asm__ volatile("dsb sy" ::: "memory");
- 			printf("TULIP GPU: step 8b: sCR0 %#x->%#x, reading GR1...\n",
+-			printf("TULIP GPU: step 8b: sCR0 %#x->%#x, probing GR1/CB0...\n",
++			printf("TULIP GPU: step 8b: sCR0 %#x->%#x, reading GR1...\n",
  			    scr0, reg_read(smmu, 0x0u));
 +			delay(100000);
  			cbar0 = reg_read(gr1, 0x0u);
