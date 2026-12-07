@@ -1,0 +1,24 @@
+--- a/bsd/dev/vince_adreno.c
++++ b/bsd/dev/vince_adreno.c
+@@ -1239,6 +1239,7 @@
+ 		printf("TULIP GPU: step 8: microcode readback mismatch\n");
+ 		return false;
+ 	}
++	printf("TULIP GPU: step 8a: ucode copied OK\n");
+ 	for (i = 0; i < 0x1000u; i += 4) {
+ 		gmem_w32(GPU_RB_OFF + i, 0);
+ 	}
+@@ -1255,6 +1256,13 @@
+ 	gw(A5_CP_RB_CNTL, 12u | (2u << 8) | 0x08000000u);
+ 	gw(A5_CP_RB_WPTR, 0);
+ 	gw(A5_RBBM_INT_0_MASK, A5XX_INT_MASK);
++	{
++		vm_offset_t smmu = ml_io_map(0x05040000u, 0x1000u);
++		if (smmu) {
++			printf("TULIP GPU: step 8b: SMMU sCR0=%#x\n", reg_read(smmu, 0));
++		}
++	}
++	printf("TULIP GPU: step 8b: releasing ME\n");
+ 	__asm__ volatile("dsb sy" ::: "memory");
+ 	gw(A5_CP_PFP_ME_CNTL, 0);
+ 	delay(10000);
