@@ -1,0 +1,13 @@
+--- a/bsd/dev/vince_adreno.c
++++ b/bsd/dev/vince_adreno.c
+@@ -1179,9 +1179,8 @@
+ 			break;
+ 		}
+ 	}
+ 	if (sret != 0) {
+-		printf("TULIP GPU: step 6: TZ refused restore_sec_cfg, NOT touching 0x05000000\n");
+-		return false;
++		printf("TULIP GPU: step 6: restore_sec_cfg skipped/refused, probing 0x05000000 directly...\n");
+ 	}
+ 	if (!t_gpu_va) {
+ 		t_gpu_va = ml_io_map(TULIP_GPU_PA, TULIP_GPU_SIZE);
