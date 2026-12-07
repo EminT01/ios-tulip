@@ -1,0 +1,63 @@
+--- a/bsd/dev/tulip_usbd.c
++++ b/bsd/dev/tulip_usbd.c
+@@ -952,6 +952,39 @@
+ 	pt = (volatile uint32_t *)(phy + QUSB2_PLL_TEST);
+ 	printf("TULIP USB: QUSB2 before: POWERDOWN 0x%08x PLL_TEST 0x%08x PLL_STATUS 0x%02x\n",
+ 	    *pd, *pt, *(volatile uint8_t *)(phy + QUSB2_PLL_STATUS));
++	/*
++	 * TULIP 0453: tulipusbq bit 2 = the full Linux msm8996 QUSB2 init (phy-qcom-qusb2.c, SDM660 reuses
++	 * msm8996_init_tbl): disable_ctrl (0x23) into PORT_POWERDOWN, the init table, then POWER_DOWN cleared below.
++	 * The bootloader left the tune registers but PLL_TUNE/USER_CTL/AUTOPGM/PORT_TEST2 may not be as the
++	 * table wants. All PHY registers are byte wide. The registers are also dumped (tulipusbq bit 2 only).
++	 */
++	{
++		uint32_t q = 0;
++
++		PE_parse_boot_argn("tulipusbq", &q, sizeof(q));
++		if (q & 4) {
++			static const struct { uint16_t off; uint8_t val; } tbl[] = {
++				{ 0x80, 0xf8 }, { 0x84, 0xb3 }, { 0x88, 0x83 }, { 0x8c, 0xc0 },
++				{ 0x08, 0x30 }, { 0x0c, 0x79 }, { 0x10, 0x21 }, { 0x9c, 0x14 },
++				{ 0x1c, 0x9f }, { 0x18, 0x00 },
++			};
++
++			for (unsigned r = 0; r < 0xc0; r += 16) {
++				printf("TULIP USB: PHY[%02x]:", r);
++				for (unsigned c = 0; c < 16; c++) {
++					printf(" %02x", *(volatile uint8_t *)(phy + r + c));
++				}
++				printf("\n");
++			}
++			*(volatile uint8_t *)(phy + QUSB2_PORT_POWERDOWN) = 0x23;
++			__asm__ volatile ("dsb sy" ::: "memory");
++			for (unsigned t = 0; t < sizeof(tbl) / sizeof(tbl[0]); t++) {
++				*(volatile uint8_t *)(phy + tbl[t].off) = tbl[t].val;
++			}
++			__asm__ volatile ("dsb sy" ::: "memory");
++			printf("TULIP USB: QUSB2 init table written\n");
++		}
++	}
+ 	v = *pd;
+ 	*pd = v & ~QUSB2_POWER_DOWN;
+ 	__asm__ volatile ("dsb sy" ::: "memory");
+@@ -963,6 +996,20 @@
+ 		(void)*pt;
+ 		delay(110);
+ 	}
++	{
++		uint32_t q = 0;
++
++		PE_parse_boot_argn("tulipusbq", &q, sizeof(q));
++		if (q & 4) {
++			for (unsigned r = 0; r < 0xc0; r += 16) {
++				printf("TULIP USB: PHY'[%02x]:", r);
++				for (unsigned c = 0; c < 16; c++) {
++					printf(" %02x", *(volatile uint8_t *)(phy + r + c));
++				}
++				printf("\n");
++			}
++		}
++	}
+ 	printf("TULIP USB: QUSB2 after: POWERDOWN 0x%08x PLL_TEST 0x%08x PLL_STATUS 0x%02x (%s)\n",
+ 	    *pd, *pt, *(volatile uint8_t *)(phy + QUSB2_PLL_STATUS),
+ 	    (*(volatile uint8_t *)(phy + QUSB2_PLL_STATUS) & QUSB2_PLL_LOCKED) ? "locked" : "NOT locked");
