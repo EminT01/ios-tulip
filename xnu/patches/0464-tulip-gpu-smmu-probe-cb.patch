@@ -1,0 +1,31 @@
+--- a/bsd/dev/vince_adreno.c
++++ b/bsd/dev/vince_adreno.c
+@@ -1270,14 +1270,24 @@
+ 			uint32_t id1 = reg_read(smmu, 0x24u);
+ 			uint32_t id2 = reg_read(smmu, 0x28u);
+ 
+-			/* Clear USFCFG (bit 10) and try CLIENTPD (bit 0); do not touch GR1/CB0 yet */
+-			reg_write(smmu, 0x0u, (scr0 & ~(1u << 10)) | 1u);
++			vm_offset_t gr1 = smmu + 0x1000u;
++			vm_offset_t cb0 = smmu + 0x8000u;
++			uint32_t cbar0, cbar1, sctlr0, sctlr1;
++
++			/* Keep GFIE=0 (bit 2) so ME release does not hang; also try USFCFG=0 & CLIENTPD=1 */
++			reg_write(smmu, 0x0u, (scr0 & ~((1u << 10) | (1u << 2))) | 1u);
+ 			for (s = 0; s < nsmr && s < 32u; s++) {
+ 				reg_write(smmu, 0x0c00u + s * 4u, (1u << 16));
+ 			}
+ 			__asm__ volatile("dsb sy" ::: "memory");
+-			printf("TULIP GPU: step 8b: SMMU sCR0 %#x->%#x ID0=%#x ID1=%#x ID2=%#x\n",
+-			    scr0, reg_read(smmu, 0x0u), idr0, id1, id2);
++			printf("TULIP GPU: step 8b: sCR0 %#x->%#x, probing GR1/CB0...\n",
++			    scr0, reg_read(smmu, 0x0u));
++			cbar0 = reg_read(gr1, 0x0u);
++			cbar1 = reg_read(gr1, 0x4u);
++			printf("TULIP GPU: step 8b: CBAR0=%#x CBAR1=%#x, probing CB0/CB1...\n", cbar0, cbar1);
++			sctlr0 = reg_read(cb0, 0x0u);
++			sctlr1 = reg_read(cb0 + 0x1000u, 0x0u);
++			printf("TULIP GPU: step 8b: CB0_SCTLR=%#x CB1_SCTLR=%#x\n", sctlr0, sctlr1);
+ 		}
+ 	}
+ 	printf("TULIP GPU: step 8b: releasing ME\n");
