@@ -1,0 +1,70 @@
+TULIP 0451: make the measured touch and panel settings the defaults
+
+The values below were established on the device (log447 to log451) and until now
+had to be re-typed on every boot command line. They become the kernel defaults,
+so no boot-arg is needed:
+
+  touchi2c     3 -> 1 us half bit   (read 2.6 ms -> 0.79 ms)
+  touchfingers 4 -> 2 slots         (26 -> 13 bytes per poll)
+  touchpoll    4000/3000 -> 1000 us (the read is 0.8 ms now)
+  touchprio    0 -> 60              (touchprio=0 still turns it off)
+  tulipfb_top  0 -> 88              (panel offset measured on the 1080x2280 panel)
+
+Measured result: touch 10 Hz -> 65..82 Hz, no I2C failures. Any of these can still be
+overridden with the same boot-arg.
+
+--- a/bsd/dev/tulip_sdhci.c	2026-12-07 04:10:25.435857452 +0300
++++ b/bsd/dev/tulip_sdhci.c	2026-12-07 04:10:25.439310397 +0300
+@@ -154,8 +154,8 @@
+  * ~90 ms, which is exactly the 83-100 ms poll period seen in log447 (touch lag, late lift).
+  * tt_half_us is boot-arg touchi2c=us (default 3, range 1..100). SCL rise is still waited for.
+  */
+-static uint32_t tt_half_us = 3;
+-static uint32_t tt_nfing = 4;   /* 0449: slots read per poll, boot-arg touchfingers=1..10 */
++static uint32_t tt_half_us = 1;   /* 0451: 3 us measured 2.6 ms per read; 1 us gives 791 us */
++static uint32_t tt_nfing = 2;   /* 0449/0451: two slots are enough for a phone and halve the read */
+ #define TT_HALF tt_half_us
+ 
+ static volatile uint32_t *
+@@ -653,7 +653,7 @@
+ 			static uint64_t poll_ns;
+ 
+ 			if (poll_ns == 0) {
+-				uint32_t us = 4000;
++				uint32_t us = 1000;   /* 0451: the read is 0.8 ms now, so poll at 1 ms */
+ 
+ 				PE_parse_boot_argn("touchpoll", &us, sizeof(us));
+ 				if (us < 1000) {
+@@ -963,7 +963,7 @@
+ 	(void)arg; (void)w;
+ 
+ 	if (poll_us == 0) {
+-		uint32_t us = 3000;
++		uint32_t us = 1000;   /* 0451: keep the poll thread and the inner gate in step */
+ 
+ 		PE_parse_boot_argn("touchpoll", &us, sizeof(us));
+ 		if (us < 1000) {
+@@ -985,7 +985,11 @@
+ 	{
+ 		int prio = 0;
+ 
+-		if (PE_parse_boot_argn("touchprio", &prio, sizeof(prio)) && prio != 0) {
++		/* 0451: the poll thread is raised by default now; touchprio=0 still turns it off */
++		if (!PE_parse_boot_argn("touchprio", &prio, sizeof(prio))) {
++			prio = 60;
++		}
++		if (prio != 0) {
+ 			/* BASEPRI_DEFAULT (31) and BASEPRI_PREEMPT (92) are not visible from the BSD layer;
+ 			 * kern/sched.h hides them behind MACH_KERNEL_PRIVATE. Keep the numbers here. */
+ 			if (prio < 31) {
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp	2026-12-07 04:10:25.442325925 +0300
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp	2026-12-07 04:10:25.445438166 +0300
+@@ -361,7 +361,7 @@
+ 	PE_parse_boot_argn("vincefb_crop", &crop, sizeof(crop));
+ 	if (fPanelBpp == 3 && !crop && (fLogicalW != fWidth || fLogicalH != fHeight)) {
+ 		/* Fit the height, keep the aspect; the width rounded to a multiple of 8 so the bars are whole words. */
+-		int top = 0;
++		int top = 88;   /* 0451: measured offset; boot-arg tulipfb_top overrides */
+ 		PE_parse_boot_argn("tulipfb_top", &top, sizeof(top));
+ 		/*
+ 		 * TULIP 0430: a NEGATIVE tulipfb_top slides the picture UP. That is the only way to push UIKit's red
