@@ -22,9 +22,18 @@ RAM 2518 MiB (wide). 8 çekirdek. Rootfs `userdata` üzerinde HFS+ (journaled). 
 - Wide RAM: ADT delikleri (0412/0414), loader payload'ı taşıyor
 
 ### Açık / bilinen sorunlar
-1. **Dokunma gecikmesi**: bırakma (release) ~3 sn geç geliyor, kısa dokunuş uzun basış oluyor.
-   Şüphe: `fb_threads=8` poll thread'ini aç bırakıyor. `fb_threads=2` veya `4` ile test et;
-   `touchpoll=3000` varsayılan.
+1. **Dokunma gecikmesi: ÇÖZÜLDÜ** (0446-0451, 2026-12-07). Sebep `fb_threads` değil, yazılım I2C hızıydı:
+   yarım bit 50 us idi, 65 baytlık okuma ~90 ms sürüyordu (poll periyodu 83 ms, bırakma geç).
+   - 0448: `touchi2c=us` (yarım bit); 0449: yalnızca ilk N slotu oku (`touchfingers=1..10`, 6 bayt/slot);
+     0450: `TIME` log satırı (i2c okuma süresi) ve `touchspin=1` (parmak basılıyken uyku yerine spin);
+     0451: `touchcpu=N` poll thread'ini CPU N'e bağlar (çekirdekler açılınca).
+   - Sonuç: `touchi2c=1 touchfingers=2` ile okuma ~0,8 ms, dokunma raporu 65-105 Hz (ort. ~86 Hz,
+     `failed 0`); eski durum ~12 Hz. Şimdi sınır büyük ihtimalle NT36672A'nın kendi tarama hızı
+     (TDDI, panel kareye kilitli; komutla değiştirilemez).
+   - `mkboot.sh` tabanında: `touchi2c=1 touchfingers=2 touchpoll=1000 touchprio=60 touchcpu=7 touchspin=1`
+     (`touchfingers=2` = en fazla 2 parmak; 3+ parmak hareketleri yok). `touchspin` ablation testi yapılmadı,
+     ısı/pil etkisi için gerekirse kapat. Cmdline: ~443/608 bayt.
+   - Teşhis: `tulipnvtlog=1` -> `STAT`, `TIME`, `RATE` satırları.
 2. **Klavye** tuşları bazen kaydolmuyor (aynı sorunun parçası olabilir).
 3. **Kırmızı bar `rdar://45025538`: ÇÖZÜLDÜ** (750x1334). `--w750` gerçek iPhone 8 kimliği sunar
    (`iPhone10,1`/`D20AP`, subtype 1334, radius 0, `home-button-type 1`, X'e özel proplar düşürülür).
@@ -96,7 +105,7 @@ Yerelde düzenleme: `mount -t hfsplus -o loop,rw,force`.
 ## Yol haritası
 
 1. USB ep0 çalıştır → UDP canlı log → ECM ile internet.
-2. Dokunma gecikmesi (`fb_threads`, poll önceliği).
+2. ~~Dokunma gecikmesi~~ çözüldü (bkz. yukarı). Yeni: Ayarlar'da Erişilebilirlik çöküyor, Tarih ve Saat donuyor.
 3. AssistiveTouch varsayılan / donanım tuşu → Home; sonra kırmızı barsız iPhone 8 modu.
 4. Gerçek pil yüzdesi (PM660 SPMI).
 5. Uzun vadede: GPU, Wi-Fi, BT, ses.
