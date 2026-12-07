@@ -1,0 +1,78 @@
+--- a/bsd/dev/tulip_usbd.c
++++ b/bsd/dev/tulip_usbd.c
+@@ -1382,10 +1382,21 @@
+ }
+ 
+ static void
+-ud_rpm_glink_vote(void)
++ud_rpm_glink_vote(uint32_t mask)
+ {
+ 	uint32_t toc, count, i, e;
+-	int got_ver = 0, got_open = 0, sent_open = 0, opened = 0, sent_req = 0, done = 0;
++	int got_ver = 0, got_open = 0, sent_open = 0, opened = 0, sent_req = 0, replies = 0, done = 0, nreq = 0;
++	/* TULIP 0468: mask bit 3 (tulipusbrpm=12) also switches PM660L L1 (PHY core supply) on, before L7 */
++	struct { uint32_t id, uv; } reqs[2];
++
++	if (mask & 8u) {
++		reqs[nreq].id = 1;
++		reqs[nreq].uv = 925000;
++		nreq++;
++	}
++	reqs[nreq].id = 7;
++	reqs[nreq].uv = 3100000;
++	nreq++;
+ 	uint32_t rxs = 0, txs = 0, n;
+ 
+ 	rv_ram = ml_io_map(RG_RAM_PA, RG_RAM_SIZE);
+@@ -1468,7 +1479,8 @@
+ 				}
+ 				break;
+ 			case 9:
+-				done = sent_req;
++				replies++;
++				done = (replies >= nreq);
+ 				break;
+ 			default:
+ 				break;
+@@ -1487,23 +1499,26 @@
+ 			rv_send(w, 24);
+ 			printf("TULIP RPM: vote: sent OPEN rpm_requests (after %u ms)\n", n);
+ 		}
+-		if (opened && got_open && !sent_req) {
++		if (opened && got_open && sent_req == replies && sent_req < nreq) {
+ 			uint32_t w[18] = {
+ 				9u | (1u << 16), 0u, 52u, 0u,
+ 				0x00716572u, 44u,
+-				1u, 0u, 0x626f646cu, 7u, 24u,
+-				0x00007675u, 4u, 3100000u,
++				0u, 0u, 0x626f646cu, 0u, 24u,
++				0x00007675u, 4u, 0u,
+ 				0x6e657773u, 4u, 1u, 0u
+ 			};
+ 
+-			sent_req = 1;
++			w[6] = (uint32_t)sent_req + 1u;
++			w[9] = reqs[sent_req].id;
++			w[13] = reqs[sent_req].uv;
+ 			rv_send(w, 68);
+-			printf("TULIP RPM: vote: sent ldob 7 uv=3100000 swen=1 (after %u ms)\n", n);
++			printf("TULIP RPM: vote: sent ldob %u uv=%u swen=1 (after %u ms)\n", reqs[sent_req].id, reqs[sent_req].uv, n);
++			sent_req++;
+ 		}
+ 		delay(1000);
+ 	}
+ 	printf("TULIP RPM: vote: end after %u ms, ver %d open %d opened %d req %d reply %d; tx head %u, rx tail %u head %u\n",
+-	    n, got_ver, got_open, opened, sent_req, done, rv_txhead, rv_rxtail, rp_r32(rv_ram, rv_rxo + 4));
++	    n, got_ver, got_open, opened, sent_req, replies, rv_txhead, rv_rxtail, rp_r32(rv_ram, rv_rxo + 4));
+ 	delay(20000);
+ }
+ 
+@@ -1521,7 +1536,7 @@
+ 				ud_rpm_glink_probe();
+ 			}
+ 			if (rp & 4) {
+-				ud_rpm_glink_vote();
++				ud_rpm_glink_vote(rp);
+ 			}
+ 		}
+ 	}
