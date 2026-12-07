@@ -1,0 +1,41 @@
+--- a/bsd/dev/vince_adreno.c
++++ b/bsd/dev/vince_adreno.c
+@@ -1267,28 +1267,17 @@
+ 			uint32_t nsmr = idr0 & 0xffu;
+ 			uint32_t s;
+ 
+-			uint32_t id1 = reg_read(smmu, 0x24u);
+-			uint32_t pgsz = (id1 & (1u << 31)) ? 0x10000u : 0x1000u;
+-			vm_offset_t gr1 = smmu + pgsz;
+-			vm_offset_t cb0 = smmu + 0x8000u;
+-
+-			/* Clear USFCFG (bit 10) and try CLIENTPD (bit 0) */
+-			reg_write(smmu, 0x0u, (scr0 & ~(1u << 10)) | 1u);
+-			/* Emulate bypass via Context Bank 0 (qcom_bypass_quirk) */
+-			reg_write(gr1, 0x0u, (1u << 16)); /* CBAR0: S1_TRANS_S2_BYPASS */
+-			reg_write(cb0, 0x0u, 0u); /* CB0_SCTLR: MMU disabled */
+-			reg_write(cb0, 0x58u, 0xffffffffu); /* clear CB0_FSR */
+-			for (s = 0; s < nsmr && s < 32u; s++) {
+-				reg_write(smmu, 0x0800u + s * 4u, 0u);
+-				reg_write(smmu, 0x0c00u + s * 4u, (1u << 16));
+-			}
+-			reg_write(smmu, 0x0800u, (1u << 31) | (0x7fffu << 16)); /* SMR0: match all SIDs */
+-			reg_write(smmu, 0x0c00u, 0u); /* S2CR0: TRANS -> CB0 */
++			uint32_t id1 = reg_read(smmu, 0x24u);
++			uint32_t id2 = reg_read(smmu, 0x28u);
++
++			/* Clear USFCFG (bit 10) and try CLIENTPD (bit 0); do not touch GR1/CB0 yet */
++			reg_write(smmu, 0x0u, (scr0 & ~(1u << 10)) | 1u);
++			for (s = 0; s < nsmr && s < 32u; s++) {
++				reg_write(smmu, 0x0c00u + s * 4u, (1u << 16));
++			}
+ 			__asm__ volatile("dsb sy" ::: "memory");
+-			printf("TULIP GPU: step 8b: SMMU sCR0 %#x->%#x ID1=%#x SMR0=%#x S2CR0=%#x CBAR0=%#x SCTLR=%#x\n",
+-			    scr0, reg_read(smmu, 0x0u), id1,
+-			    reg_read(smmu, 0x0800u), reg_read(smmu, 0x0c00u),
+-			    reg_read(gr1, 0x0u), reg_read(cb0, 0x0u));
++			printf("TULIP GPU: step 8b: SMMU sCR0 %#x->%#x ID0=%#x ID1=%#x ID2=%#x\n",
++			    scr0, reg_read(smmu, 0x0u), idr0, id1, id2);
+ 		}
+ 	}
+ 	printf("TULIP GPU: step 8b: releasing ME\n");
