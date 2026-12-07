@@ -1,0 +1,17 @@
+--- a/bsd/dev/tulip_sdhci.c
++++ b/bsd/dev/tulip_sdhci.c
+@@ -132,6 +132,7 @@
+  */
+ extern int sweet_console_muted;
++extern void vince_adreno_init(void);
+ #include "tulip_usb.c"   /* TULIP 0432: one translation unit, no conf/files edit */
+ #include "tulip_usbd.c"  /* TULIP 0433: USB gadget (CDC-ECM + live log), boot-arg tulipusbd */
+ /*
+@@ -7120,6 +7121,7 @@
+ 	/* TULIP 0432: USB state probe (boot-arg tulipusb=1|2) */
+ 	tulip_usb_probe();
+ 	tulip_usbd_probe();
++	vince_adreno_init();
+ 	/*
+ 	 * TULIP 0332: the power and volume keys over the PM660 SPMI arbiter.
+ 	 * sweet_ufs.c calls this for its boards, but tulip is built on the SDHCI
