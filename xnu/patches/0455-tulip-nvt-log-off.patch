@@ -1,0 +1,24 @@
+TULIP 0455: a boot without tulipnvtlog=1 no longer prints TULIP NVT lines
+
+0443 seeded tt_nvt_lines at 0 and returned 0x40000000 from tt_nvt_limit() when
+the boot-arg was absent, so the "tt_nvt_lines++ < tt_nvt_limit()" guard around
+the finger down/up lines was always true and every touch change printed a line.
+The limit is 0 without the boot-arg now; tulipnvtlog=1 still gives 4000 lines.
+
+--- a/bsd/dev/tulip_sdhci.c	2026-12-07 14:47:36.206206481 +0300
++++ b/bsd/dev/tulip_sdhci.c	2026-12-07 14:47:36.208926663 +0300
+@@ -475,7 +475,13 @@
+ 		int on = 0;
+ 
+ 		once = 1;
+-		cap = 0x40000000u;
++		/*
++		 * TULIP 0455: 0443 started this at 0x40000000, which made the
++		 * "tt_nvt_lines++ < tt_nvt_limit()" guard in the finger down/up lines always true:
++		 * a normal boot printed a TULIP NVT line for every touch change. The counter
++		 * starts at 0, so the limit has to be 0 when logging is off and 4000 when it is on.
++		 */
++		cap = 0u;
+ 		if (PE_parse_boot_argn("tulipnvtlog", &on, sizeof(on)) && on) {
+ 			cap = 4000u;
+ 		}
