@@ -1,0 +1,26 @@
+--- a/bsd/dev/vince_adreno.c	2026-12-07 13:44:46.640889859 +0000
++++ b/bsd/dev/vince_adreno.c	2026-12-07 14:09:15.944508608 +0000
+@@ -1257,9 +1257,21 @@
+ 	gw(A5_CP_RB_WPTR, 0);
+ 	gw(A5_RBBM_INT_0_MASK, A5XX_INT_MASK);
+ 	{
+-		vm_offset_t smmu = ml_io_map(0x05040000u, 0x1000u);
++		vm_offset_t smmu = ml_io_map(0x05040000u, 0x10000u);
+ 		if (smmu) {
+-			printf("TULIP GPU: step 8b: SMMU sCR0=%#x\n", reg_read(smmu, 0));
++			uint32_t scr0 = reg_read(smmu, 0x0u);
++			uint32_t idr0 = reg_read(smmu, 0x20u);
++			uint32_t nsmr = idr0 & 0xffu;
++			uint32_t s;
++
++			/* Put GPU SMMU in bypass (CLIENTPD=1, clear USFCFG) and set S2CR bypass */
++			reg_write(smmu, 0x0u, (scr0 & ~(1u << 2)) | 1u);
++			for (s = 0; s < nsmr && s < 32u; s++) {
++				reg_write(smmu, 0x0c00u + s * 4u, (1u << 16));
++			}
++			__asm__ volatile("dsb sy" ::: "memory");
++			printf("TULIP GPU: step 8b: SMMU sCR0 %#x -> %#x (nsmr=%u)\n",
++			    scr0, reg_read(smmu, 0x0u), nsmr);
+ 		}
+ 	}
+ 	printf("TULIP GPU: step 8b: releasing ME\n");
