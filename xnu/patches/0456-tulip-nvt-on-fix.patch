@@ -1,0 +1,22 @@
+TULIP 0456: a normal boot stops printing TULIP NVT STAT and TIME
+
+0455 made tt_nvt_limit() return 0 without tulipnvtlog, but tt_nvt_on() still
+tested "< 0x40000000", which 0 satisfies. STAT and TIME therefore kept printing
+every 200 polls on an ordinary boot. A non-zero limit now means the log is on.
+
+--- a/bsd/dev/tulip_sdhci.c	2026-12-07 15:25:53.947647242 +0300
++++ b/bsd/dev/tulip_sdhci.c	2026-12-07 15:25:53.950768477 +0300
+@@ -496,7 +496,12 @@
+ static inline int
+ tt_nvt_on(void)
+ {
+-	return tt_nvt_limit() < 0x40000000u;
++	/*
++	 * TULIP 0456: 0455 made tt_nvt_limit() return 0 when tulipnvtlog is absent, but this test
++	 * was still "< 0x40000000", which 0 satisfies, so STAT/TIME kept printing on a normal boot.
++	 * A non-zero limit now means the log is on.
++	 */
++	return tt_nvt_limit() != 0u;
+ }
+ 
+ static unsigned int tt_raw_lines;       /* TULIP 0446: cap for the NVT RAW lines */
