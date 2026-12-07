@@ -1,6 +1,6 @@
 --- a/bsd/dev/tulip_sdhci.c
 +++ b/bsd/dev/tulip_sdhci.c
-@@ -132,6 +132,7 @@
+@@ -132,5 +132,6 @@
   */
  extern int sweet_console_muted;
 +extern void vince_adreno_init(void);
