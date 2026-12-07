@@ -62,9 +62,12 @@ press. The series that fixed it:
 | 0458 | NVT printf's no longer force `sweet_console_muted = 0` over the UI |
 | 0459 | no `sweetlog=1` -> `tulip_log_append()` returns at once (no 4 MiB ring, no eMMC flush) |
 
-Measured (log449-451 + on-screen log): read 791 us, 65..82 Hz at 30 Hz screen, 128..129 Hz at 49 Hz
-screen, `failed 0` everywhere. The screen refresh and the touch rate are tied (~2.6-3x), and the
-NT36672A tops out at 150 Hz, so the panel cannot go above ~49 Hz without killing touch.
+Measured (log449-451 + on-screen log): read 791 us, 65..82 Hz at a 30 Hz screen, `failed 0` everywhere.
+
+**Do not pin the poll thread.** 0451's `touchcpu=N` calls `thread_bind()` + `thread_block()`; when
+the target core is not up the thread stays blocked and the touch screen dies. That race is why 49/50 Hz
+looked broken - the same image worked on one boot and not the next. `touchspin=1` is similar: it holds
+a core busy and races the renderer. The working profile is `sweetfb_hz=60 fb_threads=6` with neither.
 
 ### GPU
 

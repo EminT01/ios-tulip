@@ -26,8 +26,8 @@ The remaining work is everything that is not the CPU: GPU (bring-up started), Wi
 | RAM | works | **2518 MiB** usable (wide layout, holes handled in `pmap_startup`); the phone has ~2.77 GiB usable DRAM in total |
 | Storage | works | eMMC 5.1, SDHCI v5 ADMA2 driver, ~31 MiB/s; HFS+ root on `userdata` |
 | Userland | works | iOS 16.7.16 (20H392), iPhone X userland, all 32 staged system apps installed into `/Applications` by `tools/mkiosroot.sh` |
-| Display | works | 1080x2280 panel, CPU-rendered framebuffer; iPhone 8 identity (750x1334 @2x) by default, `tulipfb_top=88`. `sweetfb_hz` only distinguishes 30 vs 60 (see below); the panel itself can do 75 Hz but touch caps it at 49 |
-| Touch | **works, fast** | Novatek NT36672A over bit-banged I2C; 1 us half bit + 2 slots + 1 ms poll + pinned CPU 7 -> **65-105 Hz** (was 10 Hz). Zero I2C failures (patches 0448-0456) |
+| Display | works | 1080x2280 panel, CPU-rendered framebuffer; iPhone 8 identity (750x1334 @2x) by default, `tulipfb_top=88`, `sweetfb_hz=60`, `fb_threads=6` |
+| Touch | **works, fast** | Novatek NT36672A over bit-banged I2C; 1 us half bit + 2 slots + 1 ms poll -> **65-105 Hz** (was 10 Hz). Zero I2C failures (0448-0459) |
 | Buttons | works | PM660 power / volume keys |
 | Battery | partial | synthetic 100 %; the real SPMI read freezes boot (`sweetbattery=0` skips it) |
 | USB device (ECM + live log) | in progress | HS PHY now powers up and locks, DWC3 3.00a answers, `ue0` comes up; ep0 config still times out (patches 0432-0435) |
@@ -49,22 +49,25 @@ The remaining work is everything that is not the CPU: GPU (bring-up started), Wi
 - **At 3x the status-bar content is partly under the physical notch**; `tulipfb_top` (now
   accepting negative values) moves the image.
 - **Touch release lag: solved.** The cause was the software I2C: a 50 us half bit made one 65-byte
-  read take ~90 ms (12 Hz). `touchi2c=1` + `touchfingers=2` cuts the read to 0.79 ms; `touchpoll=1000`,
-  `touchprio=60`, `touchspin=1` and `touchcpu=7` (poll thread pinned to CPU 7, `fb_threads=4` for the
-  renderer on 0-3) take it to 65-105 Hz with `failed 0`. All of it is the kernel default now (0454/0456),
-  so no boot-arg is needed.
+  read take ~90 ms (12 Hz). `touchi2c=1` + `touchfingers=2` cuts the read to 0.79 ms; `touchpoll=1000`
+  and `touchprio=60` take the rate to 65-105 Hz with `failed 0`. All of it is the kernel default
+  (0454), so no boot-arg is needed.
+- **Do not pin the poll thread.** `touchcpu=N` (0451) calls `thread_bind()` + `thread_block()`; if the
+  target core is not ready the thread stays blocked and the touch screen dies. That race is what made
+  49/50 Hz look broken: the same image worked on one boot and not on the next. `touchspin=1` has the
+  same flavour - it keeps a core busy and races the renderer. Neither is used now; 60 Hz with
+  `fb_threads=6` and no pinning is the working profile.
 - **NVT console noise.** `tulipnvtlog=1` prints the touch diagnostics; without it a boot is silent
   (0443-0459 fixed a guard that made the lines print all the time, and 0458 stopped them from
   forcing the console back on over the UI). `sweetlog=1` copies console output into a 4 MiB ring on
   SYSTEM; without it 0459 makes the copy a no-op, so an ordinary boot pays nothing.
-- **Screen refresh vs touch.** They share the panel timing at roughly 3:1 (30 Hz screen -> ~90 Hz
-  touch, 49 Hz -> ~129 Hz) and the NT36672A stops reporting above 150 Hz. **49 Hz is the practical
-  ceiling**: at 50 Hz the touch rate crosses 150 and the digitiser goes dead. `sweetfb_hz` values
-  between 30 and 59 all behave as 60 (`fFlushTicks = (hz >= 60 || hz == 0) ? 1 : 60 / hz`).
+- **Screen refresh.** `sweetfb_hz=60` is the default. Values between 31 and 59 all behave as 60
+  (`fFlushTicks = (hz >= 60 || hz == 0) ? 1 : 60 / hz`). The panel can go higher, but the frame rate
+  is limited by what backboardd produces, not by the timer - see the next point.
 - **Frame rate is not the copy.** `tulipfbtime=1` prints `TULIP FB TIME: ticks N shown M -> F fps`.
-  The vsync timer fires at ~58 Hz, but `shown` stays low: backboardd only hands over a frame when
+  The vsync timer fires at ~58 Hz while `shown` stays low: backboardd only hands over a frame when
   something changes, so raising the panel rate alone does not make the UI faster. GPU or renderer
-  work is the real fix.
+  work (the `gpu-test` branch) is the real fix.
 - **`sweetbattery=0` is required** until the PM660/SPMI battery read is fixed.
 
 ## Hardware (tulip / SDM636)
@@ -132,8 +135,8 @@ Run it with no arguments to read its options (`NAME`, `EXTRA`, `FILL=1`, `gui`).
 | `touchi2c=US` | touch I2C half-bit delay in microseconds (default 1) |
 | `touchfingers=N` | touch slots read per poll (default 2) |
 | `touchprio=N` | touch poll thread priority (default 60, `0` disables) |
-| `touchcpu=N` | pin the touch poll thread to CPU N (default off; 7 works well) |
-| `touchspin=1` | spin instead of sleeping between polls while a finger is down |
+| `touchcpu=N` | pin the touch poll thread to CPU N (**racy - do not use**) |
+| `touchspin=1` | spin instead of sleeping between polls while a finger is down (races the renderer) |
 | `tulipnvtlog=1` | print the `TULIP NVT` touch diagnostics |
 | `tulipfbtime=1` | print the real vsync / shown frame rate every 2 s |
 | `sweetlog=1` | copy console output to the 4 MiB ring on SYSTEM (default off since 0459) |

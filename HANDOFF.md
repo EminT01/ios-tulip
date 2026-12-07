@@ -29,21 +29,24 @@ RAM 2518 MiB (wide). 8 çekirdek. Rootfs `userdata` üzerinde HFS+ (journaled). 
      0451: `touchcpu=N` poll thread'ini CPU N'e bağlar (çekirdekler açılınca);
      0454: ölçülen değerler **çekirdek varsayılanı** oldu (aşağıdaki tabloya bak).
    - Sonuç: `touchi2c=1 touchfingers=2` ile okuma ~0,79 ms, dokunma raporu 65-105 Hz (ort. ~86 Hz,
-     `failed 0`); 30 Hz ekranla ölçülen tepe 117 Hz. Eski durum ~12 Hz.
-   - **Ekran Hz ile dokunma Hz bağlı:** ölçülen oran ≈ 2,6-3×. 30 Hz → ~90 Hz, 49 Hz → ~129 Hz.
-     NT36672A donanım sınırı **150 Hz** → ekran için pratik tavan **49 Hz**; 50 Hz'de dokunma ölür.
-   - `touchfingers=2` = en fazla 2 parmak (3+ parmak hareketleri yok).
+     `failed 0`); eski durum ~12 Hz.
+   - **`touchcpu=N` KULLANMA.** 0451'in `thread_bind()` + `thread_block()` çağrısı yarış (race) içeriyor:
+     hedef çekirdek hazır değilse thread sonsuza kadar bloke kalıyor ve dokunma ölüyor. 49/50 Hz'in
+     "bazen çalışıp bazen ölmesi" bu yüzdendi — aynı imaj bir açılışta çalışıp diğerinde çalışmıyordu.
+     `touchspin=1` de benzer: bir çekirdeği sürekli tutup render ile yarışıyor.
+   - **Çalışan profil (tulip-60-stable):** `sweetfb_hz=60 fb_threads=6`, `touchcpu`/`touchspin` YOK.
+     60 Hz'de dokunma 65-74 Hz, kararlı. `touchfingers=2` = en fazla 2 parmak.
 2. **Klavye** tuşları bazen kaydolmuyor (aynı sorunun parçası olabilir).
 3. **Kırmızı bar `rdar://45025538`: ÇÖZÜLDÜ** (750x1334). `--w750` gerçek iPhone 8 kimliği sunar
    (`iPhone10,1`/`D20AP`, subtype 1334, radius 0, `home-button-type 1`, X'e özel proplar düşürülür).
    Fiziksel Home yok → `sweetvolhome=1` (0437): **ses kısma = Home**. AssistiveTouch kilit ekranını
    açmaz. Denenip işe yaramayanlar: IOMobileGraphicsFamily plist, negatif `tulipfb_top`, XR boyutu
    (çok yavaş), X kimliği + `home-button-type 2` (bar geri geliyor).
-4. **Hız / ekran Hz**: GPU yok, CPU ile çizim. `sweetfb_hz` yalnızca 30/60 ayrımı yapar
-   (`fFlushTicks = (hz>=60||hz==0) ? 1 : 60/hz`), arasındaki değerler aynı sonucu verir. Panel
-   donanımı 75 Hz'e kadar çıkabiliyor ama dokunma 150 Hz sınırı 50 Hz'de dolduğu için pratik tavan 49 Hz.
-   0457 ile `tulipfbtime=1`: `TULIP FB TIME: ticks N shown M over X ms -> F fps` (gerçek ekran hızı).
-   İlk ölçüm: timer 58 Hz, `shown` çok düşük → backboardd kare göndermedikçe Hz artırmak boşa.
+4. **Hız / ekran Hz**: GPU yok, CPU ile çizim. `sweetfb_hz=60` varsayılan; 31-59 arası değerler de 60
+   gibi davranır (`fFlushTicks = (hz>=60||hz==0) ? 1 : 60/hz`). Panel 75 Hz'e kadar çıkabilir ama gerçek
+   FPS'i timer değil **backboardd'ın kare üretmesi** belirliyor; Hz yükseltmek tek başına UI'yı
+   hızlandırmıyor. 0457 ile `tulipfbtime=1`: `TULIP FB TIME: ticks N shown M -> F fps`; ölçümde timer
+   ~58 Hz ama `shown` düşük → asıl kazanç GPU'da (`gpu-test`).
 
 ### Çekirdek varsayılanları (0454/0459 — boot-arg gerekmez)
 
@@ -54,6 +57,10 @@ RAM 2518 MiB (wide). 8 çekirdek. Rootfs `userdata` üzerinde HFS+ (journaled). 
 | `touchpoll` | 1000 µs |
 | `touchprio` | 60 (`touchprio=0` kapatır) |
 | `tulipfb_top` | 88 |
+| `sweetfb_hz` | 60 |
+| `fb_threads` | 6 (mkboot) |
+
+**Kullanma:** `touchcpu` (race → dokunma ölür), `touchspin` (CPU'yu yer, render ile yarışır).
 
 ### Log altyapısı (0455-0459)
 - `tulipnvtlog=1` olmadan `TULIP NVT` satırı basılmaz (0455 `tt_nvt_limit` = 0, 0456 `tt_nvt_on` = `!= 0`).
@@ -76,10 +83,9 @@ RAM 2518 MiB (wide). 8 çekirdek. Rootfs `userdata` üzerinde HFS+ (journaled). 
   yokluğu ve `TULIP USB: running` ara. Windows'ta ECM sürücüsü yok: usbipd-win + WSL veya Linux.
 - Tasarım: CDC-ECM `ue0` 192.168.7.2/24, PC 192.168.7.1, log UDP 192.168.7.1:5140 (`nc -ukl 5140`).
 
-## Çalışan referans cmdline (iPhone 8 modu, log yok)
-`tulipfb_w=750 tulipfb_h=1334 vincefb_fill=1 sweetvolhome=1 fb_threads=6 sweetfb_hz=30 sweetbattery=0 cpus=8 tulipcpu=1 touchprobe=3 touchcpu=7 touchspin=1`
-(cmdline sınırı 608 bayt; dokunma ayarları çekirdek varsayılanı). `sweetfb_noconsole` gerekmez (log yok).
-49 Hz için `sweetfb_hz=49` — üstünde (`>=50`) dokunma sınırı aşılır ve dokunma ölür.
+## Çalışan referans cmdline (iPhone 8 modu, log yok — tulip-60-stable)
+`tulipfb_w=750 tulipfb_h=1334 vincefb_fill=1 sweetvolhome=1 fb_threads=6 sweetfb_hz=60 sweetbattery=0 cpus=8 tulipcpu=1 touchprobe=3 sweetfb_noconsole=1`
+(cmdline sınırı 608 bayt; dokunma ayarları çekirdek varsayılanı; `touchcpu`/`touchspin` YOK).
 Fastboot çökerse: recovery + `adb push` + `dd` ile `mmcblk0p58` (boot), userdata `mmcblk0p64`.
 USB düşerse (`adb offline`): kablo çıkar-tak, ya da cihazı kapat + USB çıkar + OrangeFox aç + sonra tak.
 
