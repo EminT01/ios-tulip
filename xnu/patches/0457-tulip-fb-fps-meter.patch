@@ -1,0 +1,76 @@
+TULIP 0457: tulipfbtime=1 measures the real vsync and shown frame rates
+
+sweetfb_hz has no effect above 60 (fFlushTicks is clamped to 1) and the panel copy
+runs from a 60 Hz timer, so the felt frame rate is decided by two things that were
+never measured: how often the timer fires and how many of those ticks actually had
+a dirty frame. Every 2 s now prints
+
+  TULIP FB TIME: ticks N shown M over X ms -> F fps
+
+With tulipfbtime=1 only. ticks 60 with shown 20 means backboardd only delivers a
+frame 20 times a second and the copy path is not what limits the UI.
+
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp	2026-12-07 17:14:30.499924066 +0300
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp	2026-12-07 17:14:30.502664995 +0300
+@@ -96,6 +96,13 @@
+ /* TULIP 0409: kernel_thread_start takes a C function; defined below the class. */
+ extern "C" void tulip_fb_helper_entry(void *self, wait_result_t unused);
+ 
++/*
++ * TULIP 0457: measurement state. -1 = not parsed yet, 0 = off, 1 = on.
++ * tulip_fb_shown counts the ticks that really copied a frame to the panel.
++ */
++static int tulip_fb_measure = -1;
++static uint32_t tulip_fb_shown;
++
+ class AppleCLCD : public IOMobileFramebuffer {
+ 	OSDeclareDefaultStructors(AppleCLCD);
+ 
+@@ -539,6 +546,37 @@
+ 	AppleCLCD *fb = (AppleCLCD *)owner;
+ 	uint64_t now = mach_absolute_time();
+ 	uint64_t count = ++fb->fVsyncCount;
++
++	/*
++	 * TULIP 0457: the two rates that decide the felt frame rate.
++	 *   ticks - how often the vsync timer fires (60/s by design)
++	 *   shown - how many of those ticks had a dirty frame and copied it
++	 * ticks 60 with shown 20 means backboardd only hands over a frame 20 times a
++	 * second and the copy path is not the limit. Every 2 s, tulipfbtime=1 only.
++	 */
++	if (tulip_fb_measure < 0) {
++		int on = 0;
++
++		tulip_fb_measure = (PE_parse_boot_argn("tulipfbtime", &on, sizeof(on)) && on) ? 1 : 0;
++	}
++	if (tulip_fb_measure) {
++		static uint64_t w0;
++		static uint32_t wtick;
++
++		wtick++;
++		if (w0 == 0) {
++			w0 = now;
++		} else if (now - w0 >= 2000000000ULL) {
++			uint64_t dms = (now - w0) / 24000000ULL;   /* 24 MHz timebase */
++
++			IOLog("TULIP FB TIME: ticks %u shown %u over %llu ms -> %u fps\n",
++			    wtick, tulip_fb_shown, (unsigned long long)dms,
++			    (unsigned)((uint64_t)tulip_fb_shown * 1000ULL / (dms ? dms : 1)));
++			wtick = 0;
++			tulip_fb_shown = 0;
++			w0 = now;
++		}
++	}
+ 	uint64_t values[6] = {
+ 		(uint32_t)count, (uint32_t)(count >> 32),
+ 		(uint32_t)now, (uint32_t)(now >> 32),
+@@ -595,6 +633,9 @@
+ 		return;
+ 	}
+ 	bool flush = fb->fDirty && (count % fb->fFlushTicks) == 0;
++	if (flush && tulip_fb_measure) {
++		tulip_fb_shown++;
++	}
+ 	uint8_t *rec = NULL;
+ 	if (flush) {
+ 		/*
