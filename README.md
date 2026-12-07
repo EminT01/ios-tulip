@@ -13,9 +13,9 @@ image you choose to flash.
 
 ## Where we are
 
-SpringBoard runs. The lock screen and home screen come up, apps launch, touch works,
-and the phone has 2.46 GiB of usable RAM. The remaining work is mostly speed, input latency
-and everything that is not the CPU: GPU, Wi-Fi, USB, battery.
+SpringBoard runs. The lock screen and home screen come up, apps launch, the red status bar is gone,
+touch runs at **65-105 Hz** (it was 10 Hz), and the phone has 2.46 GiB of usable RAM.
+The remaining work is everything that is not the CPU: GPU (bring-up started), Wi-Fi, USB, battery.
 
 | Area | State | Notes |
 |---|---|---|
@@ -26,12 +26,12 @@ and everything that is not the CPU: GPU, Wi-Fi, USB, battery.
 | RAM | works | **2518 MiB** usable (wide layout, holes handled in `pmap_startup`); the phone has ~2.77 GiB usable DRAM in total |
 | Storage | works | eMMC 5.1, SDHCI v5 ADMA2 driver, ~31 MiB/s; HFS+ root on `userdata` |
 | Userland | works | iOS 16.7.16 (20H392), iPhone X userland, all 32 staged system apps installed into `/Applications` by `tools/mkiosroot.sh` |
-| Display | works, slow | 1080x2280 panel, CPU-rendered framebuffer; several logical sizes (3x / 2x / XR / iPhone 8) |
-| Touch | works, laggy | Novatek NT36672A over bit-banged I2C, polled; release events arrive late (a tap is read as a long press) |
+| Display | works | 1080x2280 panel, CPU-rendered framebuffer; iPhone 8 identity (750x1334 @2x) by default, `tulipfb_top=88`; 30 fps flush |
+| Touch | **works, fast** | Novatek NT36672A over bit-banged I2C; 1 us half bit + 2 slots + 1 ms poll + pinned CPU 7 -> **65-105 Hz** (was 10 Hz). Zero I2C failures (patches 0448-0456) |
 | Buttons | works | PM660 power / volume keys |
 | Battery | partial | synthetic 100 %; the real SPMI read freezes boot (`sweetbattery=0` skips it) |
 | USB device (ECM + live log) | in progress | HS PHY now powers up and locks, DWC3 3.00a answers, `ue0` comes up; ep0 config still times out (patches 0432-0435) |
-| GPU (Adreno 509) | no | everything is software-rendered |
+| GPU (Adreno 509) | in progress | bring-up probe on the `gpu-test` branch (`tulipgpu=1..6`, patches 0449/0453 there); everything is still software-rendered here |
 | Wi-Fi / Bluetooth / modem / audio / camera / sensors | no | not started for tulip (the vince port in the series has a WLAN stack for a different chip) |
 
 ### Known quirks
@@ -48,8 +48,13 @@ and everything that is not the CPU: GPU, Wi-Fi, USB, battery.
   Reference command line: `tulipfb_w=750 tulipfb_h=1334 vincefb_fill=1 sweetvolhome=1 fb_threads=4 sweetbattery=0`.
 - **At 3x the status-bar content is partly under the physical notch**; `tulipfb_top` (now
   accepting negative values) moves the image.
-- **Touch release lag.** A short tap can be delivered as a long press. `fb_threads=8` starves the
-  poll thread; use `fb_threads=4` or lower.
+- **Touch release lag: solved.** The cause was the software I2C: a 50 us half bit made one 65-byte
+  read take ~90 ms (12 Hz). `touchi2c=1` + `touchfingers=2` cuts the read to 0.79 ms; `touchpoll=1000`,
+  `touchprio=60`, `touchspin=1` and `touchcpu=7` (poll thread pinned to CPU 7, `fb_threads=4` for the
+  renderer on 0-3) take it to 65-105 Hz with `failed 0`. All of it is the kernel default now (0454/0456),
+  so no boot-arg is needed.
+- **NVT console noise.** `tulipnvtlog=1` prints the touch diagnostics; without it a boot is silent
+  (0443-0456 fixed a guard that made the lines print all the time).
 - **`sweetbattery=0` is required** until the PM660/SPMI battery read is fixed.
 
 ## Hardware (tulip / SDM636)
@@ -64,7 +69,7 @@ and everything that is not the CPU: GPU, Wi-Fi, USB, battery.
 | Touch | Novatek NT36672A, I2C, event page `0x21c00` |
 | PMIC | PM660 (keys, RTC, battery over SPMI) |
 | USB | DWC3 3.00a at `0x0a800000`, QUSB2 HS PHY at `0x0c012000`, QSCRATCH `0x0a8f8800` |
-| Identity presented to iOS | iPhone X (`iPhone10,3` / `D22AP`) |
+| Identity presented to iOS | iPhone 8 (`iPhone10,1` / `D20AP`) at the 750x1334 size; iPhone X (`iPhone10,3` / `D22AP`) for the other sizes |
 
 ## How to run it
 
@@ -112,11 +117,18 @@ Run it with no arguments to read its options (`NAME`, `EXTRA`, `FILL=1`, `gui`).
 |---|---|
 | `cpus=8 tulipcpu=1` | all eight cores |
 | `sweetbattery=0` | skip the SPMI battery read (needed for now) |
-| `fb_threads=N` | copy frame rows on N cores (default 1, max 8; use 4) |
-| `touchpoll=US` | touch poll period in microseconds (default 3000) |
-| `tulipfb_top=N` | shift the image down by N px (negative values allowed) |
+| `fb_threads=N` | copy frame rows on N cores (default 4; max 8) |
+| `touchpoll=US` | touch poll period in microseconds (default 1000) |
+| `touchi2c=US` | touch I2C half-bit delay in microseconds (default 1) |
+| `touchfingers=N` | touch slots read per poll (default 2) |
+| `touchprio=N` | touch poll thread priority (default 60, `0` disables) |
+| `touchcpu=N` | pin the touch poll thread to CPU N (default off; 7 works well) |
+| `touchspin=1` | spin instead of sleeping between polls while a finger is down |
+| `tulipnvtlog=1` | print the `TULIP NVT` touch diagnostics |
+| `tulipfb_top=N` | shift the image down by N px (default 88, negative values allowed) |
 | `tulipfb_scale=2`, `tulipfb_xr=1`, `tulipfb_w/h` | logical display size |
 | `sweetvolhome=1` | Volume Down sends Home (needed in iPhone 8 mode) |
+| `sweetfb_noconsole=1` | hide the in-gui console |
 | `vincefb_fill=1` | stretch the image to the panel width |
 | `tulipusb=1\|2` | read-only USB state probe (2 also reads DWC3/PHY) |
 | `tulipusbd=1\|2`, `tulipusblog=0` | USB device: 1 report, 2 start the gadget (CDC-ECM `ue0`, UDP live log) |
