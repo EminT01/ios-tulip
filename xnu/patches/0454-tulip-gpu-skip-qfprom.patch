@@ -1,0 +1,20 @@
+--- a/bsd/dev/vince_adreno.c
++++ b/bsd/dev/vince_adreno.c
+@@ -1062,15 +1062,7 @@
+ static bool
+ tulip_gpu_step2(void)
+ {
+-	if (!t_qfprom_va) {
+-		t_qfprom_va = ml_io_map(TULIP_QFPROM_PA, TULIP_QFPROM_SIZE);
+-	}
+-	if (!t_qfprom_va) {
+-		printf("TULIP GPU: step 2 FAILED to map QFPROM\n");
+-		return false;
+-	}
+-	printf("TULIP GPU: step 2: QFPROM +0xa0=%#x +0xa4=%#x\n",
+-	    reg_read(t_qfprom_va, 0x00a0u),
+-	    reg_read(t_qfprom_va, 0x00a4u));
++	/* 0x00780000+0xa0 aborts under TZ XPU on SDM636; speed-bin fuses are not needed */
++	printf("TULIP GPU: step 2: skipped QFPROM (TZ XPU protected)\n");
+ 	return true;
+ }
