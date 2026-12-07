@@ -147,7 +147,12 @@ done
 # and a busy SpringBoard run loop is what turns taps into long presses).
 pref="$work/root/private/var/mobile/Library/Preferences"
 sudo install -d -o 501 -g 501 -m 0755 "$pref"
-if ! sudo test -e "$pref/com.apple.Accessibility.plist"; then
+# Bisect switches (Settings > Accessibility crashed and Date & Time hung after these defaults went in):
+# NO_A11Y=1 drops the accessibility plist, NO_LOCALE=1 drops the Turkish language plist,
+# NO_TZ=1 leaves the time zone link alone. Existing files are removed so a rebuild really goes without.
+[ -n "$NO_A11Y" ] && sudo rm -f "$pref/com.apple.Accessibility.plist"
+[ -n "$NO_LOCALE" ] && sudo rm -f "$pref/.GlobalPreferences.plist"
+if [ -z "$NO_A11Y" ] && ! sudo test -e "$pref/com.apple.Accessibility.plist"; then
 	printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
 		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
 		'<plist version="1.0"><dict>' \
@@ -160,7 +165,7 @@ fi
 
 # Language / region: Turkish, Turkey, Istanbul time zone.
 gp="$pref/.GlobalPreferences.plist"
-if ! sudo test -e "$gp"; then
+if [ -z "$NO_LOCALE" ] && ! sudo test -e "$gp"; then
 	printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
 		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
 		'<plist version="1.0"><dict>' \
@@ -170,7 +175,7 @@ if ! sudo test -e "$gp"; then
 		'</dict></plist>' |
 		sudo install -m 0644 -o 501 -g 501 /dev/stdin "$gp"
 fi
-if sudo test -e "$work/root/private/var/db/timezone/zoneinfo/Europe/Istanbul"; then
+if [ -z "$NO_TZ" ] && sudo test -e "$work/root/private/var/db/timezone/zoneinfo/Europe/Istanbul"; then
 	sudo ln -sfn /private/var/db/timezone/zoneinfo/Europe/Istanbul "$work/root/private/var/db/timezone/localtime"
 fi
 
