@@ -1,0 +1,80 @@
+--- a/bsd/dev/tulip_usbd.c
++++ b/bsd/dev/tulip_usbd.c
+@@ -274,6 +274,9 @@ ud_sleep_ms(unsigned ms)
+ 	thread_block(THREAD_CONTINUE_NULL);
+ }
+ 
++/* TULIP 0471: transfer resource index of the live ep0 OUT/IN transfer (0 = none, else idx+1). */
++static uint32_t ud_rsc[2];
++
+ static int
+ ud_epcmd(unsigned ep, uint32_t cmd, uint32_t p0, uint32_t p1, uint32_t p2)
+ {
+@@ -285,6 +288,9 @@ ud_epcmd(unsigned ep, uint32_t cmd, uint32_t p0, uint32_t p1, uint32_t p2)
+ 		uint32_t v = dwc_rd(DEPCMD(ep));
+ 		if (!(v & DEPCMD_CMDACT)) {
+ 			uint32_t status = (v >> 12) & 0xf;
++			if (ep < 2 && (cmd & 0xf) == DEPCMD_STARTTRANSFER && !status) {
++				ud_rsc[ep] = ((v >> 16) & 0x7f) + 1;
++			}
+ 			if (status) {
+ 				printf("TULIP USB: ep%u cmd 0x%x status %u\n", ep, cmd & 0xf, status);
+ 				return -1;
+@@ -297,6 +303,24 @@ ud_epcmd(unsigned ep, uint32_t cmd, uint32_t p0, uint32_t p1, uint32_t p2)
+ 	return -1;
+ }
+ 
++/*
++ * TULIP 0471: ENDTRANSFER (cmd 8, ForceRM) for the ep0 transfers still owned by the controller. A bus reset
++ * leaves the SETUP TRB started at boot active, and STARTTRANSFER on an endpoint with a live transfer fails
++ * with status 1 -- which is why Windows' first GET_DESCRIPTOR never got an answer.
++ */
++static void
++ud_end_ep0(void)
++{
++	for (unsigned ep = 0; ep < 2; ep++) {
++		if (ud_rsc[ep]) {
++			uint32_t idx = ud_rsc[ep] - 1;
++			ud_rsc[ep] = 0;
++			(void)ud_epcmd(ep, 8 | (1u << 11) | (idx << 16), 0, 0, 0);
++		}
++	}
++	delay(500);
++}
++
+ /* One TRB (at DMA offset trb) on physical endpoint ep. */
+ static void
+ ud_start_trb(unsigned ep, uint32_t trb, uint32_t buf, uint32_t len, uint32_t ctl)
+@@ -741,6 +765,7 @@ ud_conn_done(const char *why)
+ {
+ 	uint32_t speed = dwc_rd(DSTS) & 7;
+ 
++	ud_end_ep0();
+ 	ud_epcmd(0, DEPCMD_SETEPCONFIG, (0u << 1) | (64u << 3) | (2u << 30),
+ 	    (1u << 8) | (1u << 10) | (0u << 25), 0);
+ 	ud_epcmd(1, DEPCMD_SETEPCONFIG, (0u << 1) | (64u << 3) | (2u << 30),
+@@ -758,6 +783,7 @@ ud_event(uint32_t ev)
+ 		uint32_t type = (ev >> 8) & 0xf;
+ 		if (type == 1) {        /* USB reset */
+ 			dwc_wr(DCFG, dwc_rd(DCFG) & ~(0x7fu << 3));
++			ud_end_ep0();
+ 			ud_rst_ms = ud_ms();
+ 			ud_conn = 0;
+ 			printf("TULIP USB: bus reset at %u ms\n", ud_rst_ms);
+@@ -796,6 +822,7 @@ ud_event(uint32_t ev)
+ 	 * with status "control status"; its completion re-arms SETUP.
+ 	 */
+ 	if (type == 1) {                /* XferComplete */
++		ud_rsc[ep] = 0;
+ 		switch (ud.state) {
+ 		case EP0_SETUP:
+ 			ud_sync(UD_SETUP, 8);
+@@ -943,7 +970,7 @@ ud_thread(void *arg __unused, wait_result_t wr __unused)
+ 		 * again after every re-attach. 52 (0x34) = FS transceiver with the D+ pull-up forced on, to see whether
+ 		 * the PHY's pull-up works when the controller's own UTMI request is bypassed.
+ 		 */
+-		if (ud_utmi >= 0 && (ticks == 1500 || ticks == 4500 || ticks == 8500 || ticks == 12500)) {
++		if (ud_utmi >= 0 && (ticks == 1500)) {
+ 			vm_offset_t ph = ml_io_map(QUSB2_PA, QUSB2_SIZE);
+ 
+ 			if (ph) {
