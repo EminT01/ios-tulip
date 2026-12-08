@@ -1,0 +1,61 @@
+--- a/bsd/dev/tulip_usbd.c
++++ b/bsd/dev/tulip_usbd.c
+@@ -829,6 +829,7 @@
+  * (if any) reacts to VBUS or to the host's D+/D- activity, which the DSTS-only log could not tell.
+  */
+ static uint32_t ud_watch_s, ud_watch_lines, ud_watch_init;
++static int ud_utmi = -1;     /* boot-arg tulipusbutmi, TULIP 0470 */
+ static uint32_t ud_wq[64], ud_wd[10];
+ static uint8_t ud_wp[0x200];
+ static vm_offset_t ud_wqs, ud_wph;
+@@ -872,6 +873,18 @@
+ 	if (!ud_watch_init) {
+ 		ud_watch_init = 1;
+ 		printf("TULIP USB: watch armed (%u s)\n", ud_watch_s);
++		/* TULIP 0470: the whole snapshot once, so the registers that never change are known too */
++		for (i = 0; i < 64; i += 8) {
++			printf("TULIP USB: snap QS+%02x: %08x %08x %08x %08x %08x %08x %08x %08x\n", 4 * i,
++			    ud_wq[i], ud_wq[i + 1], ud_wq[i + 2], ud_wq[i + 3], ud_wq[i + 4], ud_wq[i + 5], ud_wq[i + 6], ud_wq[i + 7]);
++		}
++		for (i = 0; i < 0x200; i += 0x40) {
++			printf("TULIP USB: snap PHY+%03x:", i);
++			for (uint32_t c = 0; c < 0x40; c += 4) {
++				printf(" %02x", ud_wp[i + c]);
++			}
++			printf("\n");
++		}
+ 	}
+ }
+ 
+@@ -924,6 +937,23 @@
+ 		if (ud_watch_s && (ticks % 250) == 0 && ticks / 1000 <= ud_watch_s) {
+ 			ud_watch_step();
+ 		}
++		/*
++		 * TULIP 0470: tulipusbutmi=N writes N into QUSB2 PORT_UTMI_CTRL1 (PHY+0xc0; downstream phy-msm-qusb.c:
++		 * SUSPEND_N bit 5, TERM_SELECT bit 4, XCVR_SELECT bits 3:2, OP_MODE bits 1:0) 1.5 s after start and
++		 * again after every re-attach. 52 (0x34) = FS transceiver with the D+ pull-up forced on, to see whether
++		 * the PHY's pull-up works when the controller's own UTMI request is bypassed.
++		 */
++		if (ud_utmi >= 0 && (ticks == 1500 || ticks == 4500 || ticks == 8500 || ticks == 12500)) {
++			vm_offset_t ph = ml_io_map(QUSB2_PA, QUSB2_SIZE);
++
++			if (ph) {
++				printf("TULIP USB: UTMI_CTRL1 %02x CTRL2 %02x -> %02x\n", *(volatile uint8_t *)(ph + 0xc0),
++				    *(volatile uint8_t *)(ph + 0xc4), ud_utmi & 0xff);
++				*(volatile uint8_t *)(ph + 0xc0) = (uint8_t)ud_utmi;
++				__asm__ volatile ("dsb sy" ::: "memory");
++				printf("TULIP USB: UTMI_CTRL1 now %02x\n", *(volatile uint8_t *)(ph + 0xc0));
++			}
++		}
+ 		if ((ticks % 30000) == 0) {
+ 			printf("TULIP USB: ue0 rx %llu tx %llu frames\n", ud.rx_frames, ud.tx_frames);
+ 		}
+@@ -1607,6 +1637,7 @@
+ 	thread_t thread;
+ 
+ 	PE_parse_boot_argn("tulipusbwatch", &ud_watch_s, sizeof(ud_watch_s));
++	PE_parse_boot_argn("tulipusbutmi", &ud_utmi, sizeof(ud_utmi));
+ 	ud.dwc = dwc;
+ 	if (kmem_alloc_contig(kernel_map, &ud.dma, UD_SIZE, PAGE_MASK, 0, 0,
+ 	    KMA_DATA | KMA_ZERO | KMA_PERMANENT, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
