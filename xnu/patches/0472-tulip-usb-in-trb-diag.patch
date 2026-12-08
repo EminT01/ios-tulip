@@ -1,0 +1,17 @@
+--- a/bsd/dev/tulip_usbd.c
++++ b/bsd/dev/tulip_usbd.c
+@@ -514,6 +514,14 @@ ud_setup(void)
+ 			n = length;
+ 		}
+ 		ud_start(1, UD_DATA, n, TRBCTL_DATA);
++		/* TULIP 0472: did the controller take the IN data TRB? (HWO cleared / size consumed) */
++		ud_sleep_ms(30);
++		ud_sync(UD_TRB_IN, 16);
++		{
++			volatile uint32_t *t = (volatile uint32_t *)(ud.dma + UD_TRB_IN);
++			printf("TULIP USB: IN trb sz %08x ctl %08x DEPCMD1 %08x DSTS %08x GEVNTCNT %u\n",
++			    t[2], t[3], dwc_rd(DEPCMD(1)), dwc_rd(DSTS), dwc_rd(GEVNTCOUNT) & 0xffff);
++		}
+ 	} else {
+ 		ud_start(0, UD_DATA, 64, TRBCTL_DATA);  /* OUT data is not used here */
+ 	}
