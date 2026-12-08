@@ -1,0 +1,55 @@
+--- a/bsd/dev/vince_adreno.c
++++ b/bsd/dev/vince_adreno.c
+@@ -1201,10 +1201,25 @@
+ static uint8_t tulip_gpu_buf[256u * 1024u] __attribute__((aligned(4096)));
+ static uint32_t t_gpu_mem_pa = 0;
+ 
++/* Qualcomm EL2 hyp crashes on str wzr (r31) to SMMU; force GPR via "r" constraint */
++static inline void
++smmu_w32(vm_offset_t base, uint32_t off, uint32_t val)
++{
++	volatile uint32_t *p = (volatile uint32_t *)(base + off);
++	__asm__ volatile("str %w0, [%1]" :: "r"(val), "r"(p) : "memory");
++}
++
+ static bool
+ tulip_gpu_step7(void)
+ {
+-	return step7_hw_init();
++	if (!step7_hw_init()) {
++		return false;
++	}
++	/* Adreno 509 (a5xx_gpu.c) overrides over A506 */
++	gw(0x302au, 0x9u); /* A5XX_VBIF_GATE_OFF_WRREQ_EN */
++	gw(A5_PC_DBG_ECO_CNTL, (0x200u << 11) | (0x200u << 22));
++	gw(A5_UCHE_GMEM_RANGE_MAX_LO, 0x00100000u + (256u + 16u) * 1024u - 1u);
++	return true;
+ }
+ 
+ static bool
+@@ -1263,14 +1278,18 @@
+ 			uint32_t nsmr = idr0 & 0xffu;
+ 			uint32_t s;
+ 
+-			/* Exact 0461 SMMU state (known clean & boots iOS) */
+-			reg_write(smmu, 0x0u, (scr0 & ~(1u << 2)) | 1u);
+-			for (s = 0; s < nsmr && s < 32u; s++) {
+-				reg_write(smmu, 0x0c00u + s * 4u, (1u << 16));
+-			}
++			/* Bypass SMMU via CB0 (SCTLR=0) using smmu_w32 (no WZR/r31!) */
++			smmu_w32(smmu, 0x0u, (scr0 & ~((1u << 10) | (1u << 2))) | 1u);
++			smmu_w32(smmu, 0x1000u, (1u << 16)); /* GR1 CBAR0: S1_TRANS_S2_BYPASS */
++			smmu_w32(smmu, 0x8000u, 0u); /* CB0_SCTLR: MMU disabled (no WZR!) */
++			smmu_w32(smmu, 0x8058u, 0xffffffffu); /* clear CB0_FSR */
++			smmu_w32(smmu, 0x0800u, (1u << 31) | (0x7fffu << 16)); /* SMR0: match all SIDs */
++			smmu_w32(smmu, 0x0c00u, 0u); /* S2CR0: TRANS -> CB0 (no WZR!) */
++			(void)s; (void)nsmr;
+ 			__asm__ volatile("dsb sy" ::: "memory");
+-			printf("TULIP GPU: step 8b: SMMU sCR0 %#x -> %#x (nsmr=%u)\n",
+-			    scr0, reg_read(smmu, 0x0u), nsmr);
++			printf("TULIP GPU: step 8b: sCR0 %#x->%#x SMR0=%#x S2CR0=%#x CBAR0=%#x SCTLR=%#x\n",
++			    scr0, reg_read(smmu, 0x0u), reg_read(smmu, 0x0800u),
++			    reg_read(smmu, 0x0c00u), reg_read(smmu, 0x1000u), reg_read(smmu, 0x8000u));
+ 		}
+ 	}
+ 	printf("TULIP GPU: step 8b: releasing ME\n");
