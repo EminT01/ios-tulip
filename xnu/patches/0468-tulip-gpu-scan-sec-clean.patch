@@ -1,0 +1,36 @@
+--- a/bsd/dev/vince_adreno.c
++++ b/bsd/dev/vince_adreno.c
+@@ -1276,15 +1276,26 @@
+ 
+ 			(void)gr1; (void)cb0; (void)cbar0; (void)cbar1; (void)sctlr0; (void)sctlr1;
+ 			(void)id1; (void)id2; (void)nsmr;
+-			/* No scan_sec, no GR1/CB0 access: only test SMR0 + S2CR0=0 */
+-			(void)s;
+-			/* Keep GFIE=0 (bit 2), try USFCFG=0 & CLIENTPD=1, and test SMR0/S2CR0=0 (no GR1/CB0 access) */
++			uint32_t hits = 0;
++
++			/* Safe scan_sec(0..31) WITHOUT writing SMR0 or touching GR1/CB0 */
++			for (s = 0; s < 32u; s++) {
++				uint64_t ans = 0;
++				int32_t r = vince_scm_invoke("scan_sec", 0xc2000c02ULL, 2ULL, s, 0ULL, 0ULL, &ans);
++				if (r == 0 || (r != -2 && ans != 0xfffffffffffffffcULL)) {
++					hits++;
++					printf("TULIP GPU: step 8b: restore_sec_cfg(%u) -> ret=%d ans=%#llx\n",
++					    s, r, (unsigned long long)ans);
++				}
++			}
++			/* Keep GFIE=0 (bit 2) and try USFCFG=0 & CLIENTPD=1 */
+ 			reg_write(smmu, 0x0u, (scr0 & ~((1u << 10) | (1u << 2))) | 1u);
+-			reg_write(smmu, 0x0800u, (1u << 31) | (0x7fffu << 16));
+-			reg_write(smmu, 0x0c00u, 0u);
++			for (s = 0; s < nsmr && s < 32u; s++) {
++				reg_write(smmu, 0x0c00u + s * 4u, (1u << 16));
++			}
+ 			__asm__ volatile("dsb sy" ::: "memory");
+-			printf("TULIP GPU: step 8b: sCR0 %#x->%#x SMR0=%#x S2CR0=%#x\n",
+-			    scr0, reg_read(smmu, 0x0u), reg_read(smmu, 0x0800u), reg_read(smmu, 0x0c00u));
++			printf("TULIP GPU: step 8b: scan_sec hits=%u sCR0 %#x->%#x S2CR0=%#x\n",
++			    hits, scr0, reg_read(smmu, 0x0u), reg_read(smmu, 0x0c00u));
+ 		}
+ 	}
+ 	printf("TULIP GPU: step 8b: releasing ME\n");
