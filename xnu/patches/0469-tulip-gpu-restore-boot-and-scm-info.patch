@@ -1,0 +1,40 @@
+--- a/bsd/dev/vince_adreno.c
++++ b/bsd/dev/vince_adreno.c
+@@ -1276,26 +1276,21 @@
+ 
+ 			(void)gr1; (void)cb0; (void)cbar0; (void)cbar1; (void)sctlr0; (void)sctlr1;
+ 			(void)id1; (void)id2; (void)nsmr;
+-			uint32_t hits = 0;
+-
+-			/* Safe scan_sec(0..31) WITHOUT writing SMR0 or touching GR1/CB0 */
+-			for (s = 0; s < 32u; s++) {
+-				uint64_t ans = 0;
+-				int32_t r = vince_scm_invoke("scan_sec", 0xc2000c02ULL, 2ULL, s, 0ULL, 0ULL, &ans);
+-				if (r == 0 || (r != -2 && ans != 0xfffffffffffffffcULL)) {
+-					hits++;
+-					printf("TULIP GPU: step 8b: restore_sec_cfg(%u) -> ret=%d ans=%#llx\n",
+-					    s, r, (unsigned long long)ans);
+-				}
+-			}
+-			/* Keep GFIE=0 (bit 2) and try USFCFG=0 & CLIENTPD=1 */
+-			reg_write(smmu, 0x0u, (scr0 & ~((1u << 10) | (1u << 2))) | 1u);
++			/* Restore clean 0461 SMMU state (GFIE=0) + check read-only SCM capabilities */
++			uint64_t a_rst = 0, a_asgn = 0, a_pas = 0;
++			int32_t r_rst = vince_scm_invoke("info_rst", 0xc2000601ULL, 1ULL, 0x02000c02ULL, 0ULL, 0ULL, &a_rst);
++			int32_t r_asgn = vince_scm_invoke("info_asgn", 0xc2000601ULL, 1ULL, 0x02000c16ULL, 0ULL, 0ULL, &a_asgn);
++			int32_t r_pas = vince_scm_invoke("info_pas", 0xc2000601ULL, 1ULL, 0x02000201ULL, 0ULL, 0ULL, &a_pas);
++			reg_write(smmu, 0x0u, (scr0 & ~(1u << 2)) | 1u);
+ 			for (s = 0; s < nsmr && s < 32u; s++) {
+ 				reg_write(smmu, 0x0c00u + s * 4u, (1u << 16));
+ 			}
+ 			__asm__ volatile("dsb sy" ::: "memory");
+-			printf("TULIP GPU: step 8b: scan_sec hits=%u sCR0 %#x->%#x S2CR0=%#x\n",
+-			    hits, scr0, reg_read(smmu, 0x0u), reg_read(smmu, 0x0c00u));
++			printf("TULIP GPU: step 8b: SCM avail rst=%d/%#llx asgn=%d/%#llx pas=%d/%#llx sCR0=%#x\n",
++			    r_rst, (unsigned long long)a_rst,
++			    r_asgn, (unsigned long long)a_asgn,
++			    r_pas, (unsigned long long)a_pas,
++			    reg_read(smmu, 0x0u));
+ 		}
+ 	}
+ 	printf("TULIP GPU: step 8b: releasing ME\n");
