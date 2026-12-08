@@ -1,0 +1,49 @@
+--- a/bsd/dev/vince_adreno.c
++++ b/bsd/dev/vince_adreno.c
+@@ -1204,11 +1204,7 @@
+ static bool
+ tulip_gpu_step7(void)
+ {
+-	if (!step7_hw_init()) {
+-		return false;
+-	}
+-	gw(0x302au, 0x9u); /* A5XX_VBIF_GATE_OFF_WRREQ_EN (a540_vbif / a509) */
+-	return true;
++	return step7_hw_init();
+ }
+ 
+ static bool
+@@ -1267,30 +1263,14 @@
+ 			uint32_t nsmr = idr0 & 0xffu;
+ 			uint32_t s;
+ 
+-			uint32_t id1 = reg_read(smmu, 0x24u);
+-			uint32_t id2 = reg_read(smmu, 0x28u);
+-
+-			vm_offset_t gr1 = smmu + 0x1000u;
+-			vm_offset_t cb0 = smmu + 0x8000u;
+-			uint32_t cbar0, cbar1, sctlr0, sctlr1;
+-
+-			(void)gr1; (void)cb0; (void)cbar0; (void)cbar1; (void)sctlr0; (void)sctlr1;
+-			(void)id1; (void)id2; (void)nsmr;
+-			/* Restore clean 0461 SMMU state (GFIE=0) + check read-only SCM capabilities */
+-			uint64_t a_rst = 0, a_asgn = 0, a_pas = 0;
+-			int32_t r_rst = vince_scm_invoke("info_rst", 0xc2000601ULL, 1ULL, 0x02000c02ULL, 0ULL, 0ULL, &a_rst);
+-			int32_t r_asgn = vince_scm_invoke("info_asgn", 0xc2000601ULL, 1ULL, 0x02000c16ULL, 0ULL, 0ULL, &a_asgn);
+-			int32_t r_pas = vince_scm_invoke("info_pas", 0xc2000601ULL, 1ULL, 0x02000201ULL, 0ULL, 0ULL, &a_pas);
++			/* Exact 0461 SMMU state (known clean & boots iOS) */
+ 			reg_write(smmu, 0x0u, (scr0 & ~(1u << 2)) | 1u);
+ 			for (s = 0; s < nsmr && s < 32u; s++) {
+ 				reg_write(smmu, 0x0c00u + s * 4u, (1u << 16));
+ 			}
+ 			__asm__ volatile("dsb sy" ::: "memory");
+-			printf("TULIP GPU: step 8b: SCM avail rst=%d/%#llx asgn=%d/%#llx pas=%d/%#llx sCR0=%#x\n",
+-			    r_rst, (unsigned long long)a_rst,
+-			    r_asgn, (unsigned long long)a_asgn,
+-			    r_pas, (unsigned long long)a_pas,
+-			    reg_read(smmu, 0x0u));
++			printf("TULIP GPU: step 8b: SMMU sCR0 %#x -> %#x (nsmr=%u)\n",
++			    scr0, reg_read(smmu, 0x0u), nsmr);
+ 		}
+ 	}
+ 	printf("TULIP GPU: step 8b: releasing ME\n");
