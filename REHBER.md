@@ -23,6 +23,18 @@ Ne yapar, sırayla:
 
 Telefon **fastboot** modunda olmalı (ses kısma + güç).
 
+### Çıktı örneği
+
+```
+READY: /home/emint/tulip-wide-w750-2341.img
+WIN:   C:\Users\emint\tulip.img
+Flash: C:\platform-tools\fastboot.exe flash boot C:\Users\emint\tulip.img
+       C:\platform-tools\fastboot.exe reboot
+```
+
+`Flash:` satırını **kopyala-yapıştır** — cmd veya PowerShell'de doğrudan çalışır
+(WSL yolu değil, Windows yolu yazar).
+
 Yalnızca üretmek için (`FLASH=1` olmadan):
 
 ```bash
@@ -115,6 +127,8 @@ C:\platform-tools\fastboot.exe flash boot C:\Users\emint\tulip.img
 C:\platform-tools\fastboot.exe reboot
 ```
 
+> `mkboot.sh` çıktısındaki `Flash:` satırı bu komuttur; kopyala-yapıştır yeter.
+
 **B. Fastboot bozulduysa (`AdbWriteEndpointSync failed`) — recovery + dd:**
 ```powershell
 C:\platform-tools\adb.exe push C:\Users\emint\tulip.img /tmp/boot.img
@@ -157,7 +171,7 @@ Yararlı satırlar:
 |---|---|
 | Kırmızı bar geri geldi | iPhone 8 dışı payload kullanılmış; `NAME` argümanını boş bırak |
 | Dokunmatik çalışmıyor | `touchcpu`/`touchspin` verilmiş olabilir; ikisini de kaldır |
-| Ekran 75 px aşağıda | `tulipfb_top` değeri kaçmış; varsayılan 88 |
+| Ekran köşede küçük / yarım | `tulipfb_w=750 tulipfb_h=1334` eksik (eski `mkboot.sh`); `git pull` yap |
 | `no DESKTOP-XXXX.payload in the zip` | Eski `mkboot.sh`; `git pull` yap |
 | `adb offline` | USB çıkar-tak, ya da telefon açıkken USB takma (recovery açıldıktan sonra tak) |
 | Boot etmiyor, fastboot'a düşüyor | Önceki imajı geri yaz: `FLASH=1 bash tools/mk.sh` |
