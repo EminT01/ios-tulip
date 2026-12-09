@@ -20,7 +20,7 @@
 set -e
 ZIP="$1"; MODE="$2"; NAME=${NAME:-tulip-wide-w750}
 REPO=${REPO:-$HOME/ios-tulip}; STOCK=${STOCK:-$HOME/boot.img}
-W=$(mktemp -d); unzip -q "$ZIP" -d "$W"
+W=$(mktemp -d "${TMPDIR:-$HOME/work/tmp}/mkb.XXXXXX"); unzip -q "$ZIP" -d "$W"
 # A NAME leaked from the Windows environment (COMPUTERNAME) must not pick the payload.
 if [ ! -f "$W/$NAME.payload" ]; then
 	echo "name '$NAME' is not a payload in this zip; using tulip-wide-w750 (iPhone 8)"

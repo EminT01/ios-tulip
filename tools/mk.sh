@@ -22,8 +22,14 @@ FASTBOOT=${FASTBOOT:-/mnt/c/platform-tools/fastboot.exe}
 ARGS=()
 for a in "$@"; do
 	case "$a" in
-		*=*) export "${a?}" ;;
-		*)   ARGS+=("$a") ;;
+		# Only a single word like FLASH=1 counts as an environment variable. A value with
+		# spaces is a boot-arg string for the kernel and must stay positional.
+		[A-Za-z_][A-Za-z0-9_]*=*)
+			case "${a#*=}" in
+				*" "*) ARGS+=("$a") ;;
+				*)     export "${a?}" ;;
+			esac ;;
+		*) ARGS+=("$a") ;;
 	esac
 done
 set -- "${ARGS[@]:-}"
@@ -35,7 +41,7 @@ if [ "$BRANCH" = "main" ]; then TAG=latest; else TAG="latest-$BRANCH"; fi
 
 git -C "$REPO" pull -q --ff-only 2>/dev/null || echo "(git pull atlandi)"
 
-Z=$(mktemp -d)/tulip-payload.zip
+Z=$(mktemp -d "${TMPDIR:-$HOME/work/tmp}/mk.XXXXXX")/tulip-payload.zip
 URL="https://github.com/EminT01/ios-tulip/releases/download/$TAG/tulip-payload.zip"
 echo "indiriliyor: $TAG"
 if ! curl -fL --retry 3 -o "$Z" "$URL"; then
