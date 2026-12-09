@@ -1,6 +1,6 @@
 --- a/bsd/dev/vince_adreno.c
 +++ b/bsd/dev/vince_adreno.c
-@@ -1278,18 +1278,27 @@
+@@ -1278,18 +1278,28 @@
  			uint32_t nsmr = idr0 & 0xffu;
  			uint32_t s;
  
