@@ -151,9 +151,31 @@ C:\platform-tools\adb.exe reboot
 
 Log sadece `sweetlog=1` verildiğinde yazılır → SYSTEM bölümü (`mmcblk0p61`), 4 MiB ring.
 
+### Tek komut: log'u Windows'a indir
+
+Telefon **recovery**'de (OrangeFox), kablo takılı. WSL'de:
+
 ```bash
-adb.exe -s 55d1d6d0 exec-out "dd if=/dev/block/mmcblk0p61 bs=4096 count=1025 2>/dev/null" > sys.bin
-strings -a sys.bin | grep -E "TULIP|panic"
+LOGWIN=/mnt/c/Users/emint/log.txt
+adb.exe -s 55d1d6d0 exec-out "dd if=/dev/block/mmcblk0p61 bs=4096 count=1025 2>/dev/null" \
+  | strings -a > "$LOGWIN"
+echo "$LOGWIN"
+```
+
+`C:\Users\emint\log.txt` oluşur — Notepad'de açabilirsin.
+
+### Sadece dokunma / ekran / USB satırları
+
+```bash
+adb.exe -s 55d1d6d0 exec-out "dd if=/dev/block/mmcblk0p61 bs=4096 count=1025 2>/dev/null" \
+  | strings -a | grep -E "TULIP|panic" > /mnt/c/Users/emint/log-tulip.txt
+```
+
+### Hazır script (repoda)
+
+```bash
+bash ~/ios-tulip/tools/log-pull.sh          # -> C:\Users\emint\log.txt + log-tulip.txt
+bash ~/ios-tulip/tools/log-pull.sh 55d1d6d0 # seri numarası vererek
 ```
 
 Yararlı satırlar:
@@ -162,6 +184,7 @@ Yararlı satırlar:
 - `TULIP FB TIME: ticks N shown M -> F fps` → gerçek ekran FPS
 - `TULIP USB: ...` → USB durumu
 - `TULIP NVT: i2c half bit X us, Y slots per poll` → dokunma ayarları
+- `panic` / `TULIP PANIC` → çökme varsa
 
 ---
 
