@@ -72,6 +72,27 @@ RAM 2518 MiB (wide). 8 çekirdek. Rootfs `userdata` üzerinde HFS+ (journaled). 
    yeniden yazıldıktan sonra kontrol et).
 7. **İnternet yok**: Wi-Fi uygun değil (tulip için sürücü yok); USB ethernet yolu deneniyor.
 
+## Ekran kapatma ve parlaklık (`screen` dalı, 0466/0467/0472)
+
+- Arka ışık PM660L WLED bloğu: SPMI slave 25, ctrl `0xd800`, sink `0xd900`. Parlaklık 12 bit,
+  3 string, `BRT<n>_LSB/MSB` = sink `0x57/0x58 + 0x10*n`; modül `0xd846` bit 7; SYNC `0xd947`.
+- 0467 ekran kapatmada WLED'i söndürüyor ve `SetBrightness` (selector 73, 0..4095) ekliyor.
+- **Bulunan engel (0472):** `sweet_spmi_init()` yalnızca `SweetBattery::start()` içinden ve yalnızca
+  `sweetbattery != 0` iken çağrılıyor. Çalışan profil `sweetbattery=0` ile açıldığı için SPMI hattı hiç
+  hazır olmuyor ve 0466 dökümü ile 0467 yazmaları sessizce `-1` dönüyor. 0472 hattı ilk kullanımda
+  (user client thread'i, boot thread'i değil) bir kez açıyor; pil sürücüsüne dokunmuyor.
+- 0472 ayrıca SYNC'i mainline qcom-wled gibi yapıyor (önce `0x07`, sonra `0x00`; 0467 yalnızca `0x00`
+  yazıyordu) ve her yazmadan sonra BRT0'ı okuyup logluyor.
+- Test: açılışta güç tuşuyla ekranı kapat/aç. Logda şunlar aranır: `TULIP WLED: SPMI lane brought up on
+  demand, rc=0`, `TULIP WLED` register dökümü (`BRT0_LSB`, `MODULE_EN`), `TULIP FB: backlight off, level
+  rc=0 module rc=0`, `TULIP WLED: level N written, string 0 reads back N`. `sweetlog=1` ile SYSTEM
+  bölümünden okunur.
+- Yapılmadı: panelin kendisini uyutmak (DCS 0x28/0x10 için DSI komut yolu çekirdekte yok).
+- Bilinmeyen: iOS parlaklık kaydırıcısı hangi IOMobileFramebuffer yoluyla gelir; selector 73'ü yalnızca
+  özel userland çağırır. Cihazda doğrulanmadı.
+- Derleme: `gh workflow run xnu-tulip.yml -R EminT01/ios-tulip --ref screen` (yayın `latest` yalnızca
+  `main` için güncellenir).
+
 ## USB (0432-0436), en son iş
 
 - DWC3 3.00a `0x0a800000`, QSCRATCH `0x0a8f8800`, QUSB2 PHY `0x0c012000` (msm8996 yerleşimi:

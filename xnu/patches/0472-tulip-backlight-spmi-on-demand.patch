@@ -1,0 +1,162 @@
+TULIP 0472: backlight and screen-off: bring the SPMI lane up on demand, latch for real
+
+0466/0467 put the WLED path in, but on the working profile it cannot run:
+sweet_spmi_init() is only called from SweetBattery::start(), and only when
+sweetbattery != 0 (0413: fReal = real != 0 && sweet_spmi_init() == 0). The
+profile boots with sweetbattery=0 because the first battery poll froze the boot
+thread (0421/0426), so sp_ready never became true and every sweet_spmi_read()
+and sweet_spmi_write() from the backlight code returned -1: no TULIP WLED dump
+line, no brightness, no dark panel on screen-off, and nothing in the log saying
+why.
+
+  * sweet_spmi_ensure(): one-time sweet_spmi_init() on first use, from the user
+    client thread that handles RequestPowerChange / SetBrightness. That is long
+    after boot, where the 0421 deadlock (ml_io_map() on the boot thread inside
+    finishStart) does not apply. sweetbattery=0 stays exactly as it is for the
+    battery driver, and nothing changes on the boot thread.
+
+  * SYNC: the mainline qcom-wled driver latches the shadowed brightness
+    registers by writing the all-strings mask to sink SYNC (0x47) and then
+    clearing it. 0467 only wrote the clear. It now writes 0x07, then 0x00.
+
+  * After every level write the string 0 registers are read back and logged
+    ("TULIP WLED: level N written, string 0 reads back M"), and the screen
+    off/on path logs the return code of each step, so one boot says whether the
+    SPMI writes landed.
+
+  * Screen off with no level ever set: the level the bootloader left in BRT0 is
+    read first and remembered, so "on" restores it instead of the 50% guess.
+
+Not done here: putting the panel itself to sleep (DCS 0x28/0x10 needs a DSI
+command path that does not exist in the kernel). Untested on the device.
+
+--- a/bsd/dev/sweet_spmi.c
++++ b/bsd/dev/sweet_spmi.c
+@@ -56,4 +56,35 @@
+ 	IOLockUnlock(sp_lock);
+ 	return -1;
+ }
++
++/*
++ * TULIP 0472: bring the lane up on demand.
++ *
++ * sweet_spmi_init() is only called from SweetBattery::start(), and only when
++ * sweetbattery != 0 (0413: fReal = real != 0 && sweet_spmi_init() == 0). The
++ * working profile boots with sweetbattery=0 because the first battery poll
++ * froze the boot thread (0421/0426), so sp_ready stayed false and every WLED
++ * read and write from 0466/0467 returned -1. The backlight callers run on a
++ * user client thread long after boot, where the one-time init is safe (the
++ * 0421 deadlock was ml_io_map() on the boot thread).
++ *
++ * One attempt only; a second caller that loses the race gets -1 and succeeds
++ * on its next call.
++ */
++int
++sweet_spmi_ensure(void)
++{
++	static volatile int tried;
++	int rc;
++
++	if (sp_ready) {
++		return 0;
++	}
++	if (!__sync_bool_compare_and_swap(&tried, 0, 1)) {
++		return -1;
++	}
++	rc = sweet_spmi_init();
++	printf("TULIP WLED: SPMI lane brought up on demand, rc=%d\n", rc);
++	return rc;
++}
+ #endif /* ARM64_BOARD_CONFIG_SWEET || ARM64_BOARD_CONFIG_VINCE */
+--- a/bsd/dev/sweet_spmi.h
++++ b/bsd/dev/sweet_spmi.h
+@@ -4,6 +4,8 @@
+ void sweet_spmi_wled_dump(void);
+ /* TULIP 0467: one byte into the WLED block; 0 success. */
+ int sweet_spmi_write(unsigned sid, unsigned addr, uint8_t value);
++/* TULIP 0472: one-time lane init on first use; 0 once the lane is ready. */
++int sweet_spmi_ensure(void);
+ #ifdef __cplusplus
+ }
+ #endif
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -20,11 +20,29 @@
+ 
+ extern "C" int sweet_spmi_write(unsigned sid, unsigned addr, uint8_t value);
+ extern "C" int sweet_spmi_read(unsigned sid, unsigned addr, uint8_t *out);
++/* TULIP 0472: brings the SPMI lane up on first use (sweetbattery=0 never does). */
++extern "C" int sweet_spmi_ensure(void);
++
++/* TULIP 0472: string 0's 12-bit level straight from the hardware, or -1. */
++static int
++sweet_wled_get_level(void)
++{
++	uint8_t lo = 0, hi = 0;
++	if (sweet_spmi_ensure() != 0 ||
++	    sweet_spmi_read(SWEET_WLED_SID, 0xd957u, &lo) != 0 ||
++	    sweet_spmi_read(SWEET_WLED_SID, 0xd958u, &hi) != 0) {
++		return -1;
++	}
++	return (int)(((uint32_t)(hi & 0x0fu) << 8) | lo);
++}
+ 
+ /* Write one 12-bit level to all three strings, then sync. */
+ static int
+ sweet_wled_set_level(uint32_t level)
+ {
++	if (sweet_spmi_ensure() != 0) {
++		return -1;
++	}
+ 	if (level > SWEET_WLED_MAX) {
+ 		level = SWEET_WLED_MAX;
+ 	}
+@@ -41,8 +59,15 @@
+ 			return -1;
+ 		}
+ 	}
+-	/* SYNC toggle latches the shadowed brightness registers. */
++	/*
++	 * TULIP 0472: SYNC toggle latches the shadowed brightness registers. The
++	 * mainline qcom-wled driver writes the all-strings mask (three strings:
++	 * 0x07) to sink SYNC (0x47) and then clears it; 0467 only did the clear.
++	 */
++	(void)sweet_spmi_write(SWEET_WLED_SID, 0xd947u, 0x07u);
+ 	(void)sweet_spmi_write(SWEET_WLED_SID, 0xd947u, 0x00u);
++	IOLog("TULIP WLED: level %u written, string 0 reads back %d\n",
++	    level, sweet_wled_get_level());
+ 	return 0;
+ }
+ 
+@@ -97,12 +122,27 @@
+ 			 */
+ 			if (off != wasOff) {
+ 				if (off) {
+-					sweet_wled_set_level(0);
+-					sweet_wled_module(false);
++					/*
++					 * TULIP 0472: if nobody ever set a level, remember the one
++					 * the bootloader left so "on" brings that back, not a guess.
++					 */
++					if (stored == 0) {
++						int cur = sweet_wled_get_level();
++						if (cur > 0) {
++							IOLockLock(fFB->fLock);
++							fFB->fBrightness = (uint32_t)cur;
++							IOLockUnlock(fFB->fLock);
++						}
++					}
++					int rl = sweet_wled_set_level(0);
++					int rm = sweet_wled_module(false);
++					IOLog("TULIP FB: backlight off, level rc=%d module rc=%d\n", rl, rm);
+ 				} else {
+ 					uint32_t restore = stored ? stored : SWEET_WLED_MAX / 2u;
+-					sweet_wled_set_level(restore);
+-					sweet_wled_module(true);
++					int rl = sweet_wled_set_level(restore);
++					int rm = sweet_wled_module(true);
++					IOLog("TULIP FB: backlight on %u/%u, level rc=%d module rc=%d\n",
++					    restore, SWEET_WLED_MAX, rl, rm);
+ 				}
+ 			}
+ 			IOLog("TULIP FB: display %s\n", off ? "off" : "on");
