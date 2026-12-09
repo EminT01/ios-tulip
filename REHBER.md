@@ -203,15 +203,155 @@ Yararlı satırlar:
 
 ---
 
-## 8. Sık kullanılan komutlar
+## 8. Sorun giderme — ayrıntılı (gerçekten yaşananlar)
+
+Bu bölümdeki her satır bu projede **bizzat** karşılaşılmış bir sorun ve çözümüdür.
+
+### 9.1 USB / ADB ile ilgili (en sık)
+
+| Belirti | Sebep | Çözüm |
+|---|---|---|
+| `adb devices` boş, ama PnP'de cihaz var | iOS'un USB sürücüsü bozuk bir durum bırakıyor | Telefonu **kapat** → USB'yi **çıkar** → OrangeFox aç → **açıldıktan sonra** USB'yi tak |
+| `adb offline` | Aynı sebep; endpoint yanıt vermiyor | USB çıkar-tak, `adb kill-server` + 5 s bekle |
+| `AdbWriteEndpointSync failed (121/31)` | fastboot oturumu takıldı | `fastboot reboot-bootloader`, 15–20 s bekle, tekrar dene; 2–3 denemede bir geçer |
+| fastboot hiç cevap vermiyor (`< waiting for device >` ama PnP'de var) | bootloader hang | Güç 15 s → ses kısma + güç ile tekrar fastboot; USB başka porta |
+| `Bilinmeyen USB Aygıtı (VID_0000&PID_0002)` | iOS USB gadget yarım enumerate | **beklenen durum**; bu iOS açıkken normal, log/USB işi Gemini'nin tarafında |
+| Recovery'de `no such device` (mount) | OrangeFox'ta HFS+ sürücüsü yok | HFS+ imajı WSL'de mount et, recovery'de mount etmeye çalışma |
+
+**Altın kural:** USB'yi **recovery açıldıktan sonra** tak. iOS açıkken takılan kablo, sonraki
+bootloader/recovery oturumunu da bozuyor.
+
+### 9.2 Dokunmatik ile ilgili
+
+| Belirti | Sebep | Çözüm |
+|---|---|---|
+| Kısa dokunuş uzun basış sayılıyor | (çözüldü) yazılım I2C yavaştı | güncel kernel; `touchi2c=1 touchfingers=2` varsayılan |
+| Dokunmatik **arada sırada** hiç çalışmıyor | `touchcpu=N` → `thread_bind` + `thread_block` yarışı | **`touchcpu` kaldır** (varsayılan artık yok) |
+| Dokunmatik uçtu, ekran 50+ Hz | ekran Hz ↑ → dokunma Hz ↑ (≈2.6×) → 150 Hz donanım sınırı | `sweetfb_hz=60` (varsayılan) veya `30` |
+| Dokunma titrek, `failed` sayısı artıyor | `touchi2c` çok küçük | `touchi2c=2` veya `3` dene (varsayılan 1) |
+| 3+ parmak jesti çalışmıyor | `touchfingers=2` | `touchfingers=4` (okuma uzar, hız düşer) |
+
+### 9.3 Ekran ile ilgili
+
+| Belirti | Sebep | Çözüm |
+|---|---|---|
+| Görüntü **köşede küçük** | `tulipfb_w=750 tulipfb_h=1334` eksik → kernel 1125×2436 sanıyor | `git pull` (mkboot artık otomatik ekliyor) |
+| Kırmızı `rdar:45025538` bar | payload iPhone X (`D22AP`) | `NAME` verme; varsayılan `tulip-wide-w750` |
+| Ekran 88 px aşağıda/ortada | `tulipfb_top` | varsayılan **88**; `-N` yukarı kaydırır |
+| Ekranda log satırları akıyor | `tulipnvtlog=1` / `sweetfb_noconsole` yok | log arg verme; gerekiyorsa `sweetfb_noconsole=1` |
+| Ekran siyah, ama sistem çalışıyor | `sweetfb_noconsole` + konsol kapalı | konsol için `sweetfb_noconsole` kaldır; ekran için `vincefb_fill=1` kontrol et |
+| 60 Hz ayarı fark yaratmıyor | `fFlushTicks`: 31–59 arası değerler 60 gibi çalışır | beklenen; gerçek FPS'i `tulipfbtime=1` ile ölç |
+
+### 9.4 Kilit ekranı / Home
+
+| Belirti | Çözüm |
+|---|---|
+| "Ana ekran düğmesine bas" diyor | `home-button-type=1` (iPhone 8) → **ses kısma = Home** (`sweetvolhome=1`, otomatik) |
+| Ses kısma Home gibi çalışmıyor | `sweetvolhome=1` var mı bak |
+| Kilit ekranı jestle açılmıyor | iPhone 8 modunda jest yok; ses kısma kullan (`home-button-type=2` bar'ı geri getirir) |
+
+### 9.5 Log ile ilgili
+
+| Belirti | Sebep | Çözüm |
+|---|---|---|
+| `log.txt` boş / `TULIPLOG01` yok | imaj `sweetlog=1` olmadan boot edilmiş | `EXTRA="sweetlog=1"` ile üret |
+| `total 0, seq 0` okunuyor | boot sırasında flush tamamlanmadan recovery'ye geçilmiş | cihazı aç, **60 s bekle**, sonra recovery |
+| Log ring içeriği eski boot'tan | aynı sebep | bekleyip tekrar çek |
+| fastboot'tan log çekmek | mümkün değil | recovery + `adb` (`tools/log-pull.sh`) |
+
+---
+
+## 9. Öğrenilen dersler (teknik)
+
+### Yama / CI
+- **`diff -U0` asla kullanma.** Context'siz yama sadece satır numarasına bakar; CI'da satırlar
+  kayınca blok yanlış fonksiyona düşer ve **derlemede** patlar (0257'de oldu).
+- Her yeni yama, **kendinden önceki tüm yamalar uygulanmış** ağaçtan üretilmeli
+  (`-U3`, her iki yanda 3 sağlam çıpa satırı).
+- Doğrulama üçlüsü: `patch -p1 --forward --dry-run` → gerçek apply → `git apply --check`
+  (temiz ağaçta). Sonra `grep -n` + `sed -n` ile satırların **gerçekten doğru yerde** olduğunu gözle.
+- BSD katmanı bazı `kern/sched.h` sabitlerini göremez (`BASEPRI_*` → `MACH_KERNEL_PRIVATE`
+  arkasında). 0442 bu yüzden CI'da patladı: sabitler yerine literal kullan.
+- `git apply` `bsd/conf/files` gibi paylaşılan listelerde ağaçtan ağaca farklı → yeni `.c`
+  dosyasını `tulip_sdhci.c` içinden `#include` et.
+- **Push'tan önce `git branch --show-current` kontrol et.** Yerel checkout iki kez `gpu-test`'e
+  kaydı ve dokunmatik işi yanlış dala gitti.
+- Push + manuel dispatch iki koşu birbirini iptal edebilir → birini iptal et.
+- GitHub 502, kodla ilgisiz build hatası verebilir → yeniden çalıştır.
+
+### Performans / teşhis
+- **Ölçmeden optimize etme.** Dokunma sorununun "CPU" olduğu sanıldı; gerçek sebep yazılım
+  I2C'nin 50 µs yarım bit gecikmesiydi (65 bayt × 9 bit = ~90 ms).
+- 12 Hz → 65–129 Hz: `touchi2c=1` + `touchfingers=2` + `touchpoll=1000`. Okuma 791 µs.
+- `gapmax` / `over50` sayaçları poll thread'inin aç kalıp kalmadığını söyler.
+- Ekran Hz ↑ tek başına UI'yı hızlandırmaz: gerçek FPS `backboardd`'ın kare üretmesine bağlı
+  (`TULIP FB TIME: ticks N shown M`). Asıl kazanç **GPU**'da.
+
+### Log altyapısı
+- Konsol logu **SYSTEM** bölümünün başında (`mmcblk0p61`, `TULIPLOG01`, 4 KiB header + 4 MiB ring).
+  Eski `sweet-log-pull.sh` (userdata sonu okur) bu proje için **yanlış**.
+- `sweetlog=1` yoksa (0459) `tulip_log_append` hiç çalışmaz → ek yük yok.
+- `tulipnvtlog=1` olmadan `TULIP NVT` satırı basılmaz (0455/0456); 0458 printf'lerin konsolu
+  zorla açmasını engelledi.
+
+### BelWeb / araç tuzağı
+- PowerShell `"..."` içindeki `$`, `$(...)`, `|`, `\\\"`, `'...;...'` yutulur → **script dosyası yaz**,
+  `wsl -d Ubuntu -e bash /mnt/c/.../x.sh` ile çalıştır.
+- `$PATH` / `$USER` benzeri değişkenler de yutulur: `export PATH=...` satırını script'e koy.
+- WSL `~/Downloads` ≠ `C:\Users\...\Downloads` → Windows dosyası için `/mnt/c/Users/...` kullan.
+- `NAME` adlı ortam değişkeni Windows'tan (`COMPUTERNAME`) sızar → `mkboot.sh` artık geçersiz
+  payload adını görüp varsayılana düşüyor.
+
+---
+
+## 10. Cihaz bilgileri (referans)
+
+| Ne | Değer |
+|---|---|
+| Seri | `55d1d6d0` |
+| fastboot | `18D1:D00D` (Google bootloader) |
+| recovery | OrangeFox R10.1_3, `adb devices` → `recovery` |
+| boot | `/dev/block/mmcblk0p58` |
+| userdata | `/dev/block/mmcblk0p64` |
+| SYSTEM (log) | `/dev/block/mmcblk0p61` |
+| Fastboot portu | bazen bozuluyor → recovery + `dd` garantili yol |
+
+---
+
+## 11. Komut kopya-kâğıdı
 
 ```bash
-# CI'yi elle çalıştır
+# imaj üret + flash (main)
+FLASH=1 bash ~/ios-tulip/tools/mk.sh
+
+# gpu-test branch
+FLASH=1 bash ~/ios-tulip/tools/mk.sh "" "" gpu-test
+
+# logsuz, sadece üret
+bash ~/ios-tulip/tools/mk.sh
+
+# loglu üret (ekranda görünmez)
+NAME=tulip-wide-w750 EXTRA="sweetlog=1" bash ~/ios-tulip/tools/mkboot.sh \
+  /mnt/c/Users/emint/Downloads/tulip-payload.zip
+
+# log çek (recovery'de)
+bash ~/ios-tulip/tools/log-pull.sh
+
+# CI'yi elle tetikle
 gh workflow run xnu-tulip.yml -R EminT01/ios-tulip --ref main
 
-# Son build durumu
+# CI durumu
 gh run list -L 3
 
-# Release tag listesi
+# release tag'leri
 gh release list -R EminT01/ios-tulip
+```
+
+```powershell
+# flash (Windows)
+C:\platform-tools\fastboot.exe flash boot C:\Users\emint\tulip.img
+C:\platform-tools\fastboot.exe reboot
+
+# recovery'ye geç
+C:\platform-tools\fastboot.exe reboot recovery
 ```
