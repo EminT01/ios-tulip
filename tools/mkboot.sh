@@ -29,6 +29,12 @@ fi
 [ -f "$W/$NAME.payload" ] || { echo "no $NAME.payload in the zip"; ls "$W"/*.payload; exit 1; }
 CMD="serial=3 keepsyms=1 -noprogress wdt=-1 sweettouch=0 sweetkeys=1 emmcroot=userdata rd=emmcroot0 sdcclk=1 noreset=1 emmcrw=1 ignition_level=1 unentitled_ios_sim_launch=1 launchd_unsecure_cache=1 cs_enforcement_disable=1 sweetsample=- sweetnull=- sweetiolog=- cpus=8 tulipcpu=1 touchprobe=3 sweetfb_hz=60 tulipadma=1 hidq_size=16384 tulipfb_top=88 tulipfb_shadow=1 fb_threads=6 touchi2c=1 touchfingers=2 touchprio=60 touchpoll=1000 tulipfb_fast=1"
 case "$NAME" in *xr*) CMD="$CMD tulipfb_scale=2 tulipfb_xr=1";; *s2*) CMD="$CMD tulipfb_scale=2";; esac
+# iPhone 8 mode needs the logical size on the command line: the ADT canvas alone does
+# not move IOMobileFramebuffer off its 1125x2436 default, and the image then shrinks
+# into a corner instead of filling the panel.
+case "$NAME" in
+	*tulip-wide-w750*|*wide-w750*) CMD="$CMD tulipfb_w=750 tulipfb_h=1334" ;;
+esac
 CMD="$CMD sweetbattery=0 sweetvolhome=1 vincefb_fill=1"
 [ -n "$EXTRA" ] && CMD="$CMD $EXTRA"
 [ -n "$FILL" ] && CMD="$CMD vincefb_fill=1"
