@@ -53,5 +53,17 @@ case "$NAME" in *wide*) export TULIP_KA=${KA:-0x48000000} TULIP_RA=${RA:-0x4a000
 python3 -I build.py "$STOCK" tools "$W/$NAME.payload" > /dev/null
 OUT=$HOME/$NAME-$(date +%H%M).img
 cp out/tulip-boot.img "$OUT"
-echo "READY: $OUT"
-echo "Flash: fastboot flash boot $OUT && fastboot reboot"
+
+# Also put it where Windows can reach it, always under the same name, and print the
+# command that works from cmd/PowerShell (the WSL path does not exist there).
+WIN=${WIN:-/mnt/c/Users/$USER}
+if [ -d "$WIN" ] && cp -f "$OUT" "$WIN/tulip.img" 2>/dev/null; then
+	WCMD=$(wslpath -w "$WIN/tulip.img" 2>/dev/null || echo "C:\\Users\\$USER\\tulip.img")
+	echo "READY: $OUT"
+	echo "WIN:   $WCMD"
+	echo "Flash: C:\\platform-tools\\fastboot.exe flash boot $WCMD"
+	echo "       C:\\platform-tools\\fastboot.exe reboot"
+else
+	echo "READY: $OUT"
+	echo "Flash: fastboot flash boot $OUT && fastboot reboot"
+fi
