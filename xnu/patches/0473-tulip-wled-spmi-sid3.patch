@@ -1,0 +1,106 @@
+TULIP 0473: WLED is on PM660L SPMI SID 3; 0466/0467 used SIDs 25/24, which cannot exist
+
+First run of 0472 on the phone:
+
+  TULIP BATTERY: sweetbattery=0 sweet_spmi_init=-2 -> fReal=0        (boot)
+  TULIP BATTERY: 5 observer channel(s) mapped
+  TULIP BATTERY: SPMI arb=0x30000000 APIDs=512, observer reads only
+  TULIP WLED: PM660L (sid 25) no answer
+  TULIP WLED: PM660 (sid 24) no answer
+  TULIP WLED: 0 slave(s) answered
+  TULIP WLED: SPMI lane brought up on demand, rc=0
+  TULIP FB: backlight off, level rc=-1 module rc=-1
+
+So 0472 did what it was written for - the lane is up after an on-demand init -
+and the WLED block still does not answer. The cause is the slave number. An SPMI
+SID is 4 bits and the PPID the arbiter table is keyed on is 12 bits with the SID
+in 11:8 (0440 masks it with 0xfff). 0466 used SID 25 for PM660L and 24 for PM660,
+so its PPIDs (0x19d8, 0x18d8, ...) can never match an APID: every WLED read fails
+before it reaches the bus.
+
+The device trees put PM660L on SIDs 2 and 3, with WLED (0xd800 ctrl, 0xd900
+sink) in the SID 3 node. This patch uses SID 3 for the backlight (reads and
+writes) and keeps SID 2 readable so the boot dump shows which of the two answers:
+
+  TULIP WLED: PM660L (sid 3) MODULE_RDY=...
+  TULIP WLED: PM660L (sid 2) no answer
+
+The write whitelist is SID 3 / peripherals 0xd8, 0xd9 only, as before.
+
+Still open, and the next thing to look at if the dump now answers but the level
+read back after a write does not change: sweet_spmi_write() goes through the
+observer channel, which is a read-only window on this arbiter. APPS-owned
+peripherals are written through the owner channel (chnls) instead.
+
+--- a/bsd/dev/sweet_spmi.c
++++ b/bsd/dev/sweet_spmi.c
+@@ -10,12 +10,16 @@
+ 				mapped++;
+ 			}
+ 		}
+-		/* TULIP 0466: the panel backlight is PM660L's WLED block, i.e. sid 25
+-		 * peripherals 0xd8/0xd9 (PM660 is sid 24). Map those lanes up front so
+-		 * the read-only dump below never has to call ml_io_map(). */
+-		sp_map_channel((25u << 8) | 0xd8u);
+-		sp_map_channel((25u << 8) | 0xd9u);
+-		sp_map_channel((24u << 8) | 0xd8u);
++		/* TULIP 0466: the panel backlight is PM660L's WLED block, peripherals
++		 * 0xd8/0xd9. TULIP 0473: an SPMI slave id is 4 bits (the PPID is 12
++		 * bits, sid in 11:8), so 0466's "sid 25/24" could never match an APID.
++		 * PM660L is SIDs 2 and 3 and the vendor/mainline device trees put WLED
++		 * on SID 3; SID 2 is mapped too so the dump can show which one answers.
++		 * Map the lanes up front so the dump never has to call ml_io_map(). */
++		sp_map_channel((3u << 8) | 0xd8u);
++		sp_map_channel((3u << 8) | 0xd9u);
++		sp_map_channel((2u << 8) | 0xd8u);
++		sp_map_channel((2u << 8) | 0xd9u);
+ 		if (!mapped) {
+ 			printf("TULIP BATTERY: no observer channel resolved, lane off\n");
+ 			return -1;
+@@ -39,8 +43,8 @@
+ 	bool battery = (sid == 0) &&
+ 	    (peripheral == 0x10 || peripheral == 0x11 || peripheral == 0x12 ||
+ 	    peripheral == 0x13 || peripheral == 0x16 || peripheral == 0x48);
+-	/* TULIP 0466: WLED block on PM660L (sid 25) and PM660 (sid 24). */
+-	bool wled = ((sid == 24) || (sid == 25)) &&
++	/* TULIP 0466/0473: WLED block on PM660L, SID 3 (and SID 2 for the dump). */
++	bool wled = ((sid == 2) || (sid == 3)) &&
+ 	    (peripheral == 0xd8 || peripheral == 0xd9);
+ 	if (!sp_ready || !out || addr > 0xffffu || !(battery || wled)) {
+ 		return -1;
+@@ -63,7 +67,7 @@
+ {
+ 	unsigned peripheral = addr >> 8;
+ 	if (!sp_ready || addr > 0xffffu ||
+-	    !((sid == 24 || sid == 25) && (peripheral == 0xd8 || peripheral == 0xd9))) {
++	    !(sid == 3 && (peripheral == 0xd8 || peripheral == 0xd9))) {
+ 		return -1;
+ 	}
+ 	IOLockLock(sp_lock);
+--- a/bsd/dev/sweet_wled_dump.c
++++ b/bsd/dev/sweet_wled_dump.c
+@@ -55,8 +55,9 @@
+ void
+ sweet_spmi_wled_dump(void)
+ {
+-	static const unsigned sids[] = { 25u, 24u };      /* PM660L, then PM660 */
+-	static const char *names[] = { "PM660L", "PM660" };
++	/* TULIP 0473: SIDs are 4 bits; PM660L is SID 2 and SID 3, WLED is on 3. */
++	static const unsigned sids[] = { 3u, 2u };
++	static const char *names[] = { "PM660L", "PM660L" };
+ 	unsigned answered = 0;
+ 
+ 	for (unsigned s = 0; s < 2; ++s) {
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -14,8 +14,8 @@
+  * switched on with bit 7 of ctrl 0x46. Only those bytes are touched - ILIM,
+  * OVP, VREF and the boost settings stay exactly as the bootloader left them.
+  */
+-#define SWEET_WLED_SID            25
+-#define SWEET_WLED_CTRL_SID       24
++#define SWEET_WLED_SID            3       /* TULIP 0473: PM660L SID 3 (was 25, not a valid SID) */
++#define SWEET_WLED_CTRL_SID       3
+ #define SWEET_WLED_MAX            4095
+ 
+ extern "C" int sweet_spmi_write(unsigned sid, unsigned addr, uint8_t value);

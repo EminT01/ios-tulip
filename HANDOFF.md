@@ -77,10 +77,16 @@ RAM 2518 MiB (wide). 8 çekirdek. Rootfs `userdata` üzerinde HFS+ (journaled). 
 - Arka ışık PM660L WLED bloğu: SPMI slave 25, ctrl `0xd800`, sink `0xd900`. Parlaklık 12 bit,
   3 string, `BRT<n>_LSB/MSB` = sink `0x57/0x58 + 0x10*n`; modül `0xd846` bit 7; SYNC `0xd947`.
 - 0467 ekran kapatmada WLED'i söndürüyor ve `SetBrightness` (selector 73, 0..4095) ekliyor.
-- **Bulunan engel (0472):** `sweet_spmi_init()` yalnızca `SweetBattery::start()` içinden ve yalnızca
-  `sweetbattery != 0` iken çağrılıyor. Çalışan profil `sweetbattery=0` ile açıldığı için SPMI hattı hiç
-  hazır olmuyor ve 0466 dökümü ile 0467 yazmaları sessizce `-1` dönüyor. 0472 hattı ilk kullanımda
-  (user client thread'i, boot thread'i değil) bir kez açıyor; pil sürücüsüne dokunmuyor.
+- **İlk engel (0472):** `sweetbattery=0` profilinde açılışta `sweet_spmi_init=-2` dönüyor ve SPMI hattı
+  hazır olmuyor; 0466 dökümü ile 0467 yazmaları `-1` dönüyor. 0472 hattı ilk kullanımda (user client
+  thread'i, boot thread'i değil) bir kez açıyor (cihazda doğrulandı: `brought up on demand, rc=0`).
+- **İkinci engel (0473):** 0466/0467 PM660L için SID 25, PM660 için SID 24 kullanıyordu. SPMI SID'i 4 bit,
+  PPID 12 bit (SID bit 11:8), yani bu PPID'ler hiçbir APID ile eşleşemez ve her okuma bus'a varmadan
+  düşer (`no answer`). Device tree'lerde WLED `pmic@3` (SID 3) altında; 0473 SID 3'e geçiyor, SID 2'yi
+  yalnızca dökümde okuyor.
+- **Sıradaki olası engel:** `sweet_spmi_write()` observer kanalından yazıyor; observer penceresi
+  salt-okunur olabilir. Döküm cevap verip yazılan seviye geri okunurken değişmiyorsa APPS'ın sahibi
+  olduğu periferiklere owner kanalından (`chnls`) yazmak gerekir.
 - 0472 ayrıca SYNC'i mainline qcom-wled gibi yapıyor (önce `0x07`, sonra `0x00`; 0467 yalnızca `0x00`
   yazıyordu) ve her yazmadan sonra BRT0'ı okuyup logluyor.
 - Test: açılışta güç tuşuyla ekranı kapat/aç. Logda şunlar aranır: `TULIP WLED: SPMI lane brought up on
