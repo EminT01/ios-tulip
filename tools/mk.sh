@@ -1,28 +1,48 @@
 #!/bin/bash
-# One command: fetch the latest CI payload (release "latest"), build the boot image, optionally flash it.
+# Tek komut: CI payload'unu indir, boot img kur, (FLASH=1 ise) flash'la.
 #
-#   bash ~/ios-tulip/tools/mk.sh "sweetbattery=0 sweetlog=1 tulipusbd=2" [payload-name]
+#   bash ~/ios-tulip/tools/mk.sh [EXTRA] [PAYLOAD] [BRANCH]
 #
-#   arg 1     extra boot-args (EXTRA of mkboot.sh)
-#   arg 2     payload name inside the zip (default tulip-wide-w750 = iPhone 8 mode)
-#   FLASH=1   flash and reboot through the Windows fastboot.exe (phone must be in fastboot mode)
-#   WIN=/mnt/c/Users/emint   where the image is copied (always the same name: tulip.img)
-#   FASTBOOT=/mnt/c/platform-tools/fastboot.exe
-# The image ends up as $WIN/tulip.img (C:\Users\emint\tulip.img), so the Windows flash command never changes.
+#   EXTRA    ek boot-arg ("sweetbattery=0 sweetlog=1 tulipusbd=2" gibi; varsayilan bos)
+#   PAYLOAD  zip icindeki payload adi (varsayilan: tulip-wide-w750 = iPhone 8)
+#   BRANCH   hangi branch'in payload'u (varsayilan: main -> "latest" tag'i;
+#            gpu-test -> "latest-gpu-test"; her branch icin "latest-<branch>")
+#
+#   FLASH=1        uret + fastboot ile yaz + reboot
+#   WIN=/mnt/c/Users/emint   imajin kopyalandigi yer (isim hep tulip.img)
+#
+# Ornekler:
+#   bash tools/mk.sh                          # main, iPhone 8, uret (flash yok)
+#   bash tools/mk.sh "" "" FLASH=1            # main, uret + flash
+#   bash tools/mk.sh "" "" FLASH=1 gpu-test   # gpu-test branch
+#   bash tools/mk.sh "sweetlog=1 tulipusbd=2" "" FLASH=1   # USB log denemesi
 set -e
 REPO=${REPO:-$HOME/ios-tulip}
 WIN=${WIN:-/mnt/c/Users/emint}
 FASTBOOT=${FASTBOOT:-/mnt/c/platform-tools/fastboot.exe}
-EXTRA_ARGS="$1"; NAME=${2:-tulip-wide-w750}
-git -C "$REPO" pull -q --ff-only 2>/dev/null || echo "(git pull skipped)"
+EXTRA_ARGS="$1"
+NAME=${2:-tulip-wide-w750}
+BRANCH=${3:-main}
+if [ "$BRANCH" = "main" ]; then TAG=latest; else TAG="latest-$BRANCH"; fi
+
+git -C "$REPO" pull -q --ff-only 2>/dev/null || echo "(git pull atlandi)"
+
 Z=$(mktemp -d)/tulip-payload.zip
-curl -fL --retry 3 -o "$Z" "https://github.com/EminT01/ios-tulip/releases/download/latest/tulip-payload.zip"
-echo "payload: $(curl -fsS https://api.github.com/repos/EminT01/ios-tulip/releases/tags/latest | python3 -c 'import sys,json;print(json.load(sys.stdin).get("body",""))' 2>/dev/null)"
+URL="https://github.com/EminT01/ios-tulip/releases/download/$TAG/tulip-payload.zip"
+echo "indiriliyor: $TAG"
+if ! curl -fL --retry 3 -o "$Z" "$URL"; then
+	echo "HATA: $TAG release'i yok. Branch'i CI'da bir kez derle:"
+	echo "  gh workflow run xnu-tulip.yml -R EminT01/ios-tulip --ref $BRANCH"
+	exit 1
+fi
+curl -fsS "https://api.github.com/repos/EminT01/ios-tulip/releases/tags/$TAG" \
+	| python3 -c 'import sys,json;print("  " + (json.load(sys.stdin).get("body") or ""))' 2>/dev/null || true
+
 OUT=$(NAME="$NAME" EXTRA="$EXTRA_ARGS" bash "$REPO/tools/mkboot.sh" "$Z" | sed -n 's/^READY: //p')
-[ -f "$OUT" ] || { echo "image build failed"; exit 1; }
+[ -f "$OUT" ] || { echo "imaj kurulamadi"; exit 1; }
 cp "$OUT" "$WIN/tulip.img"
-echo "READY: $WIN/tulip.img  (cmdline extra: $EXTRA_ARGS)"
-echo 'Windows:  C:\platform-tools\fastboot.exe flash boot C:\Users\emint\tulip.img  &&  C:\platform-tools\fastboot.exe reboot'
+echo "READY: $WIN/tulip.img   ($TAG, payload $NAME${EXTRA_ARGS:+, extra: $EXTRA_ARGS})"
+echo "Windows:  C:\\platform-tools\\fastboot.exe flash boot C:\\Users\\emint\\tulip.img  ; C:\\platform-tools\\fastboot.exe reboot"
 if [ -n "$FLASH" ]; then
 	"$FASTBOOT" flash boot "$(wslpath -w "$WIN/tulip.img")" && "$FASTBOOT" reboot
 fi
