@@ -10,7 +10,7 @@
 WSL'de:
 
 ```bash
-bash ~/ios-tulip/tools/mk.sh "" "" FLASH=1
+FLASH=1 bash ~/ios-tulip/tools/mk.sh
 ```
 
 Ne yapar, sırayla:
@@ -26,7 +26,8 @@ Telefon **fastboot** modunda olmalı (ses kısma + güç).
 Yalnızca üretmek için (`FLASH=1` olmadan):
 
 ```bash
-bash ~/ios-tulip/tools/mk.sh
+bash ~/ios-tulip/tools/mk.sh                          # yalnızca üret (flash yok)
+FLASH=1 bash ~/ios-tulip/tools/mk.sh                  # üret + flash
 ```
 
 ---
@@ -42,8 +43,8 @@ Her branch kendi release tag'ine yayınlar:
 | diğer | `latest-<branch>` |
 
 ```bash
-bash ~/ios-tulip/tools/mk.sh "" "" FLASH=1              # main (dokunmatik/arayüz)
-bash ~/ios-tulip/tools/mk.sh "" "" FLASH=1 gpu-test      # GPU işi
+FLASH=1 bash ~/ios-tulip/tools/mk.sh              # main (dokunmatik/arayüz)
+FLASH=1 bash ~/ios-tulip/tools/mk.sh "" "" gpu-test   # GPU işi
 ```
 
 İmaj yolu **hep aynı** (`C:\Users\emint\tulip.img`), Windows komutu hiç değişmez:
@@ -66,16 +67,16 @@ C:\platform-tools\fastboot.exe reboot
 
 ```bash
 # dokunma logu aç
-bash ~/ios-tulip/tools/mk.sh "tulipnvtlog=1 sweetlog=1" "" FLASH=1
+FLASH=1 bash ~/ios-tulip/tools/mk.sh "tulipnvtlog=1 sweetlog=1"
 
 # USB denemesi (Gemini/Claude'un işi)
-bash ~/ios-tulip/tools/mk.sh "sweetbattery=0 sweetlog=1 tulipusbd=2 tulipusbrpm=12 tulipusbwatch=120" "" FLASH=1
+FLASH=1 bash ~/ios-tulip/tools/mk.sh "sweetbattery=0 sweetlog=1 tulipusbd=2 tulipusbrpm=12 tulipusbwatch=120"
 
 # 30 Hz ekran (dokunma en stabil)
-bash ~/ios-tulip/tools/mk.sh "sweetfb_hz=30" "" FLASH=1
+FLASH=1 bash ~/ios-tulip/tools/mk.sh "sweetfb_hz=30"
 
 # iPhone XR boyutu
-bash ~/ios-tulip/tools/mk.sh "" tulip-wide-xr FLASH=1
+FLASH=1 bash ~/ios-tulip/tools/mk.sh "" tulip-wide-xr
 ```
 
 Payload adları: `tulip-wide-w750` (varsayılan, iPhone 8), `tulip-wide-s2`, `tulip-wide-xr`,
@@ -159,7 +160,8 @@ Yararlı satırlar:
 | Ekran 75 px aşağıda | `tulipfb_top` değeri kaçmış; varsayılan 88 |
 | `no DESKTOP-XXXX.payload in the zip` | Eski `mkboot.sh`; `git pull` yap |
 | `adb offline` | USB çıkar-tak, ya da telefon açıkken USB takma (recovery açıldıktan sonra tak) |
-| Boot etmiyor, fastboot'a düşüyor | Önceki imajı geri yaz: `bash tools/mk.sh "" "" FLASH=1` |
+| Boot etmiyor, fastboot'a düşüyor | Önceki imajı geri yaz: `FLASH=1 bash tools/mk.sh` |
+| `latest-XXXX release'i yok` | `FLASH=1` argüman olarak yazılmış; `FLASH=1 bash tools/mk.sh` şeklinde başa al |
 | Build başarısız | `gh run list` → `gh run view <id> --log-failed \| grep -E "error:"` |
 
 ---

@@ -1,25 +1,33 @@
 #!/bin/bash
 # Tek komut: CI payload'unu indir, boot img kur, (FLASH=1 ise) flash'la.
 #
-#   bash ~/ios-tulip/tools/mk.sh [EXTRA] [PAYLOAD] [BRANCH]
+#   FLASH=1 bash ~/ios-tulip/tools/mk.sh [EXTRA] [PAYLOAD] [BRANCH]
 #
-#   EXTRA    ek boot-arg ("sweetbattery=0 sweetlog=1 tulipusbd=2" gibi; varsayilan bos)
-#   PAYLOAD  zip icindeki payload adi (varsayilan: tulip-wide-w750 = iPhone 8)
-#   BRANCH   hangi branch'in payload'u (varsayilan: main -> "latest" tag'i;
-#            gpu-test -> "latest-gpu-test"; her branch icin "latest-<branch>")
-#
-#   FLASH=1        uret + fastboot ile yaz + reboot
-#   WIN=/mnt/c/Users/emint   imajin kopyalandigi yer (isim hep tulip.img)
+#   EXTRA    ek boot-arg ("sweetbattery=0 sweetlog=1 tulipusbd=2" gibi)
+#   PAYLOAD  zip icindeki payload (varsayilan tulip-wide-w750 = iPhone 8)
+#   BRANCH   hangi branch (varsayilan main -> "latest"; digerleri "latest-<branch>")
+#   FLASH=1  uret + fastboot ile yaz + reboot   (BASH'ten ONCE yazilmali)
 #
 # Ornekler:
-#   bash tools/mk.sh                          # main, iPhone 8, uret (flash yok)
-#   bash tools/mk.sh "" "" FLASH=1            # main, uret + flash
-#   bash tools/mk.sh "" "" FLASH=1 gpu-test   # gpu-test branch
-#   bash tools/mk.sh "sweetlog=1 tulipusbd=2" "" FLASH=1   # USB log denemesi
+#   FLASH=1 bash ~/ios-tulip/tools/mk.sh
+#   FLASH=1 bash ~/ios-tulip/tools/mk.sh "" "" gpu-test
+#   FLASH=1 bash ~/ios-tulip/tools/mk.sh "sweetlog=1 tulipusbd=2"
 set -e
 REPO=${REPO:-$HOME/ios-tulip}
 WIN=${WIN:-/mnt/c/Users/emint}
 FASTBOOT=${FASTBOOT:-/mnt/c/platform-tools/fastboot.exe}
+
+# "VAR=deger" seklinde gelen argumanlari ortam degiskeni olarak kabul et
+# (bash tools/mk.sh "" "" FLASH=1  gibi yanlis sirada yazilsa da calissin)
+ARGS=()
+for a in "$@"; do
+	case "$a" in
+		*=*) export "${a?}" ;;
+		*)   ARGS+=("$a") ;;
+	esac
+done
+set -- "${ARGS[@]:-}"
+
 EXTRA_ARGS="$1"
 NAME=${2:-tulip-wide-w750}
 BRANCH=${3:-main}
@@ -31,7 +39,7 @@ Z=$(mktemp -d)/tulip-payload.zip
 URL="https://github.com/EminT01/ios-tulip/releases/download/$TAG/tulip-payload.zip"
 echo "indiriliyor: $TAG"
 if ! curl -fL --retry 3 -o "$Z" "$URL"; then
-	echo "HATA: $TAG release'i yok. Branch'i CI'da bir kez derle:"
+	echo "HATA: '$TAG' release'i yok. Branch'i CI'da bir kez derle:"
 	echo "  gh workflow run xnu-tulip.yml -R EminT01/ios-tulip --ref $BRANCH"
 	exit 1
 fi
