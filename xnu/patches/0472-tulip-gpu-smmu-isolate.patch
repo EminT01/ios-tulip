@@ -1,0 +1,40 @@
+--- a/bsd/dev/vince_adreno.c
++++ b/bsd/dev/vince_adreno.c
+@@ -1278,18 +1278,27 @@
+ 			uint32_t nsmr = idr0 & 0xffu;
+ 			uint32_t s;
+ 
+-			/* Bypass SMMU via CB0 (SCTLR=0) using smmu_w32 (no WZR/r31!) */
++			/* Isolate exact SMMU offset that hangs (read first, then write) */
+ 			smmu_w32(smmu, 0x0u, (scr0 & ~((1u << 10) | (1u << 2))) | 1u);
+-			smmu_w32(smmu, 0x1000u, (1u << 16)); /* GR1 CBAR0: S1_TRANS_S2_BYPASS */
+-			smmu_w32(smmu, 0x8000u, 0u); /* CB0_SCTLR: MMU disabled (no WZR!) */
+-			smmu_w32(smmu, 0x8058u, 0xffffffffu); /* clear CB0_FSR */
+-			smmu_w32(smmu, 0x0800u, (1u << 31) | (0x7fffu << 16)); /* SMR0: match all SIDs */
+-			smmu_w32(smmu, 0x0c00u, 0u); /* S2CR0: TRANS -> CB0 (no WZR!) */
++			printf("TULIP GPU: step 8b-1: sCR0=%#x\n", reg_read(smmu, 0x0u));
++			delay(50000);
++			printf("TULIP GPU: step 8b-2: SMR0=%#x S2CR0=%#x\n",
++			    reg_read(smmu, 0x0800u), reg_read(smmu, 0x0c00u));
++			delay(50000);
++			smmu_w32(smmu, 0x0800u, (1u << 31) | (0x7fffu << 16));
++			printf("TULIP GPU: step 8b-3: SMR0 wrote->%#x\n", reg_read(smmu, 0x0800u));
++			delay(50000);
++			smmu_w32(smmu, 0x0c00u, 0u);
++			printf("TULIP GPU: step 8b-4: S2CR0 wrote->%#x\n", reg_read(smmu, 0x0c00u));
++			delay(50000);
++			printf("TULIP GPU: step 8b-5: reading GR1 CBAR0...\n");
++			delay(50000);
++			printf("TULIP GPU: step 8b-6: CBAR0=%#x\n", reg_read(smmu, 0x1000u));
++			delay(50000);
++			printf("TULIP GPU: step 8b-7: reading CB0_SCTLR...\n");
++			delay(50000);
++			printf("TULIP GPU: step 8b-8: CB0_SCTLR=%#x\n", reg_read(smmu, 0x8000u));
+ 			(void)s; (void)nsmr;
+ 			__asm__ volatile("dsb sy" ::: "memory");
+-			printf("TULIP GPU: step 8b: sCR0 %#x->%#x SMR0=%#x S2CR0=%#x CBAR0=%#x SCTLR=%#x\n",
+-			    scr0, reg_read(smmu, 0x0u), reg_read(smmu, 0x0800u),
+-			    reg_read(smmu, 0x0c00u), reg_read(smmu, 0x1000u), reg_read(smmu, 0x8000u));
+ 		}
+ 	}
+ 	printf("TULIP GPU: step 8b: releasing ME\n");
