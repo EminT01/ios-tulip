@@ -21,6 +21,11 @@ set -e
 ZIP="$1"; MODE="$2"; NAME=${NAME:-tulip-wide-w750}
 REPO=${REPO:-$HOME/ios-tulip}; STOCK=${STOCK:-$HOME/boot.img}
 W=$(mktemp -d); unzip -q "$ZIP" -d "$W"
+# A NAME leaked from the Windows environment (COMPUTERNAME) must not pick the payload.
+if [ ! -f "$W/$NAME.payload" ]; then
+	echo "name '$NAME' is not a payload in this zip; using tulip-wide-w750 (iPhone 8)"
+	NAME=tulip-wide-w750
+fi
 [ -f "$W/$NAME.payload" ] || { echo "no $NAME.payload in the zip"; ls "$W"/*.payload; exit 1; }
 CMD="serial=3 keepsyms=1 -noprogress wdt=-1 sweettouch=0 sweetkeys=1 emmcroot=userdata rd=emmcroot0 sdcclk=1 noreset=1 emmcrw=1 ignition_level=1 unentitled_ios_sim_launch=1 launchd_unsecure_cache=1 cs_enforcement_disable=1 sweetsample=- sweetnull=- sweetiolog=- cpus=8 tulipcpu=1 touchprobe=3 sweetfb_hz=60 tulipadma=1 hidq_size=16384 tulipfb_top=88 tulipfb_shadow=1 fb_threads=6 touchi2c=1 touchfingers=2 touchprio=60 touchpoll=1000 tulipfb_fast=1"
 case "$NAME" in *xr*) CMD="$CMD tulipfb_scale=2 tulipfb_xr=1";; *s2*) CMD="$CMD tulipfb_scale=2";; esac
