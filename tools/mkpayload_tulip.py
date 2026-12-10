@@ -10,6 +10,7 @@ Adapted from upstream mkpayload.py for Xiaomi Redmi 5 Plus (vince / MSM8953):
 - Places ADT and boot_args behind the highest kernel segment
 """
 import argparse
+from pathlib import Path
 import os
 import struct
 import sys
@@ -144,7 +145,33 @@ def adt_dram(adt_blob):
             struct.unpack('<Q', chosen.prop('dram-size'))[0])
 
 
-def build(kernel_path, adt_path, cmdline, ramdisk_path=None, trustcache_path=None):
+
+FW_FILES = ("a512_zap.mdt", "a512_zap.b00", "a512_zap.b01", "a512_zap.b02", "a530_pm4.fw", "a530_pfp.fw", "sns.reg")
+FW_ZAPMEM = 0x10000
+USERLAND_FILES = ("libOSMesa.8.dylib", "libtopaz-gl.dylib", "libtopaz-inject.dylib", "backboardd", "LVMetal", "LVMetal.plist", "LVMetal.cache")
+ROOT_FILES = ("launchd.plist", "CoreWiFi.plist")
+
+def fw_archive(folder, userland=None, rootfiles=None):
+    files = [(n, (Path(folder) / n).read_bytes()) for n in FW_FILES if (Path(folder) / n).exists()]
+    if userland:
+        files += [(n, (Path(userland) / n).read_bytes()) for n in USERLAND_FILES if (Path(userland) / n).exists()]
+    if rootfiles:
+        files += [(n, (Path(rootfiles) / n).read_bytes()) for n in ROOT_FILES if (Path(rootfiles) / n).exists()]
+    off = 0x1000
+    table, blobs = b"", b""
+    for name, data in files:
+        table += struct.pack("<24sII", name.encode(), off, len(data))
+        blob = data + b"\0" * (-len(data) % 0x1000)
+        blobs += blob
+        off += len(blob)
+    zap_off = (off + FW_ZAPMEM - 1) & ~(FW_ZAPMEM - 1)
+    head = struct.pack("<8sIIII", b"LVFW0001", len(files), zap_off, FW_ZAPMEM, 0) + table
+    if len(head) > 0x1000:
+        raise SystemExit("firmware table too long")
+    body = head.ljust(0x1000, b"\0") + blobs
+    return body.ljust(zap_off, b"\0") + b"\0" * FW_ZAPMEM
+
+def build(kernel_path, adt_path, cmdline, ramdisk_path=None, trustcache_path=None, fw_dir=None, userland_dir=None, rootfiles_dir=None):
     buf = bytearray(open(kernel_path, 'rb').read())
     m = parse_macho(buf)
     nfix = apply_chained_fixups(buf, m)
@@ -188,6 +215,17 @@ def build(kernel_path, adt_path, cmdline, ramdisk_path=None, trustcache_path=Non
     else:
         trustcache = None
 
+    fw_info = None
+    if fw_dir:
+        fw_blob = fw_archive(fw_dir, userland_dir, rootfiles_dir)
+        fw_size = (len(fw_blob) + 0xffff) & ~0xffff
+        fw_va = (kernel_end + 0xffff) & ~0xffff
+        kernel_end = fw_va + fw_size
+        fw_pa = fw_va - virt_base + phys_base
+        pieces.append((fw_va, fw_size, fw_blob))
+        cmdline = (cmdline + f" lv_fwpa=0x{fw_pa:x}").strip()
+        fw_info = (hex(fw_pa), hex(len(fw_blob)))
+
     hdr_size = SEG_TABLE + 32 * len(pieces)
     out = bytearray(hdr_size)
     seg_table = []
@@ -211,7 +249,7 @@ def build(kernel_path, adt_path, cmdline, ramdisk_path=None, trustcache_path=Non
 
     info = dict(cputype=hex(m['cputype']), cpusub=m['cpusub'], fixups=nfix, virt_base=hex(virt_base),
                 entry=hex(m['entry']), kernel_end=hex(kernel_end), phys_base=hex(phys_base),
-                mem_size=hex(mem_size), ramdisk=ramdisk, trustcache=trustcache, size=len(out),
+                mem_size=hex(mem_size), ramdisk=ramdisk, trustcache=trustcache, fw=fw_info, size=len(out),
                 segs=[(s['name'], hex(s['vmaddr']), hex(s['vmsize'])) for s in segs])
     return bytes(out), info
 
@@ -224,8 +262,11 @@ if __name__ == '__main__':
     ap.add_argument('--cmdline', default='serial=3 cpumask=0xff keepsyms=1 -enable_kprintf_spam -noprogress wdt=-1 wdt_test=no_user_check sweettouch=0 sweetkeys=0')
     ap.add_argument('--ramdisk', help='Optional root image for md0')
     ap.add_argument('--trustcache', help='Optional static trust cache (installed behind the kernel and announced in /chosen/memory-map/TrustCache)')
+    ap.add_argument('--fw', help='Optional GPU/sensor firmware folder (LVFW0001 -> lv_fwpa)')
+    ap.add_argument('--userland', help='With --fw: folder of topaz-userland dylibs/binaries')
+    ap.add_argument('--rootfiles', help='With --fw: folder of root config files (launchd.plist, CoreWiFi.plist)')
     a = ap.parse_args()
-    blob, info = build(a.kernel, a.adt, a.cmdline, a.ramdisk, a.trustcache)
+    blob, info = build(a.kernel, a.adt, a.cmdline, a.ramdisk, a.trustcache, a.fw, a.userland, a.rootfiles)
     open(a.out, 'wb').write(blob)
     print(f"[+] Vince XNU Payload written to {a.out} ({len(blob):,} bytes)")
     for k, v in info.items():
