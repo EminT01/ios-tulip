@@ -1,0 +1,166 @@
+name: userland
+
+# lavender: the GPU user space for iOS 16 (arm64, iphoneos SDK) on a macOS runner:
+# Mesa 25.0.7 (softpipe + freedreno over redwood-drm) as libOSMesa.8.dylib, the EAGL stand-in
+# (eagl.c + gl_osmesa.c) as libtopaz-gl.dylib, the backboardd loader (topaz_inject.c) as
+# libtopaz-inject.dylib and the backboardd wrapper (bbd_wrap.c), for /usr/lib and
+# /usr/libexec on the iOS root (the kernel installs them: patch 1015, mkpayload.py --userland).
+#
+# Sources: the MakrSas/ios-topaz userland at the same pinned commit as the kernel (not copied into
+# this repo), plus userland/gpu/mkeagl.py and eagl_slots.txt of this repo (the generator of
+# eagl_gen.h, which the base does not publish; ).
+# Workflow adapted from that project's userland.yml.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "userland/**"
+      - ".github/workflows/userland.yml"
+
+concurrency:
+  group: userland-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BASE_REPO: https://github.com/MakrSas/ios-topaz
+  BASE_SHA: e4772911e116ab4ab6c4ac1f38e6106fefe8b483
+
+jobs:
+  build:
+    # macos-15 (arm64) jobs were often not picked up; the Intel image works
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Base userland
+        run: |
+          git init -q base
+          git -C base fetch -q --depth 1 "$BASE_REPO" "$BASE_SHA"
+          git -C base checkout -q FETCH_HEAD
+          mkdir -p work
+          cp -R base/userland/. work/
+          cp userland/gpu/* work/gpu/
+          # lavender's own changes to the base sources (each script asserts its anchors)
+          python3 userland/gpu/patch_preserve.py work/gpu/eagl.c
+          python3 userland/gpu/patch_seed.py work/gpu/eagl.c
+          python3 userland/gpu/patch_order.py work/gpu/eagl.c
+          python3 userland/gpu/patch_sysmem.py work/gpu/eagl.c
+          python3 userland/gpu/patch_sum.py work/gpu/eagl.c
+          python3 userland/gpu/patch_tc.py work/gpu/eagl.c
+          python3 userland/gpu/patch_blurcolour.py work/gpu/eagl.c
+          python3 userland/gpu/patch_zero.py work/gpu/eagl.c
+          python3 userland/gpu/patch_sumfull.py work/gpu/eagl.c
+          python3 userland/gpu/patch_preservelog.py work/gpu/eagl.c
+          python3 userland/gpu/patch_damage.py work/gpu/eagl.c
+          python3 userland/gpu/patch_scanout.py work/gpu/eagl.c
+          python3 userland/gpu/patch_flushwho.py work/gpu/eagl.c
+          python3 userland/gpu/patch_canvas.py work/gpu/eagl.c
+          python3 userland/gpu/patch_sumfast.py work/gpu/eagl.c
+          python3 userland/gpu/patch_sharewhy.py work/gpu/eagl.c
+          python3 userland/gpu/patch_sumstat.py work/gpu/eagl.c
+          python3 userland/gpu/patch_quietlog.py work/gpu/eagl.c
+          python3 userland/gpu/patch_pace.py work/gpu/eagl.c
+          python3 userland/gpu/patch_imageindex.py work/gpu/eagl.c
+          python3 userland/gpu/patch_dups.py work/gpu/eagl.c
+          python3 userland/gpu/patch_memo.py work/gpu/eagl.c
+          python3 userland/gpu/patch_vibrantcopy.py work/gpu/eagl.c
+          python3 userland/gpu/patch_vcwhy.py work/gpu/eagl.c
+          python3 userland/gpu/patch_longframe.py work/gpu/eagl.c
+          python3 userland/gpu/patch_gpuwrote.py work/gpu/eagl.c
+          python3 userland/gpu/patch_sumwho.py work/gpu/eagl.c
+          python3 userland/gpu/patch_sumevery.py work/gpu/eagl.c
+          python3 userland/gpu/patch_snaplog.py work/gpu/eagl.c
+          python3 userland/gpu/patch_xr.py work/gpu/eagl.c
+          python3 userland/gpu/patch_ablate.py work/gpu/eagl.c
+          python3 userland/gpu/patch_redrawstat.py work/gpu/eagl.c
+          python3 userland/gpu/patch_pixeltrace.py work/gpu/eagl.c
+          python3 userland/gpu/patch_coordarg.py work/gpu/eagl.c
+          python3 userland/gpu/patch_vcmover.py work/gpu/eagl.c
+          python3 userland/gpu/patch_groupside.py work/gpu/eagl.c
+          python3 userland/gpu/patch_hwastc.py work/gpu/eagl.c
+          python3 userland/gpu/patch_bbdnano.py work/gpu/bbd_wrap.c
+          # Mesa patches of this repo (threaded context for OSMesa + a5xx fixes), applied with the base's by mk-mesa-mac.sh
+          cp userland/mesa/*.patch work/mesa/
+          # lavender: METAL-PLAN stage 3 - lvmtl (LVMetal's gallium side) built into libOSMesa
+          python3 userland/metal/mkpatch.py > work/mesa/osmesa-zlvmetal.patch
+          python3 userland/gpu/patch_mesacpu.py work
+          # lavender installs into existing directories (the kernel writes the files, it makes no
+          # directories): libraries in /usr/lib, the real backboardd kept as /usr/sbin/backboardd
+          # (same file name: the process stays "backboardd")
+          sed -i '' -e 's#/topaz/lib/#/usr/lib/#g' -e 's#/topaz/backboardd.env#/usr/lib/topaz-backboardd.env#g' \
+            -e 's#/usr/libexec/real/backboardd#/usr/sbin/backboardd#g' work/gpu/*.c work/mesa/mk-mesa-mac.sh
+          grep -n "/usr/lib/\|/usr/sbin/" work/gpu/*.c work/mesa/mk-mesa-mac.sh | head -20
+          ls -R work | head -40
+
+      - name: Deps
+        run: |
+          brew install meson ninja bison
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      # lavender: Mesa takes ~5.5 of the ~6 minutes; its output is kept while its inputs (the patches incl. the
+      # generated lvmtl one, mk-mesa-mac.sh, redwood-drm, this file) stay the same: LVMetal-only changes build in ~1 min
+      - name: Mesa from the cache
+        id: mesacache
+        uses: actions/cache@v4
+        with:
+          path: |
+            work/build-mesa/out
+            work/sym
+          key: mesa-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('work/mesa/**', '.github/workflows/userland.yml') }}
+
+      - name: Mesa (freedreno + softpipe, OSMesa)
+        if: steps.mesacache.outputs.cache-hit != 'true'
+        working-directory: work
+        run: |
+          # mk-mesa-mac.sh expects to sit next to mesa/ (its patches and redwood-drm)
+          cp mesa/mk-mesa-mac.sh .
+          # lavender: Mesa with link-time optimisation and tuned for the Gold cores (A73), where backboardd runs
+          sed -i '' 's/--buildtype=release -Db_ndebug=true/--buildtype=release -Db_ndebug=true -Db_lto=true -Dc_args=-mcpu=cortex-a73 -Dcpp_args=-mcpu=cortex-a73/' mk-mesa-mac.sh
+          grep -n "b_lto" mk-mesa-mac.sh
+          mkdir -p build-mesa
+          # the script puts /opt/homebrew's bison first; on Intel Homebrew lives in /usr/local
+          export PATH="$(brew --prefix bison)/bin:$PATH"
+          bash -x mk-mesa-mac.sh || { grep -n -E -B3 -A25 "error:|FAILED:" build-mesa/ninja.log 2>/dev/null | head -150; tail -20 build-mesa/meson-setup.log 2>/dev/null; exit 1; }
+          ls -la build-mesa/out
+          # lavender: the unstripped library, for the profiler's offsets (not installed on the phone)
+          mkdir -p sym && find build-mesa -name libOSMesa.8.dylib -not -path "*/out/*" -exec cp {} sym/ \; && ls -la sym
+
+      - name: EAGL library, loader, backboardd wrapper
+        working-directory: work
+        run: |
+          set -e
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          CC="$(xcrun --sdk iphoneos -f clang) -target arm64-apple-ios16.0 -isysroot $SDK -O1"
+          M=build-mesa/out
+          mkdir -p out
+          python3 gpu/mkeagl.py gpu/eagl_slots.txt $M/gl.xml $M/exported-gl.txt gpu/eagl.c > gpu/eagl_gen.h
+          $CC -dynamiclib -install_name /usr/lib/libtopaz-gl.dylib -Igpu \
+            -framework CoreFoundation -framework IOKit -framework IOSurface -lobjc \
+            $M/libOSMesa.8.dylib -o out/libtopaz-gl.dylib gpu/eagl.c gpu/gl_osmesa.c
+          $CC -dynamiclib -install_name /usr/lib/libtopaz-inject.dylib \
+            -framework CoreFoundation -framework IOKit -lobjc \
+            -o out/libtopaz-inject.dylib gpu/topaz_inject.c
+          $CC -o out/backboardd gpu/bbd_wrap.c
+          # lavender: METAL-PLAN stage 1 - the Metal driver bundle's binary and Info.plist (installed by the kernel, xnu 1227)
+          $CC -fobjc-arc -bundle -framework Foundation -framework Metal -framework IOSurface -o out/LVMetal ../userland/metal/LVMetal.m ../userland/metal/LVMetalObjects.m ../userland/metal/LVMetalGPU.m
+          cp ../userland/metal/Info.plist out/LVMetal.plist
+          cp $M/libOSMesa.8.dylib out/
+          for f in out/*.dylib out/backboardd out/LVMetal; do codesign -s - -f "$f"; done
+          ls -la out
+          otool -L out/libtopaz-gl.dylib
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: topaz-userland
+          path: work/out/
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mesa-symbols
+          path: work/sym/
+          retention-days: 14
