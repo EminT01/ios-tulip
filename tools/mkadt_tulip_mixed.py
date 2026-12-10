@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Reorder and tag tulip ADT CPU nodes for TOPAZ_MIXED (16K Gold + 4K Silver AMP).
-
-In 16K mixed-granule mode, the kernel boots on Gold0 (MPIDR 0x100):
-  - cpu0..cpu3 -> Gold  (MPIDR 0x100..0x103, cluster-id 0, cluster-type 'P', cpu0='running')
-  - cpu4..cpu7 -> Silver (MPIDR 0x000..0x003, cluster-id 1, cluster-type 'E', state='stopped')
+"""Convert tulip.adt into a TOPAZ_MIXED / SWEET-compatible ADT for lavender-16k-mixed.
 
 Usage: python3 tools/mkadt_tulip_mixed.py IN.adt OUT.adt
 """
@@ -19,6 +15,14 @@ def u32(v):
     return struct.pack("<I", v)
 
 
+def u64(*vals):
+    return struct.pack("<%dQ" % len(vals), *vals)
+
+
+def cstr(*strings):
+    return b"".join(s.encode() + b"\0" for s in strings)
+
+
 def put(node, key, value):
     for i, (k, flag, _v) in enumerate(node.props):
         if k == key:
@@ -27,20 +31,35 @@ def put(node, key, value):
     node.props.append((key, 0, value))
 
 
+def child(node, name):
+    return next((c for c in node.children if c.name == name), None)
+
+
 def main():
     if len(sys.argv) != 3:
         print(f"Usage: {sys.argv[0]} IN.adt OUT.adt", file=sys.stderr)
         sys.exit(1)
 
     root, _ = adt.parse(open(sys.argv[1], "rb").read())
-    cpus = next(c for c in root.children if c.name == "cpus")
-    nodes = [c for c in cpus.children if c.name.startswith("cpu")]
 
-    # Map existing nodes by MPIDR (reg)
-    by_mpidr = {}
-    for n in nodes:
-        reg = struct.unpack("<I", n.prop("reg")[:4])[0]
-        by_mpidr[reg] = n
+    # 1. Root compatible & target-type for SweetPE (ios-topaz / ios-lavender)
+    put(root, "compatible", cstr("D22AP", "iPhone10,3", "xiaomi,lavender", "xiaomi,sweet", "qcom,sdm660", "AppleARM") + b"\0")
+    put(root, "target-type", cstr("D22"))
+    put(root, "target-sub-type", cstr("D22AP"))
+
+    # 2. /chosen: 32 MiB-aligned contiguous RAM (0xa2000000..0xfc000000) + asmb SIP node
+    chosen = child(root, "chosen")
+    put(chosen, "dram-base", u64(0xa2000000))
+    put(chosen, "dram-size", u64(0x5a000000))
+    if child(chosen, "asmb") is None:
+        asmb = adt.Node()
+        asmb.props = [("name", 0, cstr("asmb")), ("lp-sip0", 0, u64(0x6f)), ("lp-sip1", 0, u32(1))]
+        chosen.children.append(asmb)
+
+    # 3. /cpus: Gold0..3 (0x100..0x103 'P') + Silver0..3 (0x000..0x003 'E')
+    cpus = child(root, "cpus")
+    nodes = [c for c in cpus.children if c.name.startswith("cpu")]
+    by_mpidr = {struct.unpack("<I", n.prop("reg")[:4])[0]: n for n in nodes}
 
     ordered_specs = [
         (0, 0x100, True,  "running"),
@@ -67,14 +86,35 @@ def main():
         put(n, "l2-cache-id", u32(0 if is_gold else 1))
         put(n, "state", state.encode() + b"\0")
         put(n, "clock-frequency", u32(1804800000 if is_gold else 1612800000))
-        # SweetCPU matches IONameMatch 'qcom,kryo470' for all AMP cores
-        put(n, "compatible", b"qcom,kryo470\0ARM,v8\0\0")
+        put(n, "compatible", b"qcom,kryo260\0qcom,kryo470\0ARM,v8\0\0")
         new_children.append(n)
-
     cpus.children = new_children
+
+    # 4. /arm-io -> sweet-io + sweet,display
+    arm_io = child(root, "arm-io")
+    if arm_io is not None:
+        put(arm_io, "device_type", cstr("sweet-io"))
+        put(arm_io, "compatible", cstr("sweet-io", "arm-io") + b"\0")
+        disp0 = child(arm_io, "disp0")
+        if disp0 is not None:
+            put(disp0, "compatible", cstr("sweet,display"))
+
+    # 5. /vince-fbcon -> /sweet-fbcon
+    fbcon = child(root, "vince-fbcon")
+    if fbcon is not None:
+        put(fbcon, "name", cstr("sweet-fbcon"))
+
+    # 6. /tulip-sdhci -> /sweet-ufs (qcom,sdhci-msm-v5)
+    for cname in ("tulip-sdhci", "vince-sdhci"):
+        sdhci = child(root, cname)
+        if sdhci is not None:
+            put(sdhci, "name", cstr("sweet-ufs"))
+            put(sdhci, "compatible", cstr("qcom,sdhci-msm-v5"))
+            put(sdhci, "reg", u64(0x0c0c4000, 0x1000, 0x0c0c5000, 0x1000))
+
     blob = adt.serialize(root)
     open(sys.argv[2], "wb").write(blob)
-    print(f"[+] {sys.argv[2]}: {len(blob)} bytes, 8 AMP CPU nodes (Gold0=0x100 running)")
+    print(f"[+] {sys.argv[2]}: {len(blob)} bytes, SWEET/TOPAZ_MIXED ready (Gold0=0x100 running)")
 
 
 if __name__ == "__main__":
