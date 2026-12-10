@@ -8,7 +8,11 @@ typedef void (*xnu_entry_t)(uint64_t boot_args_pa);
 #include "loader.h"
 
 #define BOOT_LINE_LENGTH	608
+#ifdef TULIP_16K
+#define PAGE_4K				0x4000UL
+#else
 #define PAGE_4K				0x1000UL
+#endif
 
 struct payload_seg {
 	uint64_t vmaddr, vmsize, file_off, file_size;
