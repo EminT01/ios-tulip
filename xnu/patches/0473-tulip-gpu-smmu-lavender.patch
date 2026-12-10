@@ -1,0 +1,79 @@
+--- a/bsd/dev/vince_adreno.c
++++ b/bsd/dev/vince_adreno.c
+@@ -1204,6 +1204,16 @@
+ static uint8_t tulip_gpu_buf[256u * 1024u] __attribute__((aligned(4096)));
+ static uint32_t t_gpu_mem_pa = 0;
+ 
++/* TULIP 0473: plain "ldr wN, [xM]" only; compiler-chosen ldp/writeback forms hang the emulated SMMU */
++static inline uint32_t
++smmu_r32(vm_offset_t base, uint32_t off)
++{
++	uint32_t v;
++	volatile uint32_t *p = (volatile uint32_t *)(base + off);
++	__asm__ volatile("ldr %w0, [%1]" : "=r"(v) : "r"(p) : "memory");
++	return v;
++}
++
+ /* Qualcomm EL2 hyp crashes on str wzr (r31) to SMMU; force GPR via "r" constraint */
+ static inline void
+ smmu_w32(vm_offset_t base, uint32_t off, uint32_t val)
+@@ -1276,32 +1286,35 @@
+ 	{
+ 		vm_offset_t smmu = ml_io_map(0x05040000u, 0x10000u);
+ 		if (smmu) {
+-			uint32_t scr0 = reg_read(smmu, 0x0u);
+-			uint32_t idr0 = reg_read(smmu, 0x20u);
++			uint32_t scr0 = smmu_r32(smmu, 0x0u);
++			uint32_t idr0 = smmu_r32(smmu, 0x20u);
+ 			uint32_t nsmr = idr0 & 0xffu;
+-			uint32_t s;
+ 
+-			/* Isolate exact SMMU offset that hangs (read first, then write) */
+-			smmu_w32(smmu, 0x0u, (scr0 & ~((1u << 10) | (1u << 2))) | 1u);
+-			printf("TULIP GPU: step 8b-1: sCR0=%#x\n", reg_read(smmu, 0x0u));
+-			delay(50000);
+-			printf("TULIP GPU: step 8b-2: SMR0=%#x S2CR0=%#x\n",
+-			    reg_read(smmu, 0x0800u), reg_read(smmu, 0x0c00u));
+-			delay(50000);
+-			smmu_w32(smmu, 0x0800u, (1u << 31) | (0x7fffu << 16));
+-			printf("TULIP GPU: step 8b-3: SMR0 wrote->%#x\n", reg_read(smmu, 0x0800u));
+-			delay(50000);
+-			smmu_w32(smmu, 0x0c00u, 0u);
+-			printf("TULIP GPU: step 8b-4: S2CR0 wrote->%#x\n", reg_read(smmu, 0x0c00u));
+-			delay(50000);
+-			printf("TULIP GPU: step 8b-5: reading GR1 CBAR0...\n");
+-			delay(50000);
+-			printf("TULIP GPU: step 8b-6: CBAR0=%#x\n", reg_read(smmu, 0x1000u));
+-			delay(50000);
+-			printf("TULIP GPU: step 8b-7: reading CB0_SCTLR...\n");
+-			delay(50000);
+-			printf("TULIP GPU: step 8b-8: CB0_SCTLR=%#x\n", reg_read(smmu, 0x8000u));
+-			(void)s; (void)nsmr;
++			/*
++			 * TULIP 0473 (ios-lavender recipe, SDM660 Adreno SMMU): the global space is emulated by the
++			 * hypervisor. Only plain "ldr/str wN" work (no ldp, no writeback, no WZR), only the first
++			 * NUMSMRG stream matching entries exist, and sCR0 is left alone. Entry 0 matches exactly SID 0
++			 * (the GPU) and goes to context bank 0.
++			 */
++			printf("TULIP GPU: step 8b: sCR0=%#x IDR0=%#x NUMSMRG=%u\n", scr0, idr0, nsmr);
++			delay(50000);
++			if (nsmr == 0u) {
++				printf("TULIP GPU: step 8b: no stream matching entries, skipping\n");
++			} else if (scr0 & 1u) {
++				printf("TULIP GPU: step 8b: CLIENTPD already set (SMMU bypassed), skipping\n");
++			} else {
++				printf("TULIP GPU: step 8b: SMR0=%#x S2CR0=%#x\n",
++				    smmu_r32(smmu, 0x0800u), smmu_r32(smmu, 0x0c00u));
++				delay(50000);
++				smmu_w32(smmu, 0x0800u, 1u << 31);
++				printf("TULIP GPU: step 8b: SMR0 wrote->%#x\n", smmu_r32(smmu, 0x0800u));
++				delay(50000);
++				smmu_w32(smmu, 0x0c00u, 0u);
++				printf("TULIP GPU: step 8b: S2CR0 wrote->%#x\n", smmu_r32(smmu, 0x0c00u));
++				delay(50000);
++				printf("TULIP GPU: step 8b: GFSR=%#x GFSYNR0=%#x\n",
++				    smmu_r32(smmu, 0x0048u), smmu_r32(smmu, 0x0050u));
++			}
+ 			__asm__ volatile("dsb sy" ::: "memory");
+ 		}
+ 	}
