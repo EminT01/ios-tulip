@@ -1,0 +1,371 @@
+/* lavender METAL-PLAN stage 3: SPIR-V (Iridium output of a metallib) -> NIR with our a5xx lowering, ready for the
+ * driver's finalize_nir. Shared by spv2ir3 (host, offline) and lvmtl.c (phone, at pipeline creation with the
+ * function's constant values as SPIR-V specializations). #included by both.
+ *
+ * Lowering for a5xx (no global memory, no 16-bit memory or varyings):
+ *  - a 64-bit device pointer is (SSBO slot << 32 | offset): load/store_global -> load/store_ssbo(hi, lo);
+ *  - the stage's argument UBO (Iridium: set 0 vertex / 1 fragment, binding 0) is constbuf 1;
+ *  - textures and samplers: gallium slot = Iridium's internal binding;
+ *  - SSBO/UBO loads in 32-bit words, half varyings passed as 32-bit.
+ */
+#include "compiler/spirv/nir_spirv.h"
+#include "compiler/nir/nir.h"
+#include "compiler/nir/nir_builder.h"
+
+#ifndef LVMTL_SSBO_SLOTS
+#define LVMTL_SSBO_SLOTS 8      /* (as lvmtl.h) */
+#endif
+
+static bool
+lower_res(nir_builder *b, nir_intrinsic_instr *in, void *data)
+{
+   switch (in->intrinsic) {
+   case nir_intrinsic_vulkan_resource_index: {
+      b->cursor = nir_before_instr(&in->instr);
+      /* per stage (Iridium: set 0 vertex, 1 fragment) binding 0 is the UBO of buffer pointers -> constbuf 1 */
+      unsigned flat = nir_intrinsic_binding(in) + 1;
+      nir_def *idx = nir_iadd_imm(b, in->src[0].ssa, flat);
+      nir_def *v = nir_vec2(b, idx, nir_imm_int(b, 0));
+      nir_def_replace(&in->def, v);
+      return true;
+   }
+   case nir_intrinsic_load_vulkan_descriptor:
+      nir_def_replace(&in->def, in->src[0].ssa);
+      return true;
+   case nir_intrinsic_load_global:
+   case nir_intrinsic_load_global_constant: {
+      b->cursor = nir_before_instr(&in->instr);
+      nir_def *a = in->src[0].ssa;
+      nir_def *slot = nir_unpack_64_2x32_split_y(b, a);
+      nir_def *off = nir_unpack_64_2x32_split_x(b, a);
+      nir_def *v = nir_load_ssbo(b, in->def.num_components, in->def.bit_size, slot, off,
+                                 .align_mul = nir_intrinsic_align_mul(in),
+                                 .align_offset = nir_intrinsic_align_offset(in),
+                                 .access = nir_intrinsic_access(in));
+      nir_def_replace(&in->def, v);
+      return true;
+   }
+   case nir_intrinsic_store_global: {
+      b->cursor = nir_before_instr(&in->instr);
+      nir_def *a = in->src[1].ssa;
+      nir_store_ssbo(b, in->src[0].ssa, nir_unpack_64_2x32_split_y(b, a), nir_unpack_64_2x32_split_x(b, a),
+                     .write_mask = nir_intrinsic_write_mask(in),
+                     .align_mul = nir_intrinsic_align_mul(in),
+                     .align_offset = nir_intrinsic_align_offset(in),
+                     .access = nir_intrinsic_access(in));
+      nir_instr_remove(&in->instr);
+      return true;
+   }
+   default:
+      return false;
+   }
+}
+
+/* a5xx has no 16-bit varyings (ldlv/bary half dst fails validation): pass them as 32-bit */
+static bool
+widen_io(nir_builder *b, nir_intrinsic_instr *in, void *data)
+{
+   gl_shader_stage st = b->shader->info.stage;
+   if ((in->intrinsic == nir_intrinsic_load_input || in->intrinsic == nir_intrinsic_load_interpolated_input) &&
+       st == MESA_SHADER_FRAGMENT && in->def.bit_size == 16) {
+      nir_alu_type t = nir_intrinsic_dest_type(in);
+      in->def.bit_size = 32;
+      nir_intrinsic_set_dest_type(in, nir_alu_type_get_base_type(t) | 32);
+      b->cursor = nir_after_instr(&in->instr);
+      nir_def *n = nir_alu_type_get_base_type(t) == nir_type_float ? nir_f2f16(b, &in->def) : nir_u2u16(b, &in->def);
+      nir_def_rewrite_uses_after(&in->def, n, n->parent_instr);
+      return true;
+   }
+   if (in->intrinsic == nir_intrinsic_store_output && st == MESA_SHADER_VERTEX && in->src[0].ssa->bit_size == 16) {
+      nir_alu_type t = nir_intrinsic_src_type(in);
+      b->cursor = nir_before_instr(&in->instr);
+      nir_def *w = nir_alu_type_get_base_type(t) == nir_type_float ? nir_f2f32(b, in->src[0].ssa)
+                 : nir_alu_type_get_base_type(t) == nir_type_int ? nir_i2i32(b, in->src[0].ssa) : nir_u2u32(b, in->src[0].ssa);
+      nir_src_rewrite(&in->src[0], w);
+      nir_intrinsic_set_src_type(in, nir_alu_type_get_base_type(t) | 32);
+      return true;
+   }
+   return false;
+}
+
+/* a5xx ldgb/ldib have no 16-bit form: SSBO loads in 32-bit words */
+static nir_mem_access_size_align
+mem32(nir_intrinsic_op intrin, uint8_t bytes, uint8_t bit_size, uint32_t align, uint32_t align_offset,
+      bool offset_is_const, enum gl_access_qualifier access, const void *cb_data)
+{
+   if (intrin == nir_intrinsic_load_ssbo || intrin == nir_intrinsic_load_ubo)
+      return (nir_mem_access_size_align){ .num_components = MAX2(1, MIN2(bytes / 4, 4)), .bit_size = 32,
+                                          .align = 4, .shift = nir_mem_access_shift_method_scalar };
+   /* stores: 16-bit data in 32-bit words (stgb has no 16-bit form either); a part of a word, or a word not 4-aligned,
+    * becomes 32-bit atomic and/or on the words around it (may_lower_unaligned_stores_to_atomics) */
+   if (intrin == nir_intrinsic_store_ssbo && bit_size < 32)
+      return (nir_mem_access_size_align){ .num_components = MAX2(1, MIN2(bytes / 4, 4)), .bit_size = 32, .align = 4,
+                                          .shift = nir_mem_access_shift_method_scalar };
+   return (nir_mem_access_size_align){ .num_components = MAX2(1, MIN2(bytes / (bit_size / 8), 4)),
+                                       .bit_size = bit_size, .align = bit_size / 8,
+                                       .shift = nir_mem_access_shift_method_scalar };
+}
+
+/*
+ * The 16-bit stores come out of nir_lower_mem_access_bit_sizes as a pair of 32-bit atomics on the word around them
+ * (and with the mask, then or with the data). The Adreno 512 takes the atomic's data register pair for the address
+ * (SMMU fault at data | next register << 32, GPU hang: self-test T18, Pride's setup kernel), so the pair becomes a
+ * plain load, merge, store of that word. Two threads storing the two halves of one word at once can lose one of the
+ * stores; a thread writing its own record (what the kernels do) cannot. lv_lower_keep_atomics = 1 keeps the atomics.
+ */
+int lv_lower_keep_atomics = 0;
+
+static bool
+is_atomic_unused(nir_instr *i, nir_atomic_op op)
+{
+   if (!i || i->type != nir_instr_type_intrinsic)
+      return false;
+   nir_intrinsic_instr *in = nir_instr_as_intrinsic(i);
+   return in->intrinsic == nir_intrinsic_ssbo_atomic && nir_intrinsic_atomic_op(in) == op &&
+          nir_def_is_unused(&in->def) && in->def.bit_size == 32;
+}
+
+static bool
+unatomic(nir_builder *b, nir_intrinsic_instr *in, void *data)
+{
+   /* (seen at the or: the and before it is already behind the pass's iterator) */
+   if (lv_lower_keep_atomics || !is_atomic_unused(&in->instr, nir_atomic_op_ior))
+      return false;
+   nir_instr *prev = nir_instr_prev(&in->instr);
+   if (!is_atomic_unused(prev, nir_atomic_op_iand))
+      return false;
+   nir_intrinsic_instr *andi = nir_instr_as_intrinsic(prev);
+   if (andi->src[0].ssa != in->src[0].ssa || andi->src[1].ssa != in->src[1].ssa)
+      return false;
+   b->cursor = nir_after_instr(&in->instr);
+   nir_def *w = nir_load_ssbo(b, 1, 32, in->src[0].ssa, in->src[1].ssa, .align_mul = 4,
+                              .access = nir_intrinsic_access(in));
+   w = nir_ior(b, nir_iand(b, w, andi->src[2].ssa), in->src[2].ssa);
+   nir_store_ssbo(b, w, in->src[0].ssa, in->src[1].ssa, .write_mask = 1, .align_mul = 4,
+                  .access = nir_intrinsic_access(in));
+   nir_instr_remove(prev);
+   nir_instr_remove(&in->instr);
+   return true;
+}
+
+/* writable textures (Metal access::write / read_write): image_deref_* -> image_* with the gallium image slot =
+ * Iridium's internal binding (LVMetal binds them with set_shader_images) */
+static bool
+lower_image(nir_builder *b, nir_intrinsic_instr *in, void *data)
+{
+   switch (in->intrinsic) {
+   case nir_intrinsic_image_deref_load:
+   case nir_intrinsic_image_deref_store:
+   case nir_intrinsic_image_deref_size:
+   case nir_intrinsic_image_deref_samples:
+   case nir_intrinsic_image_deref_atomic:
+   case nir_intrinsic_image_deref_atomic_swap:
+   case nir_intrinsic_image_deref_levels:
+      break;
+   default:
+      return false;
+   }
+   nir_deref_instr *deref = nir_src_as_deref(in->src[0]);
+   nir_variable *var = nir_deref_instr_get_variable(deref);
+   if (!var)
+      return false;
+   b->cursor = nir_before_instr(&in->instr);
+   nir_def *index = nir_imm_int(b, var->data.binding);
+   if (deref->deref_type == nir_deref_type_array)
+      index = nir_iadd(b, index, deref->arr.index.ssa);
+   nir_rewrite_image_intrinsic(in, index, false);
+   return true;
+}
+
+/*
+ * Slot packing (lv_spirv_lower with a map): VideoToolbox's transfer kernel declares 44 textures and 30 samplers, with
+ * Iridium slots up to 74, of which a specialization (its function constants) keeps a few. After the constants have
+ * removed the dead code, the slots still used are numbered again from 0 (textures, samplers, images apart) when one
+ * of them is past the A512's limits; map->tex/samp/img[Iridium slot] = the new slot, 0xff not used. Otherwise the
+ * map is the identity and the shader as before.
+ */
+struct lv_slotmap {
+   uint8_t tex[128], samp[128], img[128];
+};
+
+static void
+lv_pack_slots(nir_shader *s, struct lv_slotmap *m)
+{
+   bool used_t[128] = { 0 }, used_s[128] = { 0 }, used_i[128] = { 0 };
+   bool over = false;
+   nir_foreach_function_impl (impl, s) {
+      nir_foreach_block (block, impl) {
+         nir_foreach_instr (instr, block) {
+            if (instr->type == nir_instr_type_tex) {
+               nir_tex_instr *t = nir_instr_as_tex(instr);
+               if (t->texture_index < 128)
+                  used_t[t->texture_index] = true;
+               over |= t->texture_index >= 16;
+               if (nir_tex_instr_need_sampler(t)) {
+                  if (t->sampler_index < 128)
+                     used_s[t->sampler_index] = true;
+                  over |= t->sampler_index >= 16;
+               }
+            } else if (instr->type == nir_instr_type_intrinsic) {
+               nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
+               if (nir_intrinsic_has_image_dim(in) &&
+                   nir_src_is_const(in->src[0])) {
+                  unsigned i = nir_src_as_uint(in->src[0]);
+                  if (i < 128)
+                     used_i[i] = true;
+                  over |= i >= 8;
+               }
+            }
+         }
+      }
+   }
+   unsigned nt = 0, ns = 0, ni = 0;
+   for (unsigned i = 0; i < 128; i++) {
+      m->tex[i] = over ? (used_t[i] ? nt++ : 0xff) : i;
+      m->samp[i] = over ? (used_s[i] ? ns++ : 0xff) : i;
+      m->img[i] = over ? (used_i[i] ? ni++ : 0xff) : i;
+   }
+   if (!over)
+      return;
+   nir_foreach_function_impl (impl, s) {
+      nir_builder b = nir_builder_create(impl);
+      nir_foreach_block (block, impl) {
+         nir_foreach_instr (instr, block) {
+            if (instr->type == nir_instr_type_tex) {
+               nir_tex_instr *t = nir_instr_as_tex(instr);
+               if (t->texture_index < 128 && m->tex[t->texture_index] != 0xff)
+                  t->texture_index = m->tex[t->texture_index];
+               if (nir_tex_instr_need_sampler(t) && t->sampler_index < 128 && m->samp[t->sampler_index] != 0xff)
+                  t->sampler_index = m->samp[t->sampler_index];
+            } else if (instr->type == nir_instr_type_intrinsic) {
+               nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
+               if (nir_intrinsic_has_image_dim(in) && nir_src_is_const(in->src[0])) {
+                  unsigned i = nir_src_as_uint(in->src[0]);
+                  if (i < 128 && m->img[i] != 0xff) {
+                     b.cursor = nir_before_instr(instr);
+                     nir_src_rewrite(&in->src[0], nir_imm_int(&b, m->img[i]));
+                  }
+               }
+            }
+         }
+      }
+      nir_metadata_preserve(impl, nir_metadata_control_flow);
+   }
+   fprintf(stderr, "lvlower: %u textures, %u samplers, %u images left of the slots (packed)\n", nt, ns, ni);
+}
+
+static int
+tsize(const struct glsl_type *t, bool bindless)
+{
+   return glsl_count_attribute_slots(t, false);
+}
+
+static nir_shader *
+lv_spirv_lower_map(const uint32_t *words, size_t nwords, gl_shader_stage stage, const char *entry,
+                   struct nir_spirv_specialization *spec, unsigned nspec, const nir_shader_compiler_options *nir_options,
+                   struct lv_slotmap *map)
+{
+   const struct spirv_to_nir_options so = {
+      .mediump_16bit_alu = true,
+      .ubo_addr_format = nir_address_format_32bit_index_offset,
+      .ssbo_addr_format = nir_address_format_32bit_index_offset,
+      .phys_ssbo_addr_format = nir_address_format_64bit_global,
+      .push_const_addr_format = nir_address_format_logical,
+      .shared_addr_format = nir_address_format_32bit_offset,
+      .global_addr_format = nir_address_format_64bit_global,
+   };
+   nir_shader *s = spirv_to_nir(words, nwords, spec, nspec, stage, entry, &so, nir_options);
+   if (!s)
+      return NULL;
+   s->info.num_ubos = 0;
+   s->info.num_ssbos = 0;
+
+   NIR_PASS_V(s, nir_lower_variable_initializers, nir_var_function_temp);
+   NIR_PASS_V(s, nir_lower_returns);
+   NIR_PASS_V(s, nir_inline_functions);
+   NIR_PASS_V(s, nir_copy_prop);
+   NIR_PASS_V(s, nir_opt_deref);
+   nir_remove_non_entrypoints(s);
+   if (map) {
+      /* the constants first: VideoToolbox's kernel is mostly variants its constants rule out (3.5 MB of SPIR-V) */
+      bool progress;
+      int rounds = 0;
+      do {
+         progress = false;
+         NIR_PASS(progress, s, nir_copy_prop);
+         NIR_PASS(progress, s, nir_opt_constant_folding);
+         NIR_PASS(progress, s, nir_opt_dead_cf);
+         NIR_PASS(progress, s, nir_opt_dce);
+      } while (progress && ++rounds < 16);
+   }
+   NIR_PASS_V(s, nir_lower_variable_initializers, ~0);
+   NIR_PASS_V(s, nir_split_var_copies);
+   NIR_PASS_V(s, nir_split_per_member_structs);
+   NIR_PASS_V(s, nir_lower_global_vars_to_local);
+   NIR_PASS_V(s, nir_lower_var_copies);
+   NIR_PASS_V(s, nir_lower_vars_to_ssa);
+   NIR_PASS_V(s, nir_lower_system_values);
+   NIR_PASS_V(s, nir_remove_dead_variables, nir_var_shader_in | nir_var_shader_out | nir_var_function_temp, NULL);
+
+   if (stage == MESA_SHADER_COMPUTE) {
+      /* kernels: no varyings; threadgroup memory explicit (ldl/stl); workgroup size from Iridium's SpecIds 0-2 */
+      if (!s->info.shared_memory_explicit_layout)
+         NIR_PASS_V(s, nir_lower_vars_to_explicit_types, nir_var_mem_shared, glsl_get_natural_size_align_bytes);
+      NIR_PASS_V(s, nir_lower_explicit_io, nir_var_mem_shared, nir_address_format_32bit_offset);
+      const struct nir_lower_compute_system_values_options cso = { 0 };
+      NIR_PASS_V(s, nir_lower_compute_system_values, &cso);
+      goto mem;
+   }
+   unsigned ni = 0, no = 0;
+   nir_assign_io_var_locations(s, nir_var_shader_in, &ni, stage);
+   nir_assign_io_var_locations(s, nir_var_shader_out, &no, stage);
+   s->num_inputs = ni;
+   s->num_outputs = no;
+   /* as ir3_nir_lower_io_to_temporaries() (VS/FS) */
+   NIR_PASS_V(s, nir_lower_io_to_temporaries, nir_shader_get_entrypoint(s), true, true);
+   NIR_PASS_V(s, nir_split_var_copies);
+   NIR_PASS_V(s, nir_lower_var_copies);
+   NIR_PASS_V(s, nir_lower_global_vars_to_local);
+   NIR_PASS_V(s, nir_lower_indirect_derefs, 0, UINT32_MAX);
+   NIR_PASS_V(s, nir_lower_io, nir_var_shader_in | nir_var_shader_out, tsize, 0);
+
+mem:
+
+   NIR_PASS_V(s, nir_lower_explicit_io, nir_var_mem_push_const, nir_address_format_32bit_offset);
+   NIR_PASS_V(s, nir_lower_explicit_io, nir_var_mem_ubo | nir_var_mem_ssbo, nir_address_format_32bit_index_offset);
+   NIR_PASS_V(s, nir_lower_explicit_io, nir_var_mem_global, nir_address_format_64bit_global);
+   NIR_PASS_V(s, nir_shader_intrinsics_pass, lower_res, nir_metadata_control_flow, NULL);
+   NIR_PASS_V(s, nir_shader_intrinsics_pass, widen_io, nir_metadata_control_flow, NULL);
+   const nir_lower_mem_access_bit_sizes_options mo = { .callback = mem32, .modes = nir_var_mem_ssbo | nir_var_mem_ubo | nir_var_mem_shared,
+                                                      .may_lower_unaligned_stores_to_atomics = true };
+   NIR_PASS_V(s, nir_lower_mem_access_bit_sizes, &mo);
+   NIR_PASS_V(s, nir_shader_intrinsics_pass, unatomic, nir_metadata_control_flow, NULL);
+   NIR_PASS_V(s, nir_lower_samplers);
+   NIR_PASS_V(s, nir_shader_intrinsics_pass, lower_image, nir_metadata_control_flow, NULL);
+   s->info.num_images = 8;
+   NIR_PASS_V(s, nir_opt_dce);
+   if (map) {
+      /* what the function constants leave (VideoToolbox: most textures are behind constant branches) */
+      bool progress;
+      int rounds = 0;
+      do {
+         progress = false;
+         NIR_PASS(progress, s, nir_copy_prop);
+         NIR_PASS(progress, s, nir_opt_constant_folding);
+         NIR_PASS(progress, s, nir_opt_dead_cf);
+         NIR_PASS(progress, s, nir_opt_dce);
+      } while (progress && ++rounds < 16);
+      lv_pack_slots(s, map);
+   }
+   s->info.num_ubos = 16;
+   s->info.num_ssbos = LVMTL_SSBO_SLOTS;
+   nir_shader_gather_info(s, nir_shader_get_entrypoint(s));
+   return s;
+}
+
+static nir_shader *
+lv_spirv_lower(const uint32_t *words, size_t nwords, gl_shader_stage stage, const char *entry,
+               struct nir_spirv_specialization *spec, unsigned nspec, const nir_shader_compiler_options *nir_options)
+{
+   return lv_spirv_lower_map(words, nwords, stage, entry, spec, nspec, nir_options, NULL);
+}

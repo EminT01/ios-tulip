@@ -1,0 +1,277 @@
+# Hardware video decode on lavender (Venus behind AppleD5500)
+
+Status 2026-12-08: survey. Video plays today through the software decoders (H264SW, VCPHEVC; xnu 1303/1305/1308).
+At boot the lock-screen wallpaper's HEIC is decoded in software inside mediaserverd while all 8 cores are busy:
+CollectionsPoster waits on it and was killed by the check-in timeout in 5 of 9 boots (see the wallpaper notes).
+A hardware HEVC/H.264 decoder takes that load off the CPU and makes video playback cheaper.
+
+## How iOS 16.7.16 decodes video on the iPhone X (iPhone10,3, T8015)
+
+- Hardware: Imagination VXD (D5500 core), ADT node `/arm-io/vxd`, kext `com.apple.driver.AppleD5500`.
+  `AppleAVD` (A12+) and `AppleAVE2` (encoder) are in the kernelcache too; AVD.videodecoder is not used on T8015.
+- User side: `/System/Library/VideoDecoders/H264H8.videodecoder` (dyld shared cache) holds both
+  `AppleD5500WrapperH264Decoder*` and `AppleD5500WrapperHEVCDecoder*` (and MPEG-4). VideoToolbox loads it;
+  `AppleD5500CheckPlatform()` looks up the IOService class `AppleD5500`. Without that service the plugin says no
+  and VideoToolbox falls back to the software decoders, which is what happens now.
+- The kext does the codec work: it parses SPS/PPS/VPS and slice headers (`CH264Decoder`, `CHEVCDecoder`,
+  `host_dpb`, `rpl`), manages the DPB and bumping, builds VXD command buffers and loads the VXD firmware.
+  The user plugin only moves compressed samples and output pixel buffers. That makes the kext ABI the right
+  place to put Venus behind: Venus also takes whole NAL units and does parsing, DPB and reordering in firmware.
+
+### AppleD5500 user client (from H264H8.videodecoder, `IOServiceOpen(service, task, 1, &conn)`)
+
+| selector | caller | call | input struct | notes |
+|---|---|---|---|---|
+| 0 | AppleD5500CreateDecodeDeviceInternal | IOConnectCallStructMethod | 0x110 B, out 0x48 B | creates a decoder context: in +0x00/+0x04 two args (size), +0x08, +0x10 codec byte; out +0x08 context id, +0x1c 16 bytes kept by the plugin |
+| 1 | AppleD5500DestroyDecodeDeviceInternal | IOConnectCallStructMethod | 4 B | context id |
+| 2 | AppleD5500DecodeFrameInternal | IOConnectCallStructMethod | 0x858 B | one sample: where it sits in the ring, NAL lengths, output surface, timestamps |
+| 3 | AppleD5500MapPixelBuffer | IOConnectCallStructMethod | 8 B | (context, IOSurface id) of an output buffer from the pool |
+| 4 | AppleD5500UnmapPixelBuffer | IOConnectCallStructMethod | 4 B | |
+| 5 | AppleD5500SetCrpytSession | IOConnectCallStructMethod | 0x18 B | FairPlay content only: answer "not supported" |
+| 7 | D5500FrameReceiver::AddIODispatcherToRunLoop | IOConnectCallAsyncMethod | - | registers the notification port; decoded frames come back as async messages |
+
+Tools: scratchpad `stubres.py` resolves dyld-cache stub islands (ipsw `dyld disass` runs out of memory),
+`sites.py` lists the IOKit call sites with their selector and sizes.
+
+### The ABI in detail (read from H264H8.videodecoder, 2026-12-08)
+
+Service and properties:
+- `IOServiceMatching("AppleD5500")`. Without a match the plugin registers nothing.
+- With a match it registers 'avc1'. 'hvc1' is registered only if the CFBoolean property `HEVCSupported` is true.
+- `allow-oold` (CFData, searched recursively): absent means OOLD mode 2.
+- All selectors are IOConnectCallStructMethod except 7, with no scalar arguments.
+
+Bitstream IOSurface, created by the plugin (name "Apple D5500 video decoder bitstream", pixel format 'avc1'/'hvc1'):
+- `[0, S)` is the input ring: each sample takes len+0x10 bytes and is copied raw, length-prefixed (AVCC).
+- `[S, S+0x10000)` holds 63 response records of 0x410 bytes each.
+- S = area×4 for areas below 1080p, otherwise area×2; at least 1 MB.
+- Before selector 0 the plugin writes the parameter-set blob at offset 0: all SPS then all PPS (HEVC: VPS/SPS/PPS), each with a big-endian nalLenSize prefix.
+- The blob is overwritten later, so the kernel reads it during selector 0.
+- Selector 3 maps this surface as index 0x80.
+
+Selector 0, create (input 0x110):
+
+| Off | Size | Field |
+|---|---|---|
+| 0x00 | 4 | width |
+| 0x04 | 4 | height (aligned to 16) |
+| 0x08 | 4 | (nalLenSize<<24)\|blobLen |
+| 0x0c | 4 | nalLenSize (1, 2 or 4) |
+| 0x10 | 1 | codec: 2 = H.264, 3 = HEVC |
+| 0x11 | 1 | power mode |
+| 0x14 | 4 | OOLD |
+| 0x18 | 4 | skip-to-IDR off |
+| 0x1c | 4 | scaling on |
+| 0xa0 | 4 | bitstream surface ID |
+| 0xa8 | 0x68 | scaler coefficients |
+
+Selector 0 output (0x48):
+- +0x00: DPB size. The pool gets min(v,17)+3 buffers for H.264, v+3 for HEVC.
+- +0x08: device type.
+- +0x10: info block.
+  - +0x00, +0x04: coded width and height in 16-pixel units. They become the pixel buffers' ExtendedPixelsRight/Bottom, so the kernel chooses the padding, e.g. to Venus's 128/32 alignment.
+  - +0x1c: full range.
+  - +0x20: chroma_format_idc.
+  - +0x24, +0x28: luma and chroma bit depth minus 8.
+
+Selector 2, decode (input 0x858):
+
+| Off | Field |
+|---|---|
+| 0x00 | len |
+| 0x04 | frame# (counts from 0) |
+| 0x08 | output pool index |
+| 0x0c | second index or ~0 |
+| 0x10 | ring offset |
+| 0x14 | S |
+| 0x18 | fps |
+| 0x2c | mode |
+| 0x30.. | crypt fields |
+
+- The plugin reads only +0x88 (error) and +0x8c of the 0x410 output.
+- No drop, EOS or flush ever reaches the kernel.
+
+Selectors 1, 3, 4, 5:
+- Selector 3: `{u32 index, u32 IOSurfaceID}`. Pool indexes are 0..N-1; 0x80 is the bitstream surface.
+- Selector 4: `{u32 index}`.
+- Selector 1, destroy: the input is garbage. The output is 0x84 bytes: +0x02 u16 count, +0x04 u16 indexes to release.
+- Selector 5, crypt: answer "not supported".
+
+Selector 7, async registration:
+- Input is 16 bytes `{u64 callback, u64 refcon}`, with a zero async reference array. The kernel puts the callback in asyncRef[1] and the refcon in asyncRef[2].
+- Every frame completes with `sendAsyncResult64(ref, 0, {frame#, status, slot}, 3)`.
+  - Status 0 is OK. Any other status emits the frame without a picture.
+  - Frames come in decode order; up to 4 can arrive out of order.
+- The plugin then reads record `S + slot*0x410`:
+
+| Rec off | Field |
+|---|---|
+| +0x06 | u16 count of buffers that left the DPB |
+| +0x08 | u16 their indexes (they are released) |
+| +0x88 | error |
+| +0x94 | pool index of the decoded picture (the one submitted with this frame) |
+| +0x9c | ring offset consumed |
+| +0xa0 | its length (freed from the ring) |
+| +0xa8.. | metadata, zero is fine |
+
+- Pool buffers carry 2 references: one is dropped when the frame is emitted, the other when its index appears in a release list.
+- VideoToolbox does the display reordering, so Venus runs with OUTPUT_ORDER = decode.
+
+Output formats and pixel buffers:
+- Formats: '420v'/'420f' for 8-bit 4:2:0; 'p420'/'x420' etc. for 10-bit.
+- Pixel buffers use a row alignment of 64 and a plane alignment of 4096. The decoder writes straight into the IOSurfaces mapped with selector 3.
+
+Mapping to Venus:
+- Convert AVCC to Annex-B: replace each length prefix with a start code. Use a bounce input buffer, since the ring is the plugin's.
+- Selector 0: SESSION_INIT, then parse the SPS for the size, DPB and bit depth.
+- Selector 2: ETB with frame# as the input tag, and FTB of the given pool buffer.
+- FBD and the dynamic-mode RELEASE_BUFFER_REFERENCE events fill the record's release list.
+- Output memory has two routes:
+  - (a) Venus decodes into contiguous memory below 4 GB, and the kernel copies into the IOSurface.
+  - (b) Zero-copy: a translating Venus SMMU context with page tables over the IOSurface pages. This is the end goal; (a) comes first.
+
+## Stage 1 result (xnu 1322, mk_venus1.py, kernel run-48126537067, 2026-12-08)
+
+`lv_venus=5` (default 0): run vn5c - "HFI up: VENUS READY", firmware `VIDEO.VE.4.4-00066` (PROD, built
+Nov 28 2019), hw version 0x30330501, SYS_INIT done with error 0 and 83 properties; CODEC_SUPPORTED decoders
+0x73fe (H.264 0x2 and HEVC 0x2000 among them). iOS boots normally next to it. What it took:
+- The venus GDSC is on at boot; core0 GDSC, the video branches and the vcodec0 handoff as in Linux; the core
+  clock root is left as found (XO).
+- No Venus register may be read before the firmware runs (vn2 hung on the wrapper/CPU_CS reads).
+- PAS 9: init_image, mem_setup (0x98000000 + 0x500000, image relocatable), auth_and_reset, VIDEO_VAR all 0;
+  set_remote_state(resume) gives -48, as Linux expects on the first start.
+- MMSS SMMU (0x0CD00000): 52 SMRs, 17 CBs, only SMR0 in use, unmatched streams fault. 18 Venus streams
+  (0x400..0x42d) on an identity bank (CB16, M=0) work; the plain-ldr/str rule holds here too.
+- HFI memory: 0x98800000 hung the phone on the first access (vn5; not reserved in the DT, cause unknown); the
+  modem pool works. The UC region must be aligned: 4 KB aligned gave boot status 4 (refused), 1 MB works.
+- Polling only; the debug queue gives the firmware's own log lines ("fw:").
+Open: the SFR page reads "CPUSS WD Timeout or Unknown Exception" right after a clean init (stale text or
+the firmware's default; watch it in stage 2).
+
+## Stage 2 result (xnu 1323, mk_venus2.py, kernel run-48139547549, 2026-12-08)
+
+`lv_venus=6`: run vd5 - "TEST DECODE PASSED": a built-in H.264 stream (4 frames 128x128, baseline) decoded by
+Venus, all 4 NV12 frames bit-exact with ffmpeg's decode (CRC32 of the frame and of the Y plane), EOS and the
+whole teardown (STOP, RELEASE_RESOURCES, SESSION_END) clean. Run vd6 (`lv_venus_codec`, default 3 = both): the same 4 frames as
+HEVC (libx265, VPS+SPS+PPS, IDR, 3 TRAIL) are bit-exact too. NV12 out: stride 128, UV right after 128 lines.
+What it took (runs vd1-vd4):
+- The decode core's GDSC under software control. With HW_CONTROL (as Linux sets it) the firmware hung at its
+  first core job ("VenusCoreCtrl: SID_1 = 0x0", then no EBD, no answer to STOP). Boot-arg `lv_venus_hwctl`,
+  default now 0.
+- Core clock root GPLL0/4.5 = 133 MHz (`lv_venus_rcg`, default now 0x508; XO alone did not cure the hang but
+  the firmware boots 3x faster). All 20 Venus streams in the SMMU (`lv_venus_nsid`, default now 20).
+- Output buffers in dynamic mode (BUFFER_ALLOC_MODE). Static SET_BUFFERS for OUTPUT is refused ("Invalid 2
+  buffer"). FRAME_SIZE is for the input only.
+- The firmware raises SESSION_SEQUENCE_CHANGED (0x1000003, data sufficient 0x1000001) on the first IDR and holds
+  the frame until SESSION_CONTINUE. Reference outputs come back with flag READONLY (0x200) and are freed by
+  RELEASE_BUFFER_REFERENCE events (0x1000006) later.
+- Internal buffers for 128x128: SCRATCH_1 160 KB + PERSIST_1 148 KB; 18 outputs required (hold count).
+The per-frame times in the log (22-34 ms) are the polling loop (IOSleep(1) per check, firmware debug log on),
+not the decoder; real throughput needs the IRQ (SPI 287) and the debug log off.
+
+## Stage 3a result: a translating Venus SMMU bank (xnu 1324, mk_venus3.py, 2026-12-08)
+
+With `lv_venus_iommu=1` the Venus bank (CB16) translates:
+- IOVA 0-3 GB is an identity map of 1 GB blocks, so the firmware, the HFI region and the pool buffers keep their addresses.
+- IOVA 3-4 GB is a window mapped page by page. The tables live in the modem pool, Normal NC.
+
+The test decode in runs vi7/vi8 (and vi9, the cleaned patch: known-good kernel run-48162630346) wrote its output into ordinary cacheable kernel pages above 4 GB (PA 0x10e928000) through the window. H.264 and HEVC are bit-exact. So iOS's own IOSurface pages can be Venus outputs, with no copy and no contiguous memory.
+
+What it took:
+- The bank is programmed the way Linux's arm-smmu does it: SCTLR M|TRE|AFE|CFRE|CFIE, CBAR BPSHCFG non-shareable, TCR SH0 outer shareable, TCR2 SEP upstream, and TTBR0 written in one 64-bit store.
+- Without those settings, runs vi2-vi6 faulted on every walk, including the SMMU's own ATS1PR (PAR 0x203). That happened whatever the tables held, wherever they were, and from either start level. Which of the settings matters was not isolated.
+- Faults must terminate, never stall (CFCFG 0). In vi1 a stalled Venus access held the MMSS bus, and iOS never reached SpringBoard.
+
+## Stage 3b result: AppleD5500 on Venus (xnu 1325, mk_venus4.py, 2026-12-09)
+
+`lv_venus=7` publishes an IOService `AppleD5500` (user client `AppleD5500UserClient`, property `HEVCSupported`).
+H264H8.videodecoder in mediaserverd finds it and VideoToolbox decodes through Venus.
+
+Run va4 (kernel run-48172067156): a YouTube video in Safari, H.264 360x640.
+- 1646 frames in, 1646 done, 0 errors, 0 pool index mismatches, none copied (all written in place).
+- 5.4 ms per frame from the decode call to the answer. That includes the 1 ms polling of the message queue.
+- The user watched it: normal speed, the right colours.
+
+How it works:
+- The pool pixel buffers have Venus' own NV12 layout. Selector 0 answers the coded size as stride 128-aligned
+  and lines 32-aligned, the plugin turns that into the buffers' extended pixels, and CoreVideo lays the planes
+  out the same way as Venus (run va2: Y bytes per row 384, UV plane right after 640 lines; Y starts at 4096).
+  The surfaces are mapped into the IOMMU window and Venus writes them in place. A surface with another layout
+  gets a private buffer that is copied over (never needed so far).
+- The plugin's pool size comes from Venus' output count (18 for 360x640: DPB answer 15).
+- One Venus output is queued per decode call, so the picture lands in the buffer the plugin sent with that frame.
+- READONLY outputs stay references. Venus' RELEASE_BUFFER_REFERENCE events put them on the next frame's
+  release list; the rest are listed in the reply of selector 1.
+- A decoded frame moves the IOSurface's seed (`sweet_surface_touch`). GL keeps texture copies by (id, seed):
+  without the new seed the recycled pool buffers showed old frames (run va2, "frames changing very fast").
+- Cache: the ring sample and the response record are cleaned/invalidated around the kernel's access, the
+  output planes before Venus gets them and after it wrote them.
+- A pump thread drains the message queue: every 1 ms while a session lives, every 1 s otherwise.
+- The IOMMU window has an allocator now (1 MB granules, unmap with a TLB flush).
+
+Refused at selector 0, so VideoToolbox stays on its software decoder:
+- Anything that is not 4:2:0 8-bit: H.264 profiles other than 66/77/88/100, HEVC other than Main / Main Still.
+- The wallpaper's HEIC tiles are HEVC profile 4 (range extensions): refused, decoded in software as before.
+
+Open:
+- One HEVC 512x512 Main session per boot is created and closed by mediaserverd with no frame (a probe or a
+  tile session; not looked into).
+- Twice (va2, va3) the phone stopped answering USB commands some minutes after a video and a sleep. iOS itself
+  kept running. Runs va4 (video, then 150 s of sleep) and va5 (1677 frames, then 600 s of sleep) did not
+  show it.
+- Screenshots of a playing video tear (lv:shot reads the panel over several frames).
+- HEIC wallpaper tiles (HEVC profile 4, not 4:2:0 8-bit) are refused at create and stay with the software
+  decoder; every boot opens one HEVC 512x512 session that ends with no frame.
+
+### The Venus interrupt (xnu 1328, mk_venusirq.py, 2026-12-09)
+
+The message pump polled every 1 ms while a session lived. Now SPI 287 (INTID 319, level; the stock vidc node)
+wakes it: the handler does what Linux's venus_isr() does (status read, CPU_CS_A2HSOFTINTCLR, WRAPPER_INTR_CLEAR)
+and the pump sleeps until it, a waiter, or a safety look (`lv_venus_irq_ms`, 100 ms with a session, 1 s
+without). `lv_venus_irq=0` polls as before; an interrupt storm or 20 messages with no interrupt fall back to
+the poll by themselves. Run vq1 (kernel run-48186350389, the same YouTube video): 1661 frames, 0 errors,
+5128 us per frame (5372 with the poll); 5006 messages, 4983 interrupts, 6824 pump wake-ups in 143 s (the poll
+woke about 1000 times a second for the life of the session).
+
+### On by default, 1080p, HEVC (xnu 1329-1331, 2026-12-09)
+
+Test media without sound (the user's rule: no video with sound): a LAN page that plays three own ffmpeg test
+files muted and inline - H.264 High 1080p30, HEVC Main 1080p30, H.264 High 720p60 - and reports
+`getVideoPlaybackQuality()` every second.
+
+- **Idle cost** (screen off, on battery, 180 s each): 1335 / 1341 mW with lv_venus=0, 1346 / 1363 mW with 7 -
+  about 16 mW, at the edge of the noise. The clocks stay on; gating them is not worth a patch now.
+- **Robustness** (run vr1): pause and resume of a playing video, mediaserverd killed in the middle of one
+  (the session closes: 795 frames, 0 errors; the system goes on, lv:fastboot answers).
+- **xnu 1329** (mk_venusdef.py): `lv_venus` is 7 by default; `lv_venus=0` gives the software decoders back.
+- **1080p** (run vg2): H.264 1080p30 600 of 600 frames, 0 errors, 0 dropped; H.264 720p60 1200 of 1200.
+  The pool is 18 surfaces of 3 MB in place.
+- **HEVC** (xnu 1331, mk_venusreconf.py): the 1080p HEVC file gave a black picture whose clock ran. After the
+  parameter sets Venus sends SEQUENCE_CHANGED; for this stream with "insufficient resources", and the plain
+  SESSION_CONTINUE the driver answered with made the firmware say "vDec_Continue: Load Resources failed due to
+  internal buffer attachment". Now, as Linux's vdec does: requirements asked again, output count and size
+  stated again, the scratch buffers released and set anew (here 2 released, 25 MB set; the persist ones stay),
+  then CONTINUE - all inside the message pump. Run vh1: HEVC 1080p30 twice 600 of 600 frames, 0 errors, the
+  H.264 files as before. A new sequence with another picture layout or more outputs than the pool has ends
+  the session with errors (not seen yet). `lv_venus_reconf=0`: the old answer.
+
+Known-good kernel: run-48199584793 (xnu 1325-1331).
+
+## Plan
+
+1. **Venus bring-up in the kernel** (xnu patch, boot-arg `lv_venus`, default 0 until it works): GDSCs (venus,
+   venus core), clocks, SMMU context for Venus, firmware load through TZ PAS (`image/venus.mdt` + `.b00`-`.b04`,
+   ~0.95 MB, in the phone's own `modem` FAT partition: `topaz_part_fw_size/read` (TopazModem.cpp) read them, so
+   nothing is packed or copied into the repo), HFI queue table, SYS_INIT,
+   SYS_GET_PROPERTY. Log lines `LV VENUS`. Success = SYS_INIT_DONE and the firmware version string.
+2. **Test decode in the kernel**: one session, H.264 then HEVC, a small built-in stream (generated, not
+   downloaded), output NV12 into a kernel buffer, CRC logged. Measures the decode time per frame.
+3. **AppleD5500 emulation**: an IOService named `AppleD5500` with user client type 1 and the selectors above.
+   Bitstream from the ring IOSurface goes to Venus as is (length-prefixed NALs to Annex B if Venus needs it);
+   Venus output buffers are the IOSurfaces from MapPixelBuffer (mapped into the Venus SMMU context), or a
+   Venus-side pool copied into them if the stride/alignment rules do not match (NV12, 128-byte stride,
+   32-line plane alignment on Venus 4xx). Frames are sent back through the async port in display order.
+4. **Check on the phone**: Photos video, Safari video, the boot wallpaper (CollectionsPoster HEIC decode time
+   and kills), CPU load during playback (LVP lines), idle current with the Venus clocks gated.
+
+Rules: tunables are boot-args with defaults; the Venus firmware stays on the phone; no Apple files in the repo.

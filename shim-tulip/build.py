@@ -14,7 +14,7 @@ TOOLS = sys.argv[2]
 sys.path.insert(0, TOOLS)
 import fdt  # minimal DTB parser
 
-SRCS = ["start.S", "shim.c", "console.c", "mmu.c", "fdt.c", "loader.c"]
+SRCS = ["start.S", "shim.c", "console.c", "mmu.c", "mmu16k.c", "gold_clock.c", "fdt.c", "loader.c"]
 CFLAGS = ["-target", "aarch64-none-elf", "-O2", "-ffreestanding", "-fno-builtin", "-nostdlib",
           "-fno-pic", "-mgeneral-regs-only", "-mstrict-align", "-fno-stack-protector",
           "-Wall", "-Wextra", "-I", HERE]
@@ -29,13 +29,13 @@ def run(cmd):
     return r.stdout
 
 
-def build_shim(bpp, ping=False, boot=False):
+def build_shim(bpp, ping=False, boot=False, mixed16k=False):
     d = os.path.join(OUT, f"b{bpp}" + ("p" if ping else "") + ("x" if boot else ""))
     os.makedirs(d, exist_ok=True)
     objs = []
     for s in SRCS:
         o = os.path.join(d, os.path.splitext(s)[0] + ".o")
-        run(["clang"] + CFLAGS + [f"-DFB_BPP={bpp}"] + (["-DPING=1"] if ping else []) + (["-DBOOT_XNU=1"] if boot else []) + ["-c", os.path.join(HERE, s), "-o", o])
+        run(["clang"] + CFLAGS + [f"-DFB_BPP={bpp}"] + (["-DPING=1"] if ping else []) + (["-DBOOT_XNU=1"] if boot else []) + (["-DTULIP_16K=1"] if mixed16k else []) + ["-c", os.path.join(HERE, s), "-o", o])
         objs.append(o)
     elf = os.path.join(d, "shim.elf")
     run(["ld.lld", "-T", os.path.join(HERE, "shim.ld"), "--build-id=none", "-N", "-o", elf] + objs)
@@ -126,6 +126,10 @@ def main():
         open(os.path.join(OUT, "tulip-shim-boot.bin"), "wb").write(boot)
         p = os.path.join(OUT, "tulip-boot.img")
         print("[+]", p, pack_bootimg(stock, gzip.compress(boot, 9, mtime=0) + dtbs, p, payload)[:16], "payload", len(payload))
+        boot16 = build_shim(32, boot=True, mixed16k=True)
+        open(os.path.join(OUT, "tulip-shim-boot-16k.bin"), "wb").write(boot16)
+        p16 = os.path.join(OUT, "tulip-boot-16k.img")
+        print("[+]", p16, pack_bootimg(stock, gzip.compress(boot16, 9, mtime=0) + dtbs, p16, payload)[:16], "payload", len(payload))
     # liveness-test variants: differ only in how the bootloader is asked to load them
     ping = build_shim(24, ping=True)
     a = ping

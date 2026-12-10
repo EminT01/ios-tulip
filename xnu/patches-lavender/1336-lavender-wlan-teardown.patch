@@ -1,0 +1,36 @@
+From 6daf5447b6a69ee7791ab06b2ee265616e845367 Mon Sep 17 00:00:00 2001
+From: lv <lv@localhost>
+Date: Wed, 9 Dec 2026 07:02:53 +0000
+Subject: [PATCH] lavender 1336 wlan teardown
+
+A link ends with VDEV_STOP, PEER_DELETE, VDEV_DOWN: VDEV_DOWN first restarted the firmware (xnu/src/mk_wlanteardown.py).
+---
+ iokit/Kernel/arm/TopazModem.cpp | 9 +++++----
+ 1 file changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/iokit/Kernel/arm/TopazModem.cpp b/iokit/Kernel/arm/TopazModem.cpp
+index 578719b..7f04f8d 100644
+--- a/iokit/Kernel/arm/TopazModem.cpp
++++ b/iokit/Kernel/arm/TopazModem.cpp
+@@ -4889,13 +4889,14 @@ static void
+ w_teardown(void)
+ {
+ 	if (s_state >= S_START) {
+-		if (s_state >= S_4WAY) {
+-			w_vdev_simple(CMD_VDEV_DOWN, TAG_VDEV_DOWN);
+-		}
++		/* lavender (mk_wlanteardown.py): stop first; VDEV_DOWN first restarted the firmware */
++		w_vdev_simple(CMD_VDEV_STOP, TAG_VDEV_STOP);
+ 		if (s_state >= S_AUTH) {
+ 			w_peer(CMD_PEER_DELETE, TAG_PEER_DELETE, false);
+ 		}
+-		w_vdev_simple(CMD_VDEV_STOP, TAG_VDEV_STOP);
++		if (s_state >= S_4WAY) {
++			w_vdev_simple(CMD_VDEV_DOWN, TAG_VDEV_DOWN);
++		}
+ 	}
+ 	if (s_state == S_UP) {
+ 		w_link(false);
+-- 
+2.53.0
+

@@ -1,0 +1,300 @@
+# METAL-PLAN: Metal on the Adreno 512 (Mesa freedreno) for iOS 16.7.16
+
+Why: Metal-only parts of iOS do not work without an MTLDevice. Seen so far: the lock screen's Astronomy poster
+(AegirPoster, NanoUniverse renderer) aborts in a loop and PosterBoard shows its fallback gradient (GPU-PLAN
+2026-11-28). The user asked for Metal (2026-12-02). Research notes: dump/metal-research.md (not in the repo).
+
+## How iOS finds a Metal driver (checked in our 16.7 dyld cache unless marked)
+
+- Metal.framework / IOGPU.framework (`registerDevices`) read two registry properties of the GPU accelerator
+  service: `MetalPluginName` (bundle `/System/Library/Extensions/<name>.bundle`) and `MetalPluginClassName`
+  (the device class). Missing keys: "bad MetalPluginClassName property (null)", "Zero Metal services found", nil.
+- Apple's A11 driver: AGXMetalA11.bundle, class `AGXA11FamilyDevice`, `-initWithAcceleratorPort:simultaneousInstances:`;
+  base classes in IOGPU.framework: `IOGPUMetalDevice` (`-initWithAcceleratorPort:options:`), `IOGPUMetalBuffer`,
+  `IOGPUMetalTexture`, `IOGPUMetalCommandQueue`, `IOGPUMetalCommandBuffer`, encoders, heaps.
+- Shader compiler plugin (MTLCompiler.framework): `MTLCompilerCreate`, `MTLCompilerBuildRequestWithOptions`,
+  `...WithSerializedBitcode`, `MTLCompilerReleaseReply`, `MTLCompilerDelete`; it is handed AIR (Apple's LLVM IR).
+  A paravirtual iOS VM driver (vphone, 2026) needed this plugin before backboardd accepted the device (research).
+- Precompiled shaders: .metallib = AIR LLVM bitcode per function (format reverse engineered: MetalLibraryArchive,
+  naga wiki). darlinghq/indium's Iridium (0BSD) translates AIR to SPIR-V; Mesa has spirv_to_nir -> ir3.
+
+## The risk
+
+Once Metal returns a device, QuartzCore, CoreImage, WebKit etc. may switch from our GL path to Metal; a partial
+device would take down the UI. Every stage is behind a boot-arg (`lv_metal`, off by default) and hands the device
+only to an allow-list of processes (the device's init returns nil elsewhere). QuartzCore stays on GL.
+
+## Stages
+
+0. Facts on the phone: which service/class `registerDevices` matches, which bundle/class it then loads, what the
+   sandbox of PosterBoard/AegirPoster allows (iokit-open), with our kernel publishing the two keys (bundle missing).
+1. A device that exists: our bundle (dylib built in userland CI) with a device class answering the MTLDevice
+   protocol (name, limits, supportsFamily Apple2/3), queue/command buffer that complete at once, buffers in
+   IOSurface/shared memory, textures as Mesa resources, present of a CAMetalLayer drawable as a clear colour.
+   Target: AegirPoster stops crashing (no ReportCrash load), PosterBoard shows the poster's frame (clear colour).
+2. Blits, real textures from IOSurfaces (eagl's import path), present through the existing display path.
+3. Shaders: metallib -> AIR -> Iridium -> SPIR-V -> spirv_to_nir -> our lowering (pointers to SSBO + offset,
+   no global memory on a5xx) -> ir3; first offline (cache keyed by the metallib HASH tag), then at run time;
+   render pipelines, then compute. Target: AegirPoster draws the Astronomy wallpaper.
+4. The compiler plugin and wider allow-list, process by process, measured (fps, memory) against the GL path.
+
+Estimates (research): stage 1 one to two weeks, stage 2 three to six weeks, stage 3 two to four months.
+
+## Progress
+
+- 2026-12-02, stage 0/1a (xnu 1226 + 1227, userland/metal/LVMetal.m): with lv_metal_plugin=LVMetal the kernel names
+  the plugin on IOAcceleratorES and installs /System/Library/Extensions/LVMetal.bundle from the payload. Metal's
+  checks, in the order met: the bundle's NSPrincipalClass must be a subclass of the private _MTLDevice (made at load
+  under it, objc_allocateClassPair, methods copied from LVMetalDeviceImpl) -> [[cls alloc] initWithAcceleratorPort:]
+  -> MTLAddDevice asserts conformsToProtocol:MTLDeviceSPI (added at run time) -> _MTLDevice's own init must run
+  (objc_msgSendSuper; else newDefaultLibraryWithBundle: crashes on a NULL library builder) -> CAMetalLayer wants
+  extended-range formats: supportsFamily: answers Apple1-4/Common1-2. Gating: the _MTLDevice subclass exists only in
+  lv_metal_procs (default AegirPoster,SpringBoard); a nil init elsewhere made QuartzCore retry forever and backboardd stopped
+  drawing (mt4), so other processes get a plain NSObject class and Metal passes the plugin over (UI on GL as before).
+  Now (mt8): AegirPoster gets the device, loads its default library, asks supportsFamily Apple3/Apple6, then dies in
+  its renderer as before Metal (nil inserted into an array): _MTLDevice's own newTexture/newBuffer/pipeline answer nil.
+  Next: real objects - MTLBuffer (shared memory), MTLTexture (Mesa resource / IOSurface), MTLCommandQueue/Buffer,
+  then render pipelines (shaders, stage 3).
+- 2026-12-02, stage 1b (LVMetalObjects.m): buffers (memory), textures (own memory, or an IOSurface's for render
+  targets; block-compressed ASTC/ETC2/EAC/PVRTC handled in size and copies - CLKUIMetalAtlas uploads ASTC), command
+  queue / buffer (work at commit on the CPU: render passes clear their attachments, draws only counted), blit and
+  compute encoders, placeholder pipeline/sampler/depth states. Run mtb: AegirPoster no longer crashes (no ReportCrash
+  load), commits frames of 3 passes / 5-16 draws into PosterBoard's IOSurfaces (1125x2436 R8 and BGRA); the lock screen
+  still shows PosterBoard's gradient (nothing drawn yet). Stage 1 target reached. Next: stage 3, shaders.
+- 2026-12-02, stage 3 step 0 (offline, WSL): darlinghq/indium built (libvulkan-dev, LLVM 21); mtl2spv on NanoUniverse's
+  default.metallib (AegirPoster's shaders) stopped at "unsupported function constant type half" - a half branch
+  (Float16 spec constant) added to src/iridium/air.cpp (local patch, /root/lv-work/metal/indium) -> all 27 functions
+  translate (aegir_*/classic_*/globetrotter_* vertex and fragment shaders: earth, luna, saturn, starfield, sun, post,
+  display...). spirv-val: one error, OpDPdx on a half vector (Vulkan wants 32-bit derivatives). Capabilities used:
+  Shader, Float16, Int8/16/64, ImageQuery, PhysicalStorageBufferAddresses (device pointers - the hard part on a5xx).
+  Next: an offline spv -> spirv_to_nir -> ir3 (a512) tool on our Mesa tree (Mesa 25 has no ir3 command line).
+- 2026-12-02, stage 3 step 1 (offline, userland/metal/spv2ir3): spirv_to_nir -> Vulkan-style prep (inline, remove
+  non-entrypoints, vars_to_ssa) -> IO lowering -> explicit IO -> our a5xx lowering -> ir3_finalize_nir -> ir3 variant
+  for gpu 512. All 27 NanoUniverse functions compile (5-550 instructions, e.g. aegir_saturn_fsh 550, aegir_display_fsh 5).
+  Our lowering, because the a5xx back end (ir3_a4xx.c) has no global memory and no 16-bit memory/varying forms:
+  - Metal buffers: Iridium turns each buffer argument into a UBO holding a 64-bit device pointer
+    (PhysicalStorageBuffer). A pointer is defined as (SSBO slot << 32 | byte offset): load/store_global become
+    load/store_ssbo(hi, lo); ir3 emits `ldgb g[rN]` with the slot in a register. The driver binds each MTLBuffer as an
+    SSBO slot and writes (slot << 32 | offset) into the argument UBO. vulkan_resource_index -> flat index set*8+binding+1.
+  - 16-bit: SSBO/UBO loads in 32-bit words (nir_lower_mem_access_bit_sizes, shifts for 2-aligned half data); half
+    varyings passed as 32-bit (VS store_output widened, FS load_input narrowed after the load).
+  - Textures/samplers: separate objects, flat binding set*8+binding (nir_lower_samplers).
+  Not checked yet: the half derivative (spirv-val error) compiles without complaint, its result is unverified.
+
+- 2026-12-02, stage 3 step 2 (code, not yet on the phone): the run-time path.
+  - lvmtl (userland/metal/lvmtl.c/.h, built into libOSMesa by a Mesa patch the CI makes with mkpatch.py): its own
+    freedreno screen + pipe_context (sysmem: a5xx emits graphics SSBOs for the fragment stage only, not in binning;
+    all buffers of a draw are bound as one SSBO space), shaders from serialized NIR or from SPIR-V with
+    specialization constants (lvlower.c, the lowering shared with spv2ir3), samplers/blend/depth CSOs, buffers with
+    a persistent map, textures (Metal formats -> pipe formats incl. ASTC/ETC2), IOSurface import, passes (clears),
+    draws (vertex pulling: no vertex elements; viewport y flipped for Metal's top-left origin, clip_halfz), flush+wait.
+    LVMetal finds it with dlopen/dlsym (none: CPU path as before; boot-arg lv_metal_gpu=0 forces that).
+  - The cache (tools/metalcache.py, format LVMC0002): per function the binding table (Metal buffer index per pointer
+    slot, texture/sampler slots, embedded samplers), NIR built with the constants' defaults, and the library's SPIR-V.
+    Local only (made from Apple's metallibs), into the payload as LVMetal.cache; xnu 1228 installs it as
+    LVMetal.bundle/shaders.lvmc.
+  - Function constants: NanoUniverse's shaders use 33 of them (aegir_luna_fsh: 156 instructions with defaults, 398 with
+    one constant set), so LVMetal hooks MTLFunctionConstantValues' setters and the library's specializing calls
+    (newFunctionWithName:constantValues:..., ...Descriptor...) to keep the values on the function; a pipeline then
+    compiles from SPIR-V with Iridium's SpecIds (3 + index, defined flag 3 + 65536 + index).
+  - LVMetal: buffers are gallium buffers; textures get a gallium texture at first GPU use (CPU writes uploaded);
+    LVPipeline/LVSampler/LVDepthState hold CSOs; the render encoder records struct lvmtl_draw per draw (pointer UBO =
+    SSBO slot << 32 | offset); commit runs the passes on the GPU and waits.
+
+- 2026-12-02, stage 3 step 2 on the phone (runs mtc-mtk, kernel run-46854109735 = xnu 1229, userland 46859574482):
+  - AegirPoster's sandbox lets lvmtl open the GPU (FD512); the cache loads; shaders are built on the phone in 1-22 ms
+    (aegir_pass_vsh, starfield, star, earth, luna, threshold, post, sprite); commits of 3 passes / 5 draws all run on
+    the GPU (64-95 ms a commit with the wait), no crash.
+  - xnu 1229 (mk_surfbpe.py, boot-arg lv_surf_bpe, default 1): PosterBoard's targets are 1125x2436 'A008' surfaces
+    (1 byte, rows 1152); RedwoodGPU shared only 4-byte surfaces with the GPU. Now 1/2/8-byte ones with 64-byte rows too
+    (mth: no "some targets CPU").
+  - Function constants: hooking MTLFunctionConstantValues' setters (also on MTLFunctionConstantValuesInternal) or the
+    library's specializing calls made AegirPoster spin (mtd, mtg): removed. The functions seen so far have no constant
+    values (no -baseFunctionConstantValues); the cache's defaults are used. Specialization from SPIR-V stays ready.
+  - Not seen yet on screen: the lock screen's poster is "Collections" (the red-blue gradient is that poster, not a
+    fallback); AegirPoster renders the Astronomy ("Planetarium") previews. In the poster gallery every preview is
+    black, also of posters without Metal (Emoji, Colour, Collections): a PosterBoard snapshot problem of its own.
+    AegirPoster sometimes stays busy (20-40 % CPU) without making textures or commits (mtk). Found with LVMetal's
+    watchdog (lv_metal_watch, thread stacks when nothing is committed 15/35/55 s after the GPU path came up; run mtm):
+    its main thread waits in xpc_connection_send_message_with_reply_sync under CoreLocation (CLCopyTechnologies...):
+    locationd does not answer (idle, 0-2 % CPU). Not Metal: the Planetarium poster needs the location first. The
+    editor of the poster then waits for its first frame and shows black with no buttons. Why locationd hangs
+    (sweetsample=locationd + tools/ksym.py, run mtp): its main thread makes a CLMescalSigner (FairPlay "Mescal"
+    signing, obfuscated) whose mach_msg to fairplayd.H2 blocks in ipc_mqueue_send_locked - the port's queue is full.
+    fairplayd.H2 (xnu 1230 EXIT lines, run fp2) returns from main with status 0 right after start: it needs the
+    IOKit user client com_apple_driver_FairPlayIOKitUserClient (Apple's FairPlayIOKit kext, device keys), which our
+    kernel has not; launchd starts it again for the queued messages, 22 times a run. FairPlay is DRM with device keys:
+    no stand-in. So the Planetarium poster cannot get past location here; Metal is tried on other users instead.
+  - Ways to drive it: lv:swipe x y x y 1500 (long press) opens the poster switcher and launches AegirPoster; "+" opens
+    the gallery; tapping a Planetarium card opens its editor (nothing is added without the "Add" button).
+
+- 2026-12-02, first Metal picture on screen (runs prd5-prdd, userland 46896776559, kernel run-46871228587, cache with
+  NanoUniverse + PridePoster + 8 MPSImage kernels): the lock screen's "Collections" poster is PridePosterExtension (the
+  red-blue gradient was its look without Metal). Fixed on the way: device limits (maxBufferLength 0 made MetalKit mesh
+  buffers nil, ModelIO threw), userDictionary/globalTraceObjectID, compute (kernels in the cache, lvmtl_dispatch,
+  pipeline per threadgroup size, encoders in order at commit), 16-bit SSBO stores (32-bit words / atomics), images
+  (written textures: image slot = Iridium binding | 0x80 in the cache, set_shader_images), MPS kernels (local Iridium
+  patches: llvm.fmuladd/fma, IRIDIUM_ONLY to take single functions of MPSImage's metallib; metalcache lib:fn1,fn2),
+  render pass resolveTexture (Pride draws into a memoryless target and resolves into PosterBoard's IOSurface: copied
+  with a pipe blit). Now the poster shows a red-to-black gradient: Pride's frame through our GPU, not complete yet
+  (no ribbons). Tools: lv_metal_thumb (read-back), uncaught-exception stacks, lv_metal_watch.
+
+- 2026-12-02, compute on a5xx (runs prdl-prdp, cst1-csta): every Pride/MPS dispatch faulted the GPU (SMMU FSR 0x402, FAR
+  0x41a800; reset; after 20 resets the UI stops). Self-tests in lvmtl (lv_metal_cstest=1: one-thread and 32x4x(9x23)
+  kernels: SSBO stores constant/dynamic slot, atomics, image store, texture fetch) all pass; T9 (cstest>=2: the real
+  MPS kernel F11H from the cache with Pride's parameters, R16F output, a render pass before) passes too - until its
+  sampler is ClampToZero (cstest=6): FAR 0x41a800. a5xx compute reads the border colour table from a base freedreno
+  never sets (a4xx has TPL1_TP_CS_BORDER_COLOR_BASE_ADDR; a5xx's register is not in the xml). lvmtl gives kernels a
+  clamp-to-edge twin of border-colour samplers (texels past the edge only differ). Now no reset in a whole Pride run.
+  Also: images at IBO num_ssbos + i (8 SSBO slots), lv_metal_compute=N (dispatch limit, default 0 until proven),
+  debug lv_metal_ir3dbg (bit 31: wait + read back after each dispatch), userland CI keeps Mesa in the actions cache.
+  Still: the Pride card stays black (next: thumbs of the ribbon pass with compute on).
+
+- 2026-12-02, the particle kernels wrote nothing (runs cste-cstl, prdv): Pride's `setup` (and `updateParticles`) left the
+  160 KB particle buffer empty and the GPU hung (no progress, SMMU FAR 0x0001d70affff0300). Self-tests T14-T17 (2048
+  threads with setup's 64-bit address maths, ldgb through a pointer, setup's shape through lvmtl_dispatch with two
+  buffers, a long program) pass; T18 (atomic and + atomic or, the form nir_lower_mem_access_bit_sizes gives 16-bit
+  stores) hangs with FAR 0x1ffff0300: the Adreno 512 takes the atomic's data register and the register after it for
+  the 64-bit address (data 0xffff0000; in setup the next register held 0x3ca3d70a). The upstream source order (data,
+  dword offset, byte offset) and (byte offset, dword offset, data) both fault; the right encoding is not known yet
+  (userland/mesa/freedreno-a5xx-atomic.patch + lv_metal_atomic=N keep the orders selectable, T18 runs only then - one
+  order a boot: three hangs in a row took the phone off USB). Fix: lvlower.c turns those and/or pairs into load,
+  merge, store of the word (two threads storing the two halves of one word at once could lose one; a thread writing
+  its own record cannot). setup now fills the buffer (T12: 32768 words), a whole Pride run has no reset and the
+  1125x2436 target shows diagonal bands in the thumbs. Real Metal atomics in kernels stay unsupported on a5xx.
+- 2026-12-02, IOSurfaces with 64-byte rows: Pride's animation frames go to IOSurfaces it makes itself (BGRA8Unorm_sRGB,
+  1125 pixels in rows of 4544 bytes); freedreno's import wants rows of gmem_align_w pixels (256 bytes) for the GMEM
+  resolve ("surface N as 81: no", frames drawn nowhere). lvmtl draws to memory only, where the a5xx pitch registers
+  count in 64 bytes: userland/mesa/freedreno-lvpitch64.patch + fd_lv_pitch64 set by lvmtl_init.
+- 2026-12-03, the frame is right, not yet on screen (runs prdx-prez): the surfaces Pride draws hold the real poster
+  (white ground with diagonal ribbons in the flag's colours, and a dark variant: read back by the CPU after the commit).
+  Pride presents them itself (-[CAMetalDrawable present], not through the command buffer); QuartzCore's
+  layer_private_present_impl puts the surface into the CAMetalLayer's image queue (CAImageQueueInsertImage succeeds)
+  and gives the drawable up a second later (-didPresentAtTime: 0), and the render server never attaches one of those
+  surfaces (eagl attach log, runs pret-prey). Two things learnt on the way:
+  - the lock poster here is "Collections" (CollectionsPoster, the red-to-blue gradient; it uses Metal only through
+    VideoToolbox's transfer kernels), and the striped Pride poster in the gallery's editor is CoreAnimation's own:
+    the same picture without LVMetal (run prex2). Pride's Metal frames belong to something not on screen in these runs
+    (most likely its wake / unlock animation), so "not shown" is not yet a bug of ours.
+  - VideoToolbox's VTMTSComputeFunction (CollectionsPoster) needs three things Iridium lacks: a static initializer with
+    branches (a switch over FourCCs), texture indices that are function-constant expressions
+    ([[texture(expr)]], air.location_index = a global the initializer computes) and loops with several exits.
+  Tried and removed (did not change what is on screen): an IOSurface sublayer per CAMetalLayer showing each presented
+  drawable, the lv-gpuw value and a seed bump after the commit, eagl re-copying attached surfaces whose seed moved.
+  Kept: boot-arg lv_metal_calog=1 (who makes the surface textures, CAMetalLayer / CAMetalDrawable calls, the layer).
+  VideoToolbox kernel, first steps (local Iridium, not in this repo): loops with several exits (lower-switch,
+  fix-irreducible, unify-loop-exits before structurizecfg), air.pack / air.unpack for unorm rgb10a2, 4x8, 2x16, a
+  pre-pass for branchy static initializers (a switch over FourCCs is not flattened yet). The existing cache rebuilds
+  byte for byte the same. Still open: constant expressions as operands (LLVM value kind 10), texture indices from
+  function constants (to be evaluated per specialization at run time).
+  2026-12-03 later: VTMTSComputeFunction now translates to SPIR-V (3.5 MB) and compiles with spv2ir3, with these
+  local Iridium changes: a branchy static initializer is called at the start of the kernel and inlined (structurized
+  with it), integer types of odd widths (i2 from a narrowed switch) live in 32 bits sign-extended, reads through a
+  null / inttoptr address (paths the function constants rule out) are undefined values, a load through a select of
+  two constant-buffer pointers is a select of two loads, float -> bool conversion, fmin3 / fmax3 / fmedian3.
+  What is left before CollectionsPoster's transfers can run (plan):
+  1. texture indices from function constants: each such index in the AIR is `defined(FC n) ? FC n : -1` (FC n's
+     global is named ..._MTL_FC_INIT_<n>_...): Iridium writes "function-constant": n into the binding, the cache
+     keeps it, LVMetal takes the index from the pipeline's constant values;
+  2. bindings past the cache's and the A512's limits: 44 textures and 30 samplers (26 embedded) with Iridium slots up
+     to 74; after specialization only a few are left, so lvlower (at run time, after spirv_to_nir with the constants)
+     packs the slots still used into 0..15 and LVMetal binds by that table; the cache record grows (format LVMC0003);
+  3. then CollectionsPoster with Metal (lv_metal_procs=...,CollectionsPoster) and its transfer results checked by eye.
+- 2026-12-03, VideoToolbox's transfer kernel runs on the GPU (runs vta-vtp; CollectionsPoster, the lock poster):
+  - cache LVMC0003: 64 textures / samplers, 32 embedded samplers, texture indices that are function constants
+    (Iridium writes -(2000 + n), LVMetal takes the value); lvmtl_shader_spirv2 packs the slots the specialization
+    leaves (44 textures / 30 samplers -> 1 texture, 1 image) and returns the map LVMetal binds by;
+  - function constants: the values are read from the values object (-constantValueWithFunctionConstant:; the
+    setter hooks that recorded them had been off, so no function ever got its constants) and, for functions the
+    compiler service specializes, taken at -newSpecializedFunctionWithDescriptor: (lv_metal_spechook); up to 1024
+    specialization constants (this kernel: 3 + 202 values + 202 defined flags; 256 cut half of them);
+  - a big library (3.5 MB of SPIR-V) is specialized on a queue of its own (5-50 s on the phone; the main thread
+    goes on, a dispatch is skipped) and the lowered NIR is kept in the process's temporary directory: the next
+    start loads it in ~10 ms (VideoToolbox transfers once, on the main thread, right after the poster starts);
+  - commitAndWaitUntilSubmitted (VideoToolbox's commit) was missing; IOSurfaces whose rows the GPU cannot take
+    (R8, 650 pixels, 656 bytes a row) get a staged GPU copy, filled from the surface and written back after the
+    commit; a dispatch whose used texture or image is unbound is skipped (it crashed CollectionsPoster in a loop).
+  Result: the transfers write their output (394 of 512 samples, as their input), no GPU fault; the lock screen looks
+  as before (these R8 surfaces are not the visible picture). lv_metal_specdump=1 prints a function's constants
+  for spv2ir3 -m on the host.
+- 2026-12-03, Pride with its constants (run pra): MPS kernels now get theirs (1 each), Pride runs as before, no GPU
+  fault. Gallery of posters (runs gla-gld): with a Metal device in PosterBoard (lv_metal_procs=~Poster: every
+  process whose name has "Poster"; boot-args stop at 608 bytes) the previews show their widgets (Planetarium's
+  "no data", battery), not before; the wallpapers stay black. PosterBoard makes no Metal objects, and the Emoji
+  poster (CoreAnimation only) never asks for a device: the black is the snapshot of the poster's scene, which the
+  render server takes - next place to look (backboardd's offscreen snapshot path), not LVMetal.
+- 2026-12-03, gallery previews, a step further (runs gle-glh, eagl glsnaplog=1): the render server draws scene
+  snapshots into 1125 x 2436 surfaces PosterBoard and the posters make (each once, as a target) and their memory holds
+  the colours afterwards (the Collections poster's red); none of them is drawn again by the render server, and the
+  gallery's cards come from no IOSurface. Naming them GPU-written (kernel cache freshening for readers) changed
+  nothing: removed. Next: what PosterBoard makes the cards of (CPU images from the snapshots?), with its own log.
+  UI driving notes: lv:tap / lv:swipe take panel pixels (1080x2340); lv:power toggles (a second press may sleep the
+  panel or open Siri); the editor of the current poster: long press, then tap 540 2165 and 290 1200.
+- 2026-12-03, the switcher's cards tinted purple when ASTC is offered (runs asb-asl; userland 47118276160, kernel
+  run-46871228587): not an ASTC decode or colour format bug. PaperBoardUI keeps the posters' snapshots as ATX with
+  "pre-twiddled" ASTC (+[PBUIPosterVariantViewController snapshotFormat] = defaultATX, always). ImageIO's ASTCTwiddler
+  takes MTLCreateSystemDefaultDevice() and its -newTextureLayoutWithDescriptor:isHeapOrBufferBacked: (MTLTextureLayout:
+  size, alignment, watermark, copyFromLinearBytes..., copyFromTextureMemory...). With no device the writer stores the
+  blocks as they are under the pre-twiddled tag ('astc') and the CPU reader "untwiddles" nothing: it decodes an empty
+  buffer, every block the ASTC error colour ff00ff. The home wallpaper's blur for the switcher's cards
+  (-[SBAppSwitcherPageView _createOrDestroyWallpaperOverlayView], style 14, PBUIBackdropCompositor on the CPU) was made
+  of it: a flat (0.7 0.3 0.7). The GPU path was right all along (the blocks reach glCompressedTexImage2D as written).
+  Fix: LVTextureLayout (LVMetalObjects.m) - the plain order GL takes, watermark 0, so files of processes without a
+  device and ours are the same - and SpringBoard in the default lv_metal_procs (AegirPoster,SpringBoard): Metal has one
+  device list per process, a device "for ImageIO only" does not exist. With a device SpringBoard's VideoToolbox scales
+  the app snapshots on the GPU: MPSImage kernels D2F10H/V, D8F18H/V, F9H/V, U16P3F3H/V added to the local cache
+  (52 functions). Checked: blur input 1370bc (was ff00ff), output 4d7eb3 (was b34db3), the home poster's average
+  colour blue (was orange), switcher cards with their content, gallery as before, home bench 56.5 fps with / 56.6
+  without the device in SpringBoard. Open: SiriUICore's orb shaders (siriChipVert: spv2ir3, compositeSphere: Iridium
+  "unsupported LLVM value kind 0") are not in the cache - the orb draws nothing.
+- 2026-12-03, SiriUICore's orb shaders (userland 47124598751, kernel run-47127091217, runs sra/srb): all ten
+  functions SpringBoard takes are in the local cache now (62 functions) and its five pipelines compile on the phone
+  (siriChip, sphere, compSphere/compositeSphere, shadowGen/shadow, quadGen/blitNearest).
+  - siriChipVert: [[instance_id]] declared ushort; Iridium gave the 32-bit builtin to 16-bit code (invalid SPIR-V,
+    spv2ir3 refused it). Local Iridium: the value is converted to the parameter's type, as for vertex_id.
+  - compositeSphere reads its colour attachment ([[color(0)]] as an input, programmable blending). freedreno has
+    framebuffer fetch for a6xx only. Local Iridium: an air.render_target parameter of a fragment function becomes a 2D
+    texture with binding index -(4000 + n) whose texel at the fragment (texelFetch at FragCoord) is the value; LVMetal
+    marks that slot in the draw (lvmtl_draw.fbtex) and lvmtl_draw binds a copy of colour buffer n blitted right before
+    the draw (same format: an sRGB target reads back linear). Costs a batch flush per such draw.
+  - xnu 1231: lv:hold KEY MS (a key held by the host); "lv:hold power 1500" calls Siri.
+  - Not seen yet: the live orb. Siri is not switched on on the test phone - the long press shows the "turn Siri on"
+    sheet, whose orb is a picture (no Metal draw in SpringBoard).
+
+- 2026-12-07, apps without a GPU API (run ci1): Safari's image long-press (QR detection -> +[CIContext _singletonContext])
+  crashes. CoreImage takes Metal when CIMetalCopyDefaultDevice gives a device, else GL - and on iOS it takes GL as always
+  usable (wrapGLIsUsable returns 1, no CPU fallback). Without our GL stand-in (backboardd only) [EAGLContext initWithAPI:]
+  is nil, so CI::GLContext::init calls a NULL entry of a zeroed macro context. Every app using CoreImage will do the same.
+  lv_metal_procs=AegirPoster,SpringBoard,MobileSafari did not help: no "LVMetal:" line in Safari, the plugin was not
+  loaded there (sandbox / entitlement path not checked yet). Fix belongs here: a Metal device in app processes with
+  compute pipelines that run (CI kernels), or the GL stand-in in apps.
+
+## Stage 3 next: running the shaders (plan)
+
+- Iridium needs libLLVM at run time (bitcode reader), too big for the phone. So the translation runs on the host:
+  a cache tool walks the metallibs of the restored rootfs (Apple files, local only, never committed), runs mtl2spv +
+  our lowering and stores serialized NIR (nir_serialize, after our lowering, before ir3) per function, keyed by the
+  metallib function HASH. mkpayload puts the cache into the local payload (not the repo).
+- LVMetal at newRenderPipelineState: looks the vertex/fragment functions up in the cache, deserializes the NIR and
+  hands it to our freedreno gallium (PIPE_SHADER_IR_NIR create_vs/fs_state), which compiles ir3 at run time as for GL.
+  A missing function keeps today's behaviour (clear only, logged).
+- Draws: render encoder state -> pipe_context (framebuffer from the attachments' IOSurfaces as for eagl, viewport,
+  blend/depth from the pipeline, set_shader_buffers for the MTLBuffers, set_constant_buffer for the pointer UBOs,
+  sampler views/states), draw_vbo with vertex pulling (no vertex fetch: shaders read gl_VertexIndex + SSBO).
+- Then MTLBuffer/MTLTexture move to pipe_resources (shared memory now) and commit becomes a real GPU flush with
+  completion handlers on the fence.
+- 2026-12-10, **the driver and its kernels on by default** (xnu 1359 mk_metaldefault.py, LVMetalObjects.m; kernel
+  run-48477920785, userland 48477921153). Found while looking at the unlock stall (GPU-PLAN): the switcher's cards
+  behind were tinted pink again and app snapshots were flat (Settings' card one f2f2f7). Cause: lv_metal_plugin=LVMetal
+  was a boot-arg no test script passed - no boot since 2026-12-03 21:13 had a Metal device at all, the 2026-12-03 fix
+  (LVTextureLayout, SpringBoard in lv_metal_procs) was not in effect. With the plugin named the overlay is the
+  wallpaper's blur (ASTC void colour 4d84b3, run mt1210a) but the card of an app just left was black: VideoToolbox
+  scales the snapshot (IOSurface 1125 x 2436 BGRA -> 787 x 1705 through an R32Uint view) with VTMTSComputeFunction,
+  and compute dispatches were off unless lv_metal_compute=N (run mt1210c: "1 dispatches", nothing written). Now:
+  the kernel names LVMetal whenever the payload brings the bundle (lv_metal_plugin=0: none) and kernels run by
+  default (lv_metal_compute=0: none, N: the first N). Runs md1210a-c, no boot-args: Metal named, the switcher's
+  cards hold the apps' content, the cards behind have the wallpaper's tone, no GPU fault, no exit; home swipes
+  57.3 fps with / 56.9 without (lv_metal_plugin=0), apps and switcher 57.8 / 58.2, lock and unlock 53.6 / 53.9.
+  Idle with the display off (pw.ps1, 300 s settle + 180 s, one run each: pm1210a with, pm1210b lv_metal_plugin=0): quiet
+  seconds 550 mW with / 521 without, inside the usual run-to-run spread (the first run 2 C warmer); no LVMetal process
+  has CPU time in the quiet seconds.

@@ -1,0 +1,146 @@
+/* lavender: METAL-PLAN stage 1b - the objects LVMetalDevice hands out (LVMetalObjects.m) */
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#import <IOSurface/IOSurfaceRef.h>
+#import "LVMetalGPU.h"
+
+NSUInteger lv_bpp(MTLPixelFormat f);
+
+@interface LVObject : NSObject
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (nonatomic, copy) NSString *label;
+- (instancetype)initWithDevice:(id<MTLDevice>)device;
+@end
+
+/* the layout of a texture's storage (MTLTextureLayout, Metal SPI; ImageIO's ASTC "twiddler") */
+@interface LVTextureLayout : NSObject
+- (instancetype)initWithDescriptor:(MTLTextureDescriptor *)d;
+@end
+
+@interface LVBuffer : LVObject <MTLBuffer, LVGPUResource> {
+@public
+	void *_mem;
+	BOOL _freeWhenDone;
+	lvmtl_res *_gpu;                /* stage 3: the memory is a gallium buffer's (persistent map) */
+}
+@property (nonatomic, readonly) NSUInteger length;
+@property (nonatomic, readonly) MTLResourceOptions resourceOptions;
+- (instancetype)initWithDevice:(id<MTLDevice>)device length:(NSUInteger)length options:(MTLResourceOptions)options
+                         bytes:(const void *)bytes;
+@end
+
+@interface LVTexture : LVObject <MTLTexture, LVGPUResource> {
+@public
+	uint8_t *_mem;
+	IOSurfaceRef _iosurface;
+	NSUInteger _iosurfacePlane, _rowBytes, _slices, _rows;
+	lvmtl_res *_gpu;                /* stage 3: made at first GPU use; CPU writes uploaded when _dirty */
+	BOOL _dirty, _gpuTried;
+	BOOL _gpuWritten;               /* the GPU drew into it (render target, image): getBytes reads the GPU's copy */
+	BOOL _staged;                   /* an IOSurface the GPU cannot take as it is: a GPU copy, kept in step (lv_gpuRes) */
+	uint32_t _stagedSeed;
+}
+@property (nonatomic, readonly) MTLTextureType textureType;
+@property (nonatomic, readonly) MTLPixelFormat pixelFormat;
+@property (nonatomic, readonly) NSUInteger width, height, depth, mipmapLevelCount, arrayLength, sampleCount;
+@property (nonatomic, readonly) MTLTextureUsage usage;
+@property (nonatomic, readonly) MTLStorageMode storageMode;
+- (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLTextureDescriptor *)d iosurface:(IOSurfaceRef)surface
+                         plane:(NSUInteger)plane;
+- (void)lv_clear:(MTLClearColor)c;
+- (void)lv_gpuWillWrite;        /* the command buffer being made writes it (a staged copy goes back after the commit) */
++ (void)lv_stagedBack;          /* after the commit's flush: staged copies the GPU wrote back into their surfaces */
+@end
+
+@interface LVState : LVObject <MTLRenderPipelineState, MTLComputePipelineState, MTLSamplerState, MTLDepthStencilState>
+@end
+
+/* stage 3: states with gallium objects */
+@interface LVSampler : LVState {
+@public
+	void *_cso;
+}
+- (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLSamplerDescriptor *)d;
+@end
+
+@interface LVDepthState : LVState {
+@public
+	void *_cso;
+}
+- (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLDepthStencilDescriptor *)d;
+@end
+
+@interface LVPipeline : LVState {
+@public
+	const struct lvmc_rec *_rec[2];  /* vertex, fragment */
+	void *_shader[2], *_blend, *_emb[2][32];
+	NSData *_map[2], *_fspecs[2];    /* the shaders' slot maps (lv_shader_map) and function constants */
+	NSString *_names;
+}
+- (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLRenderPipelineDescriptor *)d;
+- (BOOL)lv_drawable;                     /* both shaders there */
+@end
+
+@interface LVRenderEncoder : LVObject <MTLRenderCommandEncoder> {
+@public
+	NSMutableArray *_records;        /* NSData of struct lvmtl_draw, in order */
+	NSMutableArray *_keep;           /* what the records point at */
+	id _buf[2][31];                  /* bound buffers (vertex, fragment) */
+	NSUInteger _off[2][31];
+	id _tex[2][31], _samp[2][16];
+	LVPipeline *_pipe;
+	LVDepthState *_depth;
+	MTLCullMode _cull;
+	MTLWinding _winding;
+	MTLTriangleFillMode _fill;
+	MTLViewport _viewport;
+	BOOL _hasViewport;
+	MTLScissorRect _scissor;
+	BOOL _hasScissor;
+	float _blendColor[4];
+}
+@property (nonatomic, strong) MTLRenderPassDescriptor *pass;
+@property (nonatomic) NSUInteger draws, gpuDraws;
+@property (nonatomic) BOOL ended;
+@end
+
+@interface LVBlitEncoder : LVObject <MTLBlitCommandEncoder>
+@end
+
+/* stage 3: a kernel; its gallium shader per threadgroup size (Iridium: SpecIds 0-2) */
+@interface LVComputePipeline : LVState <MTLComputePipelineState> {
+@public
+	const struct lvmc_rec *_rec;
+	NSMutableDictionary *_byBlock, *_mapByBlock;
+	void *_emb[32];
+	NSString *_name;
+	NSData *_specs;
+}
+- (instancetype)initWithDevice:(id<MTLDevice>)device function:(id<MTLFunction>)f;
+- (void *)lv_shaderForBlock:(MTLSize)b;
+- (NSData *)lv_mapForBlock:(MTLSize)b;   /* the slot map of that shader (nil: identity) */
+@end
+
+@interface LVComputeEncoder : LVObject <MTLComputeCommandEncoder> {
+@public
+	NSMutableArray *_records;        /* NSData of struct lvmtl_dispatch */
+	NSMutableArray *_keep;
+	id _buf[31];
+	NSUInteger _off[31];
+	id _tex[31], _samp[16];
+	LVComputePipeline *_pipe;
+}
+@property (nonatomic) NSUInteger dispatches;
+@end
+
+@interface LVCommandQueue : LVObject <MTLCommandQueue>
+@end
+
+@interface LVCommandBuffer : LVObject <MTLCommandBuffer> {
+	NSMutableArray *_passes, *_completed, *_scheduled, *_drawables;
+	NSMutableDictionary *_userDictionary;
+}
+@property (nonatomic, readonly, strong) id<MTLCommandQueue> commandQueue;
+@property (nonatomic, readonly) MTLCommandBufferStatus status;
+- (instancetype)initWithQueue:(LVCommandQueue *)queue;
+@end

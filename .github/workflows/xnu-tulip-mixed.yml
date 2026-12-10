@@ -1,0 +1,60 @@
+name: xnu-tulip-mixed
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_config:
+        description: RELEASE / DEVELOPMENT / DEBUG
+        default: DEVELOPMENT
+      topaz_mixed:
+        description: 1 = 16K Gold + 4K Silver AMP (TOPAZ_MIXED)
+        default: "1"
+      keep_going:
+        description: make -k
+        default: "false"
+
+env:
+  DXB_REPO: https://github.com/blacktop/darwin-xnu-build
+  DXB_SHA: 663906528d1cd5ea8fde7de6f16de73db9511549
+  TOPAZ_REPO: https://github.com/MakrSas/ios-topaz
+  TOPAZ_SHA: e4772911e116ab4ab6c4ac1f38e6106fefe8b483
+  MACOS_VERSION: "13.5"
+  KERNEL_CONFIG: ${{ inputs.kernel_config || 'DEVELOPMENT' }}
+  MACHINE_CONFIG: SWEET
+  ARCHS: arm64
+  TOPAZ_MIXED: ${{ inputs.topaz_mixed || '1' }}
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Fetch darwin-xnu-build and ios-topaz base
+        run: |
+          git init -q dxb
+          git -C dxb fetch -q --depth 1 "$DXB_REPO" "$DXB_SHA"
+          git -C dxb checkout -q FETCH_HEAD
+
+          git clone --depth 1 "$TOPAZ_REPO" topaz
+          cp topaz/xnu/patches/*.patch topaz/xnu/patches/*.sh dxb/patches/ || true
+          python3 tools/adapt_lavender_for_tulip.py
+          cp xnu/patches-tulip-adapted/*.patch dxb/patches/ || true
+
+      - name: Dependencies
+        run: |
+          brew install jq gum bash cmake ninja ccache
+          printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/xcodes >/dev/null
+          sudo chmod +x /usr/local/bin/xcodes
+          XC=$(ls -d /Applications/Xcode_*.app | sort -V | head -1)
+          echo "DEVELOPER_DIR=$XC/Contents/Developer" >> "$GITHUB_ENV"
+          sudo xcode-select -s "$XC"
+
+      - name: Build 16K+4K Mixed XNU Kernel
+        working-directory: dxb
+        env:
+          MAKEFLAGS: ${{ inputs.keep_going == 'true' && '-k' || '' }}
+          TOPAZ_MIXED: ${{ env.TOPAZ_MIXED }}
+        run: |
+          bash build.sh

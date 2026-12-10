@@ -1,0 +1,1526 @@
+/* lavender METAL-PLAN stage 3: the gallium side of LVMetal (see lvmtl.h). Built into libOSMesa.8.dylib next to
+ * src/gallium/targets/osmesa/osmesa_target.c (the userland CI makes a Mesa patch of this file: mkpatch.py).
+ *
+ * Conventions (Metal on gallium):
+ *  - one pipe_context of its own on its own freedreno screen, forced to sysmem rendering: on a5xx the graphics
+ *    SSBOs are emitted for the fragment stage only and not in the binning pass, and the vertex shaders read their
+ *    vertices from SSBOs (Iridium: vertex pulling through device pointers). All buffers of a draw are bound as
+ *    fragment SSBOs (one SSBO space, SB4_SSBO); the vertex shader's ldgb uses the same slots.
+ *  - a device pointer is (SSBO slot << 32 | offset) (spv2ir3 lowering); the stage's argument UBO (constbuf 1)
+ *    holds the pointers.
+ *  - viewport: Metal's top-left origin -> scale y negative; clip z 0..1 (clip_halfz), pixel centres at .5.
+ */
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "pipe/p_context.h"
+#include "pipe/p_defines.h"
+#include "pipe/p_screen.h"
+#include "pipe/p_state.h"
+#include "frontend/winsys_handle.h"
+#include "util/u_inlines.h"
+#include "util/u_upload_mgr.h"
+#include "util/u_sampler.h"
+#include "util/format/u_format.h"
+#include "util/blob.h"
+#include "compiler/nir/nir.h"
+#include "compiler/nir/nir_serialize.h"
+#include "compiler/glsl_types.h"
+#include <xf86drm.h>
+
+#include "lvmtl.h"
+#include "lvlower.c"
+
+#define LVMTL_EXPORT __attribute__((visibility("default")))
+
+extern struct pipe_screen *osmesa_create_screen(void);
+extern int fd_mesa_debug;
+#define LV_FD_DBG_SYSMEM (1u << 9)
+
+struct lvmtl_res {
+   struct pipe_resource *pr;
+   struct pipe_transfer *xfer;
+   struct pipe_sampler_view *view;
+};
+
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static struct pipe_screen *screen;
+static struct pipe_context *pctx;
+static int query_fd = -1, inited;
+static void *velems, *rast_cache[32];
+static struct pipe_framebuffer_state fb;
+
+#define LOCK pthread_mutex_lock(&lock)
+#define UNLOCK pthread_mutex_unlock(&lock)
+
+static enum pipe_format
+mtl_format(unsigned f)
+{
+   switch (f) {
+   case 10: return PIPE_FORMAT_R8_UNORM;
+   case 12: return PIPE_FORMAT_R8_SNORM;
+   case 13: return PIPE_FORMAT_R8_UINT;
+   case 20: return PIPE_FORMAT_R16_UNORM;
+   case 25: return PIPE_FORMAT_R16_FLOAT;
+   case 30: return PIPE_FORMAT_R8G8_UNORM;
+   case 53: return PIPE_FORMAT_R32_UINT;
+   case 55: return PIPE_FORMAT_R32_FLOAT;
+   case 60: return PIPE_FORMAT_R16G16_UNORM;
+   case 65: return PIPE_FORMAT_R16G16_FLOAT;
+   case 70: return PIPE_FORMAT_R8G8B8A8_UNORM;
+   case 71: return PIPE_FORMAT_R8G8B8A8_SRGB;
+   case 80: return PIPE_FORMAT_B8G8R8A8_UNORM;
+   case 81: return PIPE_FORMAT_B8G8R8A8_SRGB;
+   case 90: return PIPE_FORMAT_R10G10B10A2_UNORM;
+   case 92: return PIPE_FORMAT_R11G11B10_FLOAT;
+   case 93: return PIPE_FORMAT_R9G9B9E5_FLOAT;
+   case 94: return PIPE_FORMAT_B10G10R10A2_UNORM;
+   case 105: return PIPE_FORMAT_R32G32_FLOAT;
+   case 110: return PIPE_FORMAT_R16G16B16A16_UNORM;
+   case 115: return PIPE_FORMAT_R16G16B16A16_FLOAT;
+   case 125: return PIPE_FORMAT_R32G32B32A32_FLOAT;
+   case 170: return PIPE_FORMAT_ETC2_R11_UNORM;
+   case 172: return PIPE_FORMAT_ETC2_R11_SNORM;
+   case 174: return PIPE_FORMAT_ETC2_RG11_UNORM;
+   case 176: return PIPE_FORMAT_ETC2_RG11_SNORM;
+   case 178: return PIPE_FORMAT_ETC2_RGBA8;
+   case 179: return PIPE_FORMAT_ETC2_SRGBA8;
+   case 180: return PIPE_FORMAT_ETC2_RGB8;
+   case 181: return PIPE_FORMAT_ETC2_SRGB8;
+   case 182: return PIPE_FORMAT_ETC2_RGB8A1;
+   case 183: return PIPE_FORMAT_ETC2_SRGB8A1;
+   case 186: return PIPE_FORMAT_ASTC_4x4_SRGB;
+   case 187: return PIPE_FORMAT_ASTC_5x4_SRGB;
+   case 188: return PIPE_FORMAT_ASTC_5x5_SRGB;
+   case 189: return PIPE_FORMAT_ASTC_6x5_SRGB;
+   case 190: return PIPE_FORMAT_ASTC_6x6_SRGB;
+   case 192: return PIPE_FORMAT_ASTC_8x5_SRGB;
+   case 193: return PIPE_FORMAT_ASTC_8x6_SRGB;
+   case 194: return PIPE_FORMAT_ASTC_8x8_SRGB;
+   case 195: return PIPE_FORMAT_ASTC_10x5_SRGB;
+   case 196: return PIPE_FORMAT_ASTC_10x6_SRGB;
+   case 197: return PIPE_FORMAT_ASTC_10x8_SRGB;
+   case 198: return PIPE_FORMAT_ASTC_10x10_SRGB;
+   case 199: return PIPE_FORMAT_ASTC_12x10_SRGB;
+   case 200: return PIPE_FORMAT_ASTC_12x12_SRGB;
+   case 204: return PIPE_FORMAT_ASTC_4x4;
+   case 205: return PIPE_FORMAT_ASTC_5x4;
+   case 206: return PIPE_FORMAT_ASTC_5x5;
+   case 207: return PIPE_FORMAT_ASTC_6x5;
+   case 208: return PIPE_FORMAT_ASTC_6x6;
+   case 210: return PIPE_FORMAT_ASTC_8x5;
+   case 211: return PIPE_FORMAT_ASTC_8x6;
+   case 212: return PIPE_FORMAT_ASTC_8x8;
+   case 213: return PIPE_FORMAT_ASTC_10x5;
+   case 214: return PIPE_FORMAT_ASTC_10x6;
+   case 215: return PIPE_FORMAT_ASTC_10x8;
+   case 216: return PIPE_FORMAT_ASTC_10x10;
+   case 217: return PIPE_FORMAT_ASTC_12x10;
+   case 218: return PIPE_FORMAT_ASTC_12x12;
+   case 250: return PIPE_FORMAT_Z16_UNORM;
+   case 252: return PIPE_FORMAT_Z32_FLOAT;
+   case 253: return PIPE_FORMAT_S8_UINT;
+   case 255: return PIPE_FORMAT_Z24_UNORM_S8_UINT;
+   case 260: return PIPE_FORMAT_Z32_FLOAT_S8X24_UINT;
+   /* extended range (CAMetalLayer): closest gallium formats, range clamped */
+   case 552: case 553: return PIPE_FORMAT_R16G16B16A16_FLOAT;
+   case 554: case 555: return PIPE_FORMAT_B10G10R10X2_UNORM;
+   default: return PIPE_FORMAT_NONE;
+   }
+}
+
+extern int fd_lv_pitch64;   /* (userland/mesa/freedreno-lvpitch64.patch) */
+
+LVMTL_EXPORT int
+lvmtl_init(void)
+{
+   LOCK;
+   if (!inited) {
+      inited = 1;
+      fd_lv_pitch64 = 1;      /* (sysmem only here: IOSurfaces with rows of 64 bytes are drawn to as they are) */
+      /* the GLSL type tables (NIR (de)serialization, spirv_to_nir): made by a GL context, which this process may not have */
+      glsl_type_singleton_init_or_ref();
+      query_fd = drmOpenWithType("msm", NULL, DRM_NODE_RENDER);
+      if (query_fd >= 0)
+         screen = osmesa_create_screen();
+      if (screen && screen->get_compiler_options && screen->finalize_nir)
+         pctx = screen->context_create(screen, NULL, 0);
+      if (pctx) {
+         fd_mesa_debug |= LV_FD_DBG_SYSMEM;
+         velems = pctx->create_vertex_elements_state(pctx, 0, NULL);
+         pctx->bind_vertex_elements_state(pctx, velems);
+         pctx->set_sample_mask(pctx, ~0u);
+      }
+      fprintf(stderr, "lvmtl: fd %d screen %p (%s) context %p\n", query_fd, (void *)screen,
+              screen ? screen->get_name(screen) : "-", (void *)pctx);
+   }
+   int ok = pctx != NULL;
+   UNLOCK;
+   return ok;
+}
+
+static const gl_shader_stage gl_stages[3] = { MESA_SHADER_VERTEX, MESA_SHADER_FRAGMENT, MESA_SHADER_COMPUTE };
+static const enum pipe_shader_type pipe_stages[3] = { PIPE_SHADER_VERTEX, PIPE_SHADER_FRAGMENT, PIPE_SHADER_COMPUTE };
+
+/* finalized NIR -> the driver's CSO for the stage */
+static void *
+make_cso(int stage, nir_shader *nir)
+{
+   char *err = screen->finalize_nir(screen, nir);
+   if (err) {
+      fprintf(stderr, "lvmtl: finalize: %s\n", err);
+      free(err);
+   }
+   if (stage == 2) {
+      struct pipe_compute_state cs = { .ir_type = PIPE_SHADER_IR_NIR, .prog = nir,
+                                       .static_shared_mem = nir->info.shared_size };
+      return pctx->create_compute_state(pctx, &cs);
+   }
+   struct pipe_shader_state s = { .type = PIPE_SHADER_IR_NIR, .ir.nir = nir };
+   return stage == 1 ? pctx->create_fs_state(pctx, &s) : pctx->create_vs_state(pctx, &s);
+}
+
+extern int ir3_shader_debug;   /* (enum ir3_shader_debug in ir3_compiler.h) */
+extern int ir3_lv_atomic_order;   /* (userland/mesa/freedreno-a5xx-atomic.patch) */
+
+static int cs_atomic_test;
+
+/* LVMetal's lv_metal_atomic: 0 (default) no atomics for the 16-bit stores (lvlower.c); N > 0 keeps them, with the
+ * atomic's sources in order N - 1 (the Mesa patch), and the self-tests include T18 */
+LVMTL_EXPORT void
+lvmtl_set_atomic(int n)
+{
+   cs_atomic_test = n > 0;
+   lv_lower_keep_atomics = n > 0;
+   ir3_lv_atomic_order = n > 0 ? n - 1 : 0;
+   if (n > 0)
+      fprintf(stderr, "lvmtl: atomics kept, source order %d\n", n - 1);
+}
+static unsigned lv_dbg;        /* bit 31: after a dispatch, wait and read its SSBOs back through the driver */
+
+LVMTL_EXPORT void
+lvmtl_set_debug(unsigned ir3_flags)
+{
+   lv_dbg = ir3_flags & 0x80000000u;
+   ir3_shader_debug = (int)(ir3_flags & 0x7fffffffu);
+   fprintf(stderr, "lvmtl: ir3_shader_debug %#x\n", ir3_flags);
+}
+
+LVMTL_EXPORT void *
+lvmtl_shader_create(int stage, const void *data, size_t size)
+{
+   if (stage < 0 || stage > 2)
+      return NULL;
+   gl_shader_stage st = gl_stages[stage];
+   int fragment = stage == 1;
+   void *cso = NULL;
+   LOCK;
+   (void)fragment;
+   const nir_shader_compiler_options *o = screen->get_compiler_options(screen, PIPE_SHADER_IR_NIR, pipe_stages[stage]);
+   struct blob_reader r;
+   blob_reader_init(&r, data, size);
+   nir_shader *nir = nir_deserialize(NULL, o, &r);
+   if (nir && nir->info.stage == st) {
+      cso = make_cso(stage, nir);
+   } else if (nir) {
+      ralloc_free(nir);
+   }
+   UNLOCK;
+   return cso;
+}
+
+LVMTL_EXPORT void *
+lvmtl_shader_spirv2(int stage, const uint32_t *words, size_t nwords, const char *entry,
+                    const struct lvmtl_spec *spec, unsigned nspec, uint8_t *slotmap)
+{
+   struct nir_spirv_specialization sp[1024];   /* (VideoToolbox: 3 + 202 values + 202 defined flags) */
+   void *cso = NULL;
+   if (stage < 0 || stage > 2)
+      return NULL;
+   if (nspec > 1024)
+      nspec = 1024;
+   memset(sp, 0, sizeof(sp));
+   for (unsigned i = 0; i < nspec; i++) {
+      sp[i].id = spec[i].id;
+      sp[i].value.u64 = spec[i].bits;
+   }
+   /* (the translation needs no context: only the driver's part holds the lock, so a big kernel does not stop the
+    *  process's other GPU work for seconds) */
+   const nir_shader_compiler_options *o = screen->get_compiler_options(screen, PIPE_SHADER_IR_NIR, pipe_stages[stage]);
+   struct lv_slotmap map;
+   nir_shader *nir = lv_spirv_lower_map(words, nwords, gl_stages[stage], entry, sp, nspec, o, slotmap ? &map : NULL);
+   LOCK;
+   if (nir)
+      cso = make_cso(stage, nir);
+   if (slotmap)
+      memcpy(slotmap, &map, sizeof(map));
+   UNLOCK;
+   return cso;
+}
+
+/* the specialized, lowered NIR serialized (lvmtl_shader_create takes it): for LVMetal's disk cache of big kernels */
+LVMTL_EXPORT void *
+lvmtl_spirv_nir(int stage, const uint32_t *words, size_t nwords, const char *entry, const struct lvmtl_spec *spec,
+                unsigned nspec, uint8_t *slotmap, size_t *size)
+{
+   struct nir_spirv_specialization sp[1024];   /* (VideoToolbox: 3 + 202 values + 202 defined flags) */
+   *size = 0;
+   if (stage < 0 || stage > 2)
+      return NULL;
+   if (nspec > 1024)
+      nspec = 1024;
+   memset(sp, 0, sizeof(sp));
+   for (unsigned i = 0; i < nspec; i++) {
+      sp[i].id = spec[i].id;
+      sp[i].value.u64 = spec[i].bits;
+   }
+   const nir_shader_compiler_options *o = screen->get_compiler_options(screen, PIPE_SHADER_IR_NIR, pipe_stages[stage]);
+   struct lv_slotmap map;
+   nir_shader *nir = lv_spirv_lower_map(words, nwords, gl_stages[stage], entry, sp, nspec, o, &map);
+   if (!nir)
+      return NULL;
+   if (slotmap)
+      memcpy(slotmap, &map, sizeof(map));
+   struct blob b;
+   blob_init(&b);
+   nir_serialize(&b, nir, false);
+   ralloc_free(nir);
+   void *out = NULL;
+   if (!b.out_of_memory) {
+      out = malloc(b.size);
+      if (out) {
+         memcpy(out, b.data, b.size);
+         *size = b.size;
+      }
+   }
+   blob_finish(&b);
+   return out;
+}
+
+LVMTL_EXPORT void *
+lvmtl_shader_spirv(int stage, const uint32_t *words, size_t nwords, const char *entry,
+                   const struct lvmtl_spec *spec, unsigned nspec)
+{
+   return lvmtl_shader_spirv2(stage, words, nwords, entry, spec, nspec, NULL);
+}
+
+LVMTL_EXPORT void
+lvmtl_shader_destroy(void *shader, int stage)
+{
+   LOCK;
+   if (stage == 2)
+      pctx->delete_compute_state(pctx, shader);
+   else if (stage == 1)
+      pctx->delete_fs_state(pctx, shader);
+   else
+      pctx->delete_vs_state(pctx, shader);
+   UNLOCK;
+}
+
+static const unsigned wrap[] = { PIPE_TEX_WRAP_CLAMP_TO_EDGE, PIPE_TEX_WRAP_MIRROR_CLAMP_TO_EDGE, PIPE_TEX_WRAP_REPEAT,
+                                 PIPE_TEX_WRAP_MIRROR_REPEAT, PIPE_TEX_WRAP_CLAMP_TO_BORDER, PIPE_TEX_WRAP_CLAMP_TO_BORDER };
+
+/* border-colour samplers -> their clamp-to-edge twins for kernels (see lvmtl_sampler_create) */
+static struct { void *orig, *cs; } cs_samp_map[256];
+
+static void *
+cs_sampler(void *s)
+{
+   for (unsigned i = 0; i < ARRAY_SIZE(cs_samp_map) && s; i++)
+      if (cs_samp_map[i].orig == s)
+         return cs_samp_map[i].cs;
+   return s;
+}
+
+LVMTL_EXPORT void *
+lvmtl_sampler_create(const struct lvmtl_sampler_desc *d)
+{
+   struct pipe_sampler_state s = { 0 };
+   s.wrap_s = wrap[d->s % 6];
+   s.wrap_t = wrap[d->t % 6];
+   s.wrap_r = wrap[d->r % 6];
+   s.mag_img_filter = d->mag ? PIPE_TEX_FILTER_LINEAR : PIPE_TEX_FILTER_NEAREST;
+   s.min_img_filter = d->min ? PIPE_TEX_FILTER_LINEAR : PIPE_TEX_FILTER_NEAREST;
+   s.min_mip_filter = d->mip == 0 ? PIPE_TEX_MIPFILTER_NONE : d->mip == 1 ? PIPE_TEX_MIPFILTER_NEAREST : PIPE_TEX_MIPFILTER_LINEAR;
+   s.unnormalized_coords = !d->normalized;
+   if (d->compare && d->compare != 7) {     /* Never (the default) and Always: no comparison */
+      s.compare_mode = PIPE_TEX_COMPARE_R_TO_TEXTURE;
+      s.compare_func = d->compare;      /* MTLCompareFunction == PIPE_FUNC_* */
+   }
+   s.max_anisotropy = d->aniso > 1 ? d->aniso : 0;
+   s.seamless_cube_map = 1;
+   s.min_lod = d->lod_min;
+   s.max_lod = d->lod_max;
+   if (d->border == 1)
+      s.border_color.f[3] = 1.0f;
+   else if (d->border == 2)
+      s.border_color.f[0] = s.border_color.f[1] = s.border_color.f[2] = s.border_color.f[3] = 1.0f;
+   LOCK;
+   void *cso = pctx->create_sampler_state(pctx, &s);
+   if (cso && (s.wrap_s == PIPE_TEX_WRAP_CLAMP_TO_BORDER || s.wrap_t == PIPE_TEX_WRAP_CLAMP_TO_BORDER ||
+               s.wrap_r == PIPE_TEX_WRAP_CLAMP_TO_BORDER)) {
+      /*
+       * a5xx compute: the border colour table of compute samplers is read from a base freedreno never sets (a4xx has
+       * TPL1_TP_CS_BORDER_COLOR_BASE_ADDR, a5xx's register is not known): a kernel sampling with ClampToZero/Border
+       * faulted at FAR 0x41a800 (MPS blur, T9 cstest=6). Kernels get this sampler with clamp-to-edge instead (only the
+       * texels past the edge differ: edge colour for border colour).
+       */
+      struct pipe_sampler_state e = s;
+      e.wrap_s = e.wrap_s == PIPE_TEX_WRAP_CLAMP_TO_BORDER ? PIPE_TEX_WRAP_CLAMP_TO_EDGE : e.wrap_s;
+      e.wrap_t = e.wrap_t == PIPE_TEX_WRAP_CLAMP_TO_BORDER ? PIPE_TEX_WRAP_CLAMP_TO_EDGE : e.wrap_t;
+      e.wrap_r = e.wrap_r == PIPE_TEX_WRAP_CLAMP_TO_BORDER ? PIPE_TEX_WRAP_CLAMP_TO_EDGE : e.wrap_r;
+      void *edge = pctx->create_sampler_state(pctx, &e);
+      for (unsigned i = 0; i < ARRAY_SIZE(cs_samp_map) && edge; i++) {
+         if (!cs_samp_map[i].orig) {
+            cs_samp_map[i].orig = cso;
+            cs_samp_map[i].cs = edge;
+            break;
+         }
+      }
+   }
+   UNLOCK;
+   return cso;
+}
+
+static const unsigned bfactor[] = {
+   PIPE_BLENDFACTOR_ZERO, PIPE_BLENDFACTOR_ONE, PIPE_BLENDFACTOR_SRC_COLOR, PIPE_BLENDFACTOR_INV_SRC_COLOR,
+   PIPE_BLENDFACTOR_SRC_ALPHA, PIPE_BLENDFACTOR_INV_SRC_ALPHA, PIPE_BLENDFACTOR_DST_COLOR, PIPE_BLENDFACTOR_INV_DST_COLOR,
+   PIPE_BLENDFACTOR_DST_ALPHA, PIPE_BLENDFACTOR_INV_DST_ALPHA, PIPE_BLENDFACTOR_SRC_ALPHA_SATURATE,
+   PIPE_BLENDFACTOR_CONST_COLOR, PIPE_BLENDFACTOR_INV_CONST_COLOR, PIPE_BLENDFACTOR_CONST_ALPHA,
+   PIPE_BLENDFACTOR_INV_CONST_ALPHA, PIPE_BLENDFACTOR_SRC1_COLOR, PIPE_BLENDFACTOR_INV_SRC1_COLOR,
+   PIPE_BLENDFACTOR_SRC1_ALPHA, PIPE_BLENDFACTOR_INV_SRC1_ALPHA,
+};
+static const unsigned bfunc[] = { PIPE_BLEND_ADD, PIPE_BLEND_SUBTRACT, PIPE_BLEND_REVERSE_SUBTRACT, PIPE_BLEND_MIN,
+                                  PIPE_BLEND_MAX };
+
+LVMTL_EXPORT void *
+lvmtl_blend_create(const struct lvmtl_blend_desc *d)
+{
+   struct pipe_blend_state b = { 0 };
+   b.independent_blend_enable = 1;
+   b.alpha_to_coverage = d->alpha_to_coverage;
+   b.max_rt = LVMTL_MAX_COLOR - 1;
+   for (int i = 0; i < LVMTL_MAX_COLOR; i++) {
+      unsigned m = d->rt[i].write_mask;
+      b.rt[i].colormask = ((m >> 3) & 1) | ((m >> 1) & 2) | ((m << 1) & 4) | ((m << 3) & 8);
+      b.rt[i].blend_enable = d->rt[i].enable;
+      b.rt[i].rgb_func = bfunc[d->rt[i].rgb_op % 5];
+      b.rt[i].alpha_func = bfunc[d->rt[i].a_op % 5];
+      b.rt[i].rgb_src_factor = bfactor[d->rt[i].src_rgb % 19];
+      b.rt[i].rgb_dst_factor = bfactor[d->rt[i].dst_rgb % 19];
+      b.rt[i].alpha_src_factor = bfactor[d->rt[i].src_a % 19];
+      b.rt[i].alpha_dst_factor = bfactor[d->rt[i].dst_a % 19];
+   }
+   LOCK;
+   void *cso = pctx->create_blend_state(pctx, &b);
+   UNLOCK;
+   return cso;
+}
+
+LVMTL_EXPORT void *
+lvmtl_depth_create(const struct lvmtl_depth_desc *d)
+{
+   struct pipe_depth_stencil_alpha_state s = { 0 };
+   s.depth_enabled = d->compare != 7 || d->write;
+   s.depth_writemask = d->write;
+   s.depth_func = d->compare;
+   LOCK;
+   void *cso = pctx->create_depth_stencil_alpha_state(pctx, &s);
+   UNLOCK;
+   return cso;
+}
+
+LVMTL_EXPORT void
+lvmtl_state_destroy(void *state, int kind)
+{
+   LOCK;
+   if (kind == 0) {
+      for (unsigned i = 0; i < ARRAY_SIZE(cs_samp_map); i++) {
+         if (cs_samp_map[i].orig == state) {
+            pctx->delete_sampler_state(pctx, cs_samp_map[i].cs);
+            cs_samp_map[i].orig = cs_samp_map[i].cs = NULL;
+         }
+      }
+      pctx->delete_sampler_state(pctx, state);
+   }
+   else if (kind == 1)
+      pctx->delete_blend_state(pctx, state);
+   else
+      pctx->delete_depth_stencil_alpha_state(pctx, state);
+   UNLOCK;
+}
+
+LVMTL_EXPORT lvmtl_res *
+lvmtl_buffer_create(size_t size, void **map)
+{
+   struct pipe_resource t = { 0 };
+   t.target = PIPE_BUFFER;
+   t.format = PIPE_FORMAT_R8_UNORM;
+   t.width0 = size ? size : 4;
+   t.height0 = t.depth0 = t.array_size = 1;
+   t.bind = PIPE_BIND_SHADER_BUFFER | PIPE_BIND_VERTEX_BUFFER | PIPE_BIND_INDEX_BUFFER | PIPE_BIND_CONSTANT_BUFFER;
+   t.usage = PIPE_USAGE_DEFAULT;
+   t.flags = PIPE_RESOURCE_FLAG_MAP_PERSISTENT | PIPE_RESOURCE_FLAG_MAP_COHERENT;
+   lvmtl_res *r = calloc(1, sizeof(*r));
+   LOCK;
+   r->pr = screen->resource_create(screen, &t);
+   if (r->pr)
+      *map = pipe_buffer_map(pctx, r->pr, PIPE_MAP_READ | PIPE_MAP_WRITE | PIPE_MAP_PERSISTENT | PIPE_MAP_COHERENT |
+                                       PIPE_MAP_UNSYNCHRONIZED, &r->xfer);
+   UNLOCK;
+   if (!r->pr || !*map) {
+      lvmtl_res_destroy(r);
+      return NULL;
+   }
+   return r;
+}
+
+static const enum pipe_texture_target targets[] = { PIPE_TEXTURE_1D, PIPE_TEXTURE_1D_ARRAY, PIPE_TEXTURE_2D,
+                                                    PIPE_TEXTURE_2D_ARRAY, PIPE_TEXTURE_2D, PIPE_TEXTURE_CUBE,
+                                                    PIPE_TEXTURE_CUBE_ARRAY, PIPE_TEXTURE_3D };
+
+LVMTL_EXPORT lvmtl_res *
+lvmtl_texture_create(unsigned format, unsigned type, unsigned w, unsigned h, unsigned depth, unsigned layers,
+                     unsigned levels, unsigned usage)
+{
+   struct pipe_resource t = { 0 };
+   t.format = mtl_format(format);
+   if (t.format == PIPE_FORMAT_NONE || type > 7)
+      return NULL;
+   t.target = targets[type];
+   t.width0 = w;
+   t.height0 = h ? h : 1;
+   t.depth0 = depth ? depth : 1;
+   t.array_size = (layers ? layers : 1) * (type == 5 || type == 6 ? 6 : 1);
+   t.last_level = levels ? levels - 1 : 0;
+   t.bind = PIPE_BIND_SAMPLER_VIEW;
+   if (usage & 2)   /* MTLTextureUsageShaderWrite: an image for kernels */
+      t.bind |= PIPE_BIND_SHADER_IMAGE;
+   if (usage & 4)   /* MTLTextureUsageRenderTarget */
+      t.bind |= util_format_is_depth_or_stencil(t.format) ? PIPE_BIND_DEPTH_STENCIL : PIPE_BIND_RENDER_TARGET;
+   t.usage = PIPE_USAGE_DEFAULT;
+   lvmtl_res *r = calloc(1, sizeof(*r));
+   LOCK;
+   if (screen->is_format_supported(screen, t.format, t.target, 0, 0, t.bind))
+      r->pr = screen->resource_create(screen, &t);
+   UNLOCK;
+   if (!r->pr) {
+      free(r);
+      return NULL;
+   }
+   return r;
+}
+
+LVMTL_EXPORT lvmtl_res *
+lvmtl_texture_iosurface(uint32_t surface_id, unsigned format)
+{
+   struct redwood_drm_surface s = { .surface = surface_id };
+   if (query_fd < 0 || redwood_drm_surface(query_fd, &s) != 0 || s.planes > 1)
+      return NULL;
+   struct pipe_resource t = { 0 };
+   t.target = PIPE_TEXTURE_2D;
+   t.format = mtl_format(format);
+   t.width0 = s.width;
+   t.height0 = s.height;
+   t.depth0 = t.array_size = 1;
+   t.bind = PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_RENDER_TARGET | PIPE_BIND_SHADER_IMAGE;
+   struct winsys_handle h = { .type = WINSYS_HANDLE_TYPE_FD };
+   h.handle = surface_id;
+   h.stride = s.row_bytes;
+   h.offset = s.offset;
+   h.size = s.size;
+   lvmtl_res *r = calloc(1, sizeof(*r));
+   LOCK;
+   r->pr = t.format != PIPE_FORMAT_NONE ? screen->resource_from_handle(screen, &t, &h, 0) : NULL;
+   UNLOCK;
+   if (!r->pr) {
+      fprintf(stderr, "lvmtl: surface %u (%ux%u fmt %x rb %u) as %u: no\n", surface_id, s.width, s.height,
+              s.pixel_format, s.row_bytes, format);
+      free(r);
+      return NULL;
+   }
+   return r;
+}
+
+LVMTL_EXPORT void
+lvmtl_texture_upload(lvmtl_res *tex, unsigned level, unsigned slice, unsigned x, unsigned y, unsigned z, unsigned w,
+                     unsigned h, unsigned d, const void *data, size_t row_bytes, size_t image_bytes)
+{
+   struct pipe_box box;
+   if (tex->pr->target == PIPE_TEXTURE_3D)
+      u_box_3d(x, y, z, w, h, d, &box);
+   else
+      u_box_3d(x, y, slice, w, h, 1, &box);
+   LOCK;
+   pctx->texture_subdata(pctx, tex->pr, level, PIPE_MAP_WRITE, &box, data, row_bytes, image_bytes);
+   UNLOCK;
+}
+
+LVMTL_EXPORT void
+lvmtl_texture_download(lvmtl_res *tex, unsigned level, unsigned slice, unsigned x, unsigned y, unsigned w, unsigned h,
+                       void *data, size_t row_bytes)
+{
+   struct pipe_box box;
+   struct pipe_transfer *xfer = NULL;
+   u_box_3d(x, y, slice, w, h, 1, &box);
+   LOCK;
+   const uint8_t *src = pctx->texture_map(pctx, tex->pr, level, PIPE_MAP_READ, &box, &xfer);
+   if (src) {
+      const struct util_format_description *fd = util_format_description(tex->pr->format);
+      unsigned bw = fd->block.width, bh = fd->block.height, bb = fd->block.bits / 8;
+      unsigned rows = (h + bh - 1) / bh, len = (w + bw - 1) / bw * bb;
+      for (unsigned r = 0; r < rows; r++)
+         memcpy((uint8_t *)data + r * row_bytes, src + r * xfer->stride, MIN2(len, row_bytes));
+      pctx->texture_unmap(pctx, xfer);
+   }
+   UNLOCK;
+}
+
+LVMTL_EXPORT void
+lvmtl_texture_copy(lvmtl_res *dst, unsigned dst_level, unsigned dst_slice, lvmtl_res *src, unsigned src_level,
+                   unsigned src_slice)
+{
+   if (!dst || !src)
+      return;
+   struct pipe_blit_info b;
+   memset(&b, 0, sizeof(b));
+   unsigned w = MIN2(u_minify(dst->pr->width0, dst_level), u_minify(src->pr->width0, src_level));
+   unsigned h = MIN2(u_minify(dst->pr->height0, dst_level), u_minify(src->pr->height0, src_level));
+   b.dst.resource = dst->pr;
+   b.dst.level = dst_level;
+   b.dst.format = dst->pr->format;
+   u_box_3d(0, 0, dst_slice, w, h, 1, &b.dst.box);
+   b.src.resource = src->pr;
+   b.src.level = src_level;
+   b.src.format = src->pr->format;
+   u_box_3d(0, 0, src_slice, w, h, 1, &b.src.box);
+   b.mask = PIPE_MASK_RGBA;
+   b.filter = PIPE_TEX_FILTER_NEAREST;
+   LOCK;
+   pctx->blit(pctx, &b);
+   UNLOCK;
+}
+
+LVMTL_EXPORT void
+lvmtl_res_destroy(lvmtl_res *r)
+{
+   if (!r)
+      return;
+   LOCK;
+   if (r->xfer)
+      pipe_buffer_unmap(pctx, r->xfer);
+   pipe_sampler_view_reference(&r->view, NULL);
+   pipe_resource_reference(&r->pr, NULL);
+   UNLOCK;
+   free(r);
+}
+
+static struct pipe_surface *
+surface(lvmtl_res *r, unsigned level, unsigned slice)
+{
+   struct pipe_surface t = { 0 };
+   t.format = r->pr->format;
+   t.u.tex.level = level;
+   t.u.tex.first_layer = t.u.tex.last_layer = slice;
+   return pctx->create_surface(pctx, r->pr, &t);
+}
+
+static void
+fb_release(void)
+{
+   for (int i = 0; i < PIPE_MAX_COLOR_BUFS; i++)
+      pipe_surface_reference(&fb.cbufs[i], NULL);
+   pipe_surface_reference(&fb.zsbuf, NULL);
+   memset(&fb, 0, sizeof(fb));
+}
+
+LVMTL_EXPORT void
+lvmtl_pass_begin(const struct lvmtl_pass *p)
+{
+   union pipe_color_union cc[LVMTL_MAX_COLOR];
+   unsigned clear = 0;
+   LOCK;
+   fb_release();
+   fb.width = p->width;
+   fb.height = p->height;
+   fb.layers = 1;
+   for (int i = 0; i < LVMTL_MAX_COLOR; i++) {
+      if (!p->color[i])
+         continue;
+      fb.cbufs[i] = surface(p->color[i], p->level[i], p->slice[i]);
+      fb.nr_cbufs = i + 1;
+      if (p->load[i] == 2) {
+         clear |= PIPE_CLEAR_COLOR0 << i;
+         memcpy(cc[i].f, p->clear[i], sizeof(cc[i].f));
+      }
+   }
+   if (p->depth) {
+      fb.zsbuf = surface(p->depth, 0, 0);
+      if (p->depth_load == 2)
+         clear |= PIPE_CLEAR_DEPTH;
+   }
+   pctx->set_framebuffer_state(pctx, &fb);
+   /* gallium clears all colour buffers with one colour: one call per distinct buffer */
+   for (int i = 0; i < LVMTL_MAX_COLOR; i++)
+      if (clear & (PIPE_CLEAR_COLOR0 << i))
+         pctx->clear(pctx, (PIPE_CLEAR_COLOR0 << i) | (i == 0 ? (clear & PIPE_CLEAR_DEPTH) : 0), NULL, &cc[i],
+                     p->clear_depth, 0);
+   if ((clear & PIPE_CLEAR_DEPTH) && !(clear & PIPE_CLEAR_COLOR0))
+      pctx->clear(pctx, PIPE_CLEAR_DEPTH, NULL, &cc[0], p->clear_depth, 0);
+   UNLOCK;
+}
+
+LVMTL_EXPORT void
+lvmtl_pass_end(void)
+{
+}
+
+static struct pipe_sampler_view *
+view(lvmtl_res *r)
+{
+   if (!r->view) {
+      struct pipe_sampler_view t;
+      u_sampler_view_default_template(&t, r->pr, r->pr->format);
+      r->view = pctx->create_sampler_view(pctx, r->pr, &t);
+   }
+   return r->view;
+}
+
+static void *
+rasterizer(const struct lvmtl_draw *d)
+{
+   unsigned key = (d->cull % 3) | (d->front_ccw & 1) << 2 | (d->fill_lines & 1) << 3 | (d->scissor[2] ? 16 : 0);
+   if (!rast_cache[key]) {
+      struct pipe_rasterizer_state r = { 0 };
+      r.cull_face = d->cull == 1 ? PIPE_FACE_FRONT : d->cull == 2 ? PIPE_FACE_BACK : PIPE_FACE_NONE;
+      r.front_ccw = d->front_ccw & 1;
+      r.fill_front = r.fill_back = d->fill_lines ? PIPE_POLYGON_MODE_LINE : PIPE_POLYGON_MODE_FILL;
+      r.scissor = d->scissor[2] != 0;
+      r.half_pixel_center = 1;
+      r.bottom_edge_rule = 0;
+      r.clip_halfz = 1;
+      r.depth_clip_near = r.depth_clip_far = 1;
+      r.point_size_per_vertex = 1;
+      r.point_quad_rasterization = 1;
+      r.line_width = 1;
+      r.point_size = 1;
+      r.flatshade_first = 1;            /* Metal: the provoking vertex is the first */
+      rast_cache[key] = pctx->create_rasterizer_state(pctx, &r);
+   }
+   return rast_cache[key];
+}
+
+/*
+ * The attachment a fragment function reads: a copy of colour buffer n as it is before this draw (the blit ends the
+ * batch that draws to it; one draw of that kind per frame in SiriUICore's orb). Same format, so an sRGB target reads
+ * back linear, as Metal's [[color(n)]] does.
+ */
+static lvmtl_res fb_copy[LVMTL_MAX_COLOR];
+
+static lvmtl_res *
+fb_copy_of(unsigned n)
+{
+   struct pipe_surface *cb = n < fb.nr_cbufs ? fb.cbufs[n] : NULL;
+   if (!cb)
+      return NULL;
+   lvmtl_res *c = &fb_copy[n];
+   unsigned w = u_minify(cb->texture->width0, cb->u.tex.level), h = u_minify(cb->texture->height0, cb->u.tex.level);
+   if (!c->pr || c->pr->format != cb->format || c->pr->width0 != w || c->pr->height0 != h) {
+      pipe_sampler_view_reference(&c->view, NULL);
+      pipe_resource_reference(&c->pr, NULL);
+      struct pipe_resource t = { 0 };
+      t.format = cb->format;
+      t.target = PIPE_TEXTURE_2D;
+      t.width0 = w;
+      t.height0 = h;
+      t.depth0 = t.array_size = 1;
+      t.bind = PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_RENDER_TARGET;
+      c->pr = screen->resource_create(screen, &t);
+      if (!c->pr)
+         return NULL;
+   }
+   struct pipe_blit_info b;
+   memset(&b, 0, sizeof(b));
+   b.dst.resource = c->pr;
+   b.dst.format = c->pr->format;
+   u_box_3d(0, 0, 0, w, h, 1, &b.dst.box);
+   b.src.resource = cb->texture;
+   b.src.level = cb->u.tex.level;
+   b.src.format = cb->format;
+   u_box_3d(0, 0, cb->u.tex.first_layer, w, h, 1, &b.src.box);
+   b.mask = PIPE_MASK_RGBA;
+   b.filter = PIPE_TEX_FILTER_NEAREST;
+   pctx->blit(pctx, &b);
+   return c;
+}
+
+static void
+bind_stage(enum pipe_shader_type st, const struct lvmtl_stage *s)
+{
+   if (s->nbuf) {
+      struct pipe_constant_buffer cb = { 0 };
+      u_upload_data(pctx->const_uploader, 0, s->nbuf * 8, 16, s->ptr, &cb.buffer_offset, &cb.buffer);
+      cb.buffer_size = s->nbuf * 8;
+      pctx->set_constant_buffer(pctx, st, 1, true, &cb);
+   }
+   struct pipe_sampler_view *v[LVMTL_MAX_TEX] = { 0 };
+   for (unsigned i = 0; i < s->ntex; i++)
+      v[i] = s->tex[i] ? view(s->tex[i]) : NULL;
+   pctx->set_sampler_views(pctx, st, 0, s->ntex, LVMTL_MAX_TEX - s->ntex, false, v);
+   void *smp[LVMTL_MAX_TEX];
+   for (unsigned i = 0; i < s->nsamp; i++)
+      smp[i] = s->samp[i];
+   if (s->nsamp)
+      pctx->bind_sampler_states(pctx, st, 0, s->nsamp, smp);
+   if (s->nimg) {
+      struct pipe_image_view iv[8];
+      memset(iv, 0, sizeof(iv));
+      for (unsigned i = 0; i < s->nimg && i < 8; i++) {
+         if (!s->img[i])
+            continue;
+         iv[i].resource = s->img[i]->pr;
+         iv[i].format = s->img[i]->pr->format;
+         iv[i].access = iv[i].shader_access = PIPE_IMAGE_ACCESS_READ_WRITE;
+         iv[i].u.tex.last_layer = s->img[i]->pr->array_size - 1;
+      }
+      pctx->set_shader_images(pctx, st, 0, s->nimg, 0, iv);
+   }
+}
+
+static const enum mesa_prim prims[] = { MESA_PRIM_POINTS, MESA_PRIM_LINES, MESA_PRIM_LINE_STRIP, MESA_PRIM_TRIANGLES,
+                                        MESA_PRIM_TRIANGLE_STRIP };
+
+LVMTL_EXPORT void
+lvmtl_draw(const struct lvmtl_draw *d)
+{
+   if (!d->vs.shader || !d->fs.shader || d->prim > 4)
+      return;
+   LOCK;
+   struct lvmtl_stage fs = d->fs;
+   for (unsigned n = 0; n < LVMTL_MAX_COLOR; n++) {
+      unsigned slot = d->fbtex[n];
+      if (slot && slot <= LVMTL_MAX_TEX) {
+         fs.tex[slot - 1] = fb_copy_of(n);
+         fs.ntex = MAX2(fs.ntex, slot);
+      }
+   }
+   pctx->bind_vs_state(pctx, d->vs.shader);
+   pctx->bind_fs_state(pctx, d->fs.shader);
+   pctx->bind_blend_state(pctx, d->blend);
+   pctx->bind_depth_stencil_alpha_state(pctx, d->depth);
+   pctx->bind_rasterizer_state(pctx, rasterizer(d));
+   pctx->bind_vertex_elements_state(pctx, velems);
+
+   struct pipe_viewport_state vp = { 0 };
+   vp.scale[0] = d->viewport[2] * 0.5f;
+   vp.translate[0] = d->viewport[0] + vp.scale[0];
+   vp.scale[1] = -d->viewport[3] * 0.5f;
+   vp.translate[1] = d->viewport[1] - vp.scale[1];
+   vp.scale[2] = d->viewport[5] - d->viewport[4];
+   vp.translate[2] = d->viewport[4];
+   vp.swizzle_x = PIPE_VIEWPORT_SWIZZLE_POSITIVE_X;
+   vp.swizzle_y = PIPE_VIEWPORT_SWIZZLE_POSITIVE_Y;
+   vp.swizzle_z = PIPE_VIEWPORT_SWIZZLE_POSITIVE_Z;
+   vp.swizzle_w = PIPE_VIEWPORT_SWIZZLE_POSITIVE_W;
+   pctx->set_viewport_states(pctx, 0, 1, &vp);
+   if (d->scissor[2]) {
+      struct pipe_scissor_state sc = { d->scissor[0], d->scissor[1], d->scissor[0] + d->scissor[2],
+                                       d->scissor[1] + d->scissor[3] };
+      pctx->set_scissor_states(pctx, 0, 1, &sc);
+   }
+   struct pipe_blend_color bc;
+   memcpy(bc.color, d->blend_color, sizeof(bc.color));
+   pctx->set_blend_color(pctx, &bc);
+
+   struct pipe_shader_buffer sb[LVMTL_MAX_BUF] = { 0 };
+   for (unsigned i = 0; i < d->nssbo; i++) {
+      if (!d->ssbo[i])
+         continue;
+      sb[i].buffer = d->ssbo[i]->pr;
+      sb[i].buffer_size = d->ssbo[i]->pr->width0;
+   }
+   pctx->set_shader_buffers(pctx, PIPE_SHADER_FRAGMENT, 0, d->nssbo, sb, 0);
+   pctx->set_shader_buffers(pctx, PIPE_SHADER_VERTEX, 0, d->nssbo, sb, 0);
+   bind_stage(PIPE_SHADER_VERTEX, &d->vs);
+   bind_stage(PIPE_SHADER_FRAGMENT, &fs);
+   u_upload_unmap(pctx->const_uploader);
+
+   struct pipe_draw_info info = { 0 };
+   struct pipe_draw_start_count_bias dc = { 0 };
+   info.mode = prims[d->prim];
+   info.start_instance = d->base_instance;
+   info.instance_count = d->instances ? d->instances : 1;
+   dc.start = d->start;
+   dc.count = d->count;
+   if (d->index) {
+      info.index_size = d->index_size;
+      info.index.resource = d->index->pr;
+      dc.start = d->start + d->index_offset / d->index_size;
+      dc.index_bias = d->base_vertex;
+   }
+   pctx->draw_vbo(pctx, &info, 0, NULL, &dc, 1);
+   UNLOCK;
+}
+
+/* a kernel: its stage (pointer UBO, textures, samplers), all buffers as writable SSBOs, then launch_grid */
+static void
+dispatch_locked(const struct lvmtl_dispatch *d)
+{
+   pctx->bind_compute_state(pctx, d->cs.shader);
+   struct pipe_shader_buffer sb[LVMTL_MAX_BUF] = { 0 };
+   for (unsigned i = 0; i < d->nssbo; i++) {
+      if (!d->ssbo[i])
+         continue;
+      sb[i].buffer = d->ssbo[i]->pr;
+      sb[i].buffer_size = d->ssbo[i]->pr->width0;
+   }
+   pctx->set_shader_buffers(pctx, PIPE_SHADER_COMPUTE, 0, d->nssbo, sb, (1u << d->nssbo) - 1);
+   struct lvmtl_stage cs = d->cs;
+   for (unsigned i = 0; i < cs.nsamp; i++)
+      cs.samp[i] = cs_sampler(cs.samp[i]);
+   bind_stage(PIPE_SHADER_COMPUTE, &cs);
+   u_upload_unmap(pctx->const_uploader);
+   struct pipe_grid_info g = { 0 };
+   g.work_dim = 3;
+   for (int i = 0; i < 3; i++) {
+      g.block[i] = d->block[i] ? d->block[i] : 1;
+      g.grid[i] = d->grid[i];
+   }
+   if (lv_dbg) {
+      static int said;
+      if (said++ < 24) {
+         /* what the kernel gets: a NULL in a slot it reads is a zero descriptor (GPU fault at a low address) */
+         for (unsigned i = 0; i < d->cs.ntex; i++)
+            fprintf(stderr, "lvmtl: dispatch tex %u: %p %ux%u fmt %d\n", i, (void *)d->cs.tex[i],
+                    d->cs.tex[i] ? d->cs.tex[i]->pr->width0 : 0, d->cs.tex[i] ? d->cs.tex[i]->pr->height0 : 0,
+                    d->cs.tex[i] ? (int)d->cs.tex[i]->pr->format : -1);
+         for (unsigned i = 0; i < d->cs.nimg; i++)
+            fprintf(stderr, "lvmtl: dispatch img %u: %p %ux%u fmt %d\n", i, (void *)d->cs.img[i],
+                    d->cs.img[i] ? d->cs.img[i]->pr->width0 : 0, d->cs.img[i] ? d->cs.img[i]->pr->height0 : 0,
+                    d->cs.img[i] ? (int)d->cs.img[i]->pr->format : -1);
+         for (unsigned i = 0; i < d->cs.nsamp; i++)
+            fprintf(stderr, "lvmtl: dispatch samp %u: %p\n", i, d->cs.samp[i]);
+         fprintf(stderr, "lvmtl: dispatch ubo %u ptrs: %llx %llx %llx\n", d->cs.nbuf, (unsigned long long)d->cs.ptr[0],
+                 (unsigned long long)d->cs.ptr[1], (unsigned long long)d->cs.ptr[2]);
+         /* the kernel's parameters as the GPU will see them (first 256 bytes of each SSBO) */
+         for (unsigned i = 0; i < d->nssbo && i < 2; i++) {
+            uint32_t w[64] = { 0 };
+            unsigned n = d->ssbo[i] ? MIN2(d->ssbo[i]->pr->width0, 256) : 0;
+            if (n)
+               pipe_buffer_read(pctx, d->ssbo[i]->pr, 0, n, w);
+            for (unsigned k = 0; k < n / 4; k += 16)
+               fprintf(stderr, "lvmtl: dispatch ssbo %u +%03x: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",
+                       i, k * 4, w[k], w[k + 1], w[k + 2], w[k + 3], w[k + 4], w[k + 5], w[k + 6], w[k + 7], w[k + 8],
+                       w[k + 9], w[k + 10], w[k + 11], w[k + 12], w[k + 13], w[k + 14], w[k + 15]);
+         }
+      }
+   }
+   pctx->launch_grid(pctx, &g);
+   if (lv_dbg) {
+      static int told;
+      if (told++ < 24) {
+         struct pipe_fence_handle *f = NULL;
+         pctx->flush(pctx, &f, 0);
+         if (f) {
+            screen->fence_finish(screen, NULL, f, OS_TIMEOUT_INFINITE);
+            screen->fence_reference(screen, &f, NULL);
+         }
+         for (unsigned i = 0; i < d->nssbo && i < 4; i++) {
+            uint32_t w[4] = { 0 };
+            if (d->ssbo[i] && d->ssbo[i]->pr->width0 >= 16)
+               pipe_buffer_read(pctx, d->ssbo[i]->pr, 0, 16, w);
+            /* the whole buffer: how many words are not zero, and the first of them */
+            unsigned nz = 0, first = ~0u, fv = 0;
+            if (d->ssbo[i]) {
+               struct pipe_transfer *x = NULL;
+               const uint32_t *all = pipe_buffer_map(pctx, d->ssbo[i]->pr, PIPE_MAP_READ, &x);
+               for (unsigned k = 0; all && k < d->ssbo[i]->pr->width0 / 4; k++) {
+                  if (all[k]) {
+                     if (!nz) {
+                        first = k;
+                        fv = all[k];
+                     }
+                     nz++;
+                  }
+               }
+               if (all)
+                  pipe_buffer_unmap(pctx, x);
+            }
+            fprintf(stderr, "lvmtl: dispatch %d grid %ux%ux%u block %ux%ux%u ssbo %u/%u (%u bytes): %08x %08x %08x %08x | %u words not 0, first at %u: %08x\n",
+                    told, g.grid[0], g.grid[1], g.grid[2], g.block[0], g.block[1], g.block[2], i, d->nssbo,
+                    d->ssbo[i] ? d->ssbo[i]->pr->width0 : 0, w[0], w[1], w[2], w[3], nz, first, fv);
+         }
+      }
+   }
+}
+
+LVMTL_EXPORT void
+lvmtl_dispatch(const struct lvmtl_dispatch *d)
+{
+   if (!d->cs.shader || !d->grid[0] || !d->grid[1] || !d->grid[2])
+      return;
+   LOCK;
+   dispatch_locked(d);
+   UNLOCK;
+}
+
+/*
+ * Compute self-tests (lvmtl_cstest, LVMetal boot-arg lv_metal_cstest=1): one-thread kernels built here, each run
+ * alone and waited for, stopping at the first that fails (a GPU fault resets the GPU once, not twenty times).
+ * Which of them breaks tells where a5xx compute goes wrong (Pride's and MPS's kernels faulted at FAR 0x41a800):
+ *  T1 store_ssbo, constant SSBO slot      T2 store_ssbo, SSBO slot from a UBO (dynamic, as our pointers)
+ *  T3 atomic or on an SSBO                T4 image store                       T5 texture fetch (txl) into an SSBO
+ */
+static nir_shader *
+cs_begin(nir_builder *b, const char *name)
+{
+   const nir_shader_compiler_options *o = screen->get_compiler_options(screen, PIPE_SHADER_IR_NIR, PIPE_SHADER_COMPUTE);
+   *b = nir_builder_init_simple_shader(MESA_SHADER_COMPUTE, o, "%s", name);
+   b->shader->info.workgroup_size[0] = b->shader->info.workgroup_size[1] = b->shader->info.workgroup_size[2] = 1;
+   b->shader->info.num_ssbos = LVMTL_SSBO_SLOTS;
+   b->shader->info.num_ubos = 2;
+   b->shader->info.num_images = 8;
+   b->shader->info.num_textures = 4;
+   return b->shader;
+}
+
+static void *
+cs_end(nir_builder *b)
+{
+   const struct nir_lower_compute_system_values_options cso = { 0 };
+   NIR_PASS_V(b->shader, nir_lower_compute_system_values, &cso);
+   nir_shader_gather_info(b->shader, nir_shader_get_entrypoint(b->shader));
+   b->shader->info.num_ssbos = LVMTL_SSBO_SLOTS;
+   b->shader->info.num_images = 8;
+   return make_cso(2, b->shader);
+}
+
+static unsigned cs_grid[3] = { 1, 1, 1 }, cs_block[3] = { 1, 1, 1 };
+static uint32_t cs_ubo[4];      /* what the kernel's constbuf 1 holds (T10, T11) */
+
+/* 2048 threads, each wrote gid + add at its 40-byte record: count them */
+static int
+cs_count(const char *name, struct pipe_resource *big, uint32_t add)
+{
+   uint32_t *all = malloc(2048 * 40);
+   if (!all)
+      return 0;
+   pipe_buffer_read(pctx, big, 0, 2048 * 40, all);
+   unsigned good = 0, nz = 0, firstbad = ~0u;
+   for (unsigned i = 0; i < 2048 * 10; i++) {
+      nz += all[i] != 0;
+      if (i % 10 == 0 && all[i] == i / 10 + add)
+         good++;
+      else if (i % 10 == 0 && firstbad == ~0u)
+         firstbad = i / 10;
+   }
+   fprintf(stderr, "lvmtl: cstest %s: %s, %u/2048 threads right, %u nonzero words, first wrong thread %d (%08x)\n",
+           name, good == 2048 ? "PASS" : "FAIL", good, nz, (int)firstbad, firstbad < 2048 ? all[firstbad * 10] : 0);
+   free(all);
+   return good == 2048;
+}
+
+static int
+cs_run(const char *name, void *cso, struct pipe_resource *ssbo, struct pipe_resource *img, struct pipe_resource *tex,
+       void *samp, uint32_t want)
+{
+   if (!cso) {
+      fprintf(stderr, "lvmtl: cstest %s: no shader\n", name);
+      return 0;
+   }
+   uint32_t zero[4] = { 0 };
+   pipe_buffer_write(pctx, ssbo, 0, 16, zero);
+   pctx->bind_compute_state(pctx, cso);
+   struct pipe_shader_buffer sb = { .buffer = ssbo, .buffer_size = ssbo->width0 };
+   pctx->set_shader_buffers(pctx, PIPE_SHADER_COMPUTE, 0, 1, &sb, 1);
+   uint32_t ubo[4] = { cs_ubo[0], cs_ubo[1], cs_ubo[2], cs_ubo[3] };
+   struct pipe_constant_buffer cb = { .buffer_size = 16, .user_buffer = ubo };
+   u_upload_data(pctx->const_uploader, 0, 16, 16, ubo, &cb.buffer_offset, &cb.buffer);
+   cb.user_buffer = NULL;
+   pctx->set_constant_buffer(pctx, PIPE_SHADER_COMPUTE, 1, true, &cb);
+   u_upload_unmap(pctx->const_uploader);
+   struct pipe_image_view iv[2];
+   memset(iv, 0, sizeof(iv));
+   unsigned nimg = 0;
+   if (img) {
+      iv[1].resource = img;
+      iv[1].format = img->format;
+      iv[1].access = iv[1].shader_access = PIPE_IMAGE_ACCESS_READ_WRITE;
+      nimg = 2;
+   }
+   pctx->set_shader_images(pctx, PIPE_SHADER_COMPUTE, 0, nimg, 8 - nimg, iv);
+   struct pipe_sampler_view *v[3] = { NULL, NULL, NULL };
+   if (tex) {
+      struct pipe_sampler_view t;
+      u_sampler_view_default_template(&t, tex, tex->format);
+      v[2] = pctx->create_sampler_view(pctx, tex, &t);
+   }
+   pctx->set_sampler_views(pctx, PIPE_SHADER_COMPUTE, 0, 3, 0, false, v);
+   void *s4[4] = { samp, samp, samp, samp };
+   pctx->bind_sampler_states(pctx, PIPE_SHADER_COMPUTE, 0, 4, s4);
+   struct pipe_grid_info g = { 0 };
+   g.work_dim = 3;
+   for (int i = 0; i < 3; i++) {
+      g.block[i] = cs_block[i];
+      g.grid[i] = cs_grid[i];
+   }
+   pctx->launch_grid(pctx, &g);
+   struct pipe_fence_handle *f = NULL;
+   pctx->flush(pctx, &f, 0);
+   if (f) {
+      screen->fence_finish(screen, NULL, f, OS_TIMEOUT_INFINITE);
+      screen->fence_reference(screen, &f, NULL);
+   }
+   uint32_t got[4] = { 0 };
+   pipe_buffer_read(pctx, ssbo, 0, 16, got);
+   if (img) {
+      struct pipe_box box;
+      struct pipe_transfer *x = NULL;
+      u_box_2d(0, 0, 1, 1, &box);
+      const uint32_t *p = pctx->texture_map(pctx, img, 0, PIPE_MAP_READ, &box, &x);
+      if (p) {
+         got[0] = p[0];
+         pctx->texture_unmap(pctx, x);
+      }
+   }
+   if (v[2])
+      pipe_sampler_view_reference(&v[2], NULL);
+   int ok = got[0] == want;
+   fprintf(stderr, "lvmtl: cstest %s: %s (got %08x, want %08x)\n", name, ok ? "PASS" : "FAIL", got[0], want);
+   return ok;
+}
+
+LVMTL_EXPORT void
+lvmtl_cstest(void)
+{
+   LOCK;
+   struct pipe_resource t = { 0 };
+   t.target = PIPE_BUFFER;
+   t.format = PIPE_FORMAT_R8_UNORM;
+   t.width0 = 4096;
+   t.height0 = t.depth0 = t.array_size = 1;
+   t.bind = PIPE_BIND_SHADER_BUFFER | PIPE_BIND_CONSTANT_BUFFER;
+   struct pipe_resource *ssbo = screen->resource_create(screen, &t);
+   struct pipe_resource ti = { 0 };
+   ti.target = PIPE_TEXTURE_2D;
+   ti.format = PIPE_FORMAT_R8G8B8A8_UNORM;
+   ti.width0 = ti.height0 = 4;
+   ti.depth0 = ti.array_size = 1;
+   ti.bind = PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_SHADER_IMAGE;
+   struct pipe_resource *img = screen->resource_create(screen, &ti);
+   struct pipe_resource *tex = screen->resource_create(screen, &ti);
+   uint32_t texels[16];
+   for (int i = 0; i < 16; i++)
+      texels[i] = 0x44332211;
+   struct pipe_box box;
+   u_box_2d(0, 0, 4, 4, &box);
+   pctx->texture_subdata(pctx, tex, 0, PIPE_MAP_WRITE, &box, texels, 16, 64);
+   struct pipe_sampler_state ss = { 0 };
+   ss.wrap_s = ss.wrap_t = ss.wrap_r = PIPE_TEX_WRAP_CLAMP_TO_EDGE;
+   ss.min_img_filter = ss.mag_img_filter = PIPE_TEX_FILTER_NEAREST;
+   ss.max_lod = 16.0f;
+   void *samp = pctx->create_sampler_state(pctx, &ss);
+   nir_builder b;
+   int ok = ssbo && img && tex;
+
+   if (ok) {      /* T1 */
+      cs_begin(&b, "lv_t1");
+      nir_store_ssbo(&b, nir_imm_int(&b, 0xdeadbeef), nir_imm_int(&b, 0), nir_imm_int(&b, 0), .write_mask = 1,
+                     .align_mul = 4);
+      ok = cs_run("T1 store_ssbo const slot", cs_end(&b), ssbo, NULL, NULL, samp, 0xdeadbeef);
+   }
+   if (ok) {      /* T2 */
+      cs_begin(&b, "lv_t2");
+      nir_def *slot = nir_load_ubo(&b, 1, 32, nir_imm_int(&b, 1), nir_imm_int(&b, 0), .align_mul = 4, .range = ~0);
+      nir_store_ssbo(&b, nir_imm_int(&b, 0x12345678), slot, nir_imm_int(&b, 0), .write_mask = 1, .align_mul = 4);
+      ok = cs_run("T2 store_ssbo slot from UBO", cs_end(&b), ssbo, NULL, NULL, samp, 0x12345678);
+   }
+   if (ok) {      /* T3 */
+      cs_begin(&b, "lv_t3");
+      nir_ssbo_atomic(&b, 32, nir_imm_int(&b, 0), nir_imm_int(&b, 0), nir_imm_int(&b, 0x0f0f0f0f),
+                      .atomic_op = nir_atomic_op_ior);
+      ok = cs_run("T3 atomic or", cs_end(&b), ssbo, NULL, NULL, samp, 0x0f0f0f0f);
+   }
+   if (ok) {      /* T4 */
+      cs_begin(&b, "lv_t4");
+      nir_def *zero = nir_imm_int(&b, 0);
+      nir_image_store(&b, nir_imm_int(&b, 1), nir_vec4(&b, zero, zero, zero, zero), nir_undef(&b, 1, 32),
+                      nir_imm_vec4(&b, 1.0f, 0.0f, 0.0f, 1.0f), zero, .image_dim = GLSL_SAMPLER_DIM_2D,
+                      .format = PIPE_FORMAT_NONE, .src_type = nir_type_float32);
+      ok = cs_run("T4 image store", cs_end(&b), ssbo, img, NULL, samp, 0xff0000ff);
+   }
+   if (ok) {      /* T5 */
+      cs_begin(&b, "lv_t5");
+      nir_tex_instr *tx = nir_tex_instr_create(b.shader, 2);
+      tx->op = nir_texop_txl;
+      tx->sampler_dim = GLSL_SAMPLER_DIM_2D;
+      tx->dest_type = nir_type_float32;
+      tx->coord_components = 2;
+      tx->texture_index = 2;
+      tx->sampler_index = 3;
+      tx->src[0] = nir_tex_src_for_ssa(nir_tex_src_coord, nir_imm_vec2(&b, 0.5f, 0.5f));
+      tx->src[1] = nir_tex_src_for_ssa(nir_tex_src_lod, nir_imm_float(&b, 0.0f));
+      nir_def_init(&tx->instr, &tx->def, 4, 32);
+      nir_builder_instr_insert(&b, &tx->instr);
+      nir_def *r = nir_f2u32(&b, nir_fmul_imm(&b, nir_channel(&b, &tx->def, 0), 255.0f));
+      nir_store_ssbo(&b, r, nir_imm_int(&b, 0), nir_imm_int(&b, 0), .write_mask = 1, .align_mul = 4);
+      ok = cs_run("T5 texture fetch", cs_end(&b), ssbo, NULL, tex, samp, 0x11);
+   }
+   /* T6-T8: as the MPS kernel that faulted (block 32x4, grid 9x23; BGRA image 281x91, R8 texture 281x609) */
+   struct pipe_resource *big = NULL, *img2 = NULL, *tex2 = NULL;
+   if (ok) {
+      t.width0 = 9 * 23 * 128 * 4;
+      big = screen->resource_create(screen, &t);
+      ti.format = PIPE_FORMAT_B8G8R8A8_UNORM;
+      ti.width0 = 281;
+      ti.height0 = 91;
+      img2 = screen->resource_create(screen, &ti);
+      ti.format = PIPE_FORMAT_R8_UNORM;
+      ti.width0 = 281;
+      ti.height0 = 609;
+      ti.bind = PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_RENDER_TARGET;
+      tex2 = screen->resource_create(screen, &ti);
+      cs_block[0] = 32; cs_block[1] = 4; cs_block[2] = 1;
+      cs_grid[0] = 9; cs_grid[1] = 23; cs_grid[2] = 1;
+      ok = big && img2 && tex2;
+   }
+   if (ok) {      /* T6: every thread writes its slot of a big SSBO */
+      nir_shader *sh = cs_begin(&b, "lv_t6");
+      sh->info.workgroup_size[0] = 32;
+      sh->info.workgroup_size[1] = 4;
+      nir_def *id = nir_load_global_invocation_id(&b, 32);
+      nir_def *i = nir_iadd(&b, nir_channel(&b, id, 0), nir_imul_imm(&b, nir_channel(&b, id, 1), 9 * 32));
+      nir_store_ssbo(&b, nir_iadd_imm(&b, i, 0x1000), nir_imm_int(&b, 0), nir_ishl_imm(&b, i, 2), .write_mask = 1,
+                     .align_mul = 4);
+      ok = cs_run("T6 32x4 groups x 9x23, big SSBO", cs_end(&b), big, NULL, NULL, samp, 0x1000);
+   }
+   if (ok) {      /* T7: every thread writes its pixel of a 281x91 BGRA image (guarded as MPS) */
+      nir_shader *sh = cs_begin(&b, "lv_t7");
+      sh->info.workgroup_size[0] = 32;
+      sh->info.workgroup_size[1] = 4;
+      nir_def *id = nir_load_global_invocation_id(&b, 32);
+      nir_def *x = nir_channel(&b, id, 0), *y = nir_channel(&b, id, 1);
+      nir_push_if(&b, nir_iand(&b, nir_ult_imm(&b, x, 281), nir_ult_imm(&b, y, 91)));
+      nir_image_store(&b, nir_imm_int(&b, 1), nir_vec4(&b, x, y, nir_imm_int(&b, 0), nir_imm_int(&b, 0)),
+                      nir_undef(&b, 1, 32), nir_imm_vec4(&b, 0.0f, 1.0f, 0.0f, 1.0f), nir_imm_int(&b, 0),
+                      .image_dim = GLSL_SAMPLER_DIM_2D, .format = PIPE_FORMAT_NONE, .src_type = nir_type_float32);
+      nir_pop_if(&b, NULL);
+      ok = cs_run("T7 big BGRA image store", cs_end(&b), big, img2, NULL, samp, 0xff00ff00);
+   }
+   if (ok) {      /* T8: every thread samples a 281x609 R8 texture (made as a render target) into the SSBO */
+      nir_shader *sh = cs_begin(&b, "lv_t8");
+      sh->info.workgroup_size[0] = 32;
+      sh->info.workgroup_size[1] = 4;
+      nir_def *id = nir_load_global_invocation_id(&b, 32);
+      nir_def *i = nir_iadd(&b, nir_channel(&b, id, 0), nir_imul_imm(&b, nir_channel(&b, id, 1), 9 * 32));
+      nir_def *uv = nir_fmul(&b, nir_u2f32(&b, nir_trim_vector(&b, id, 2)), nir_imm_vec2(&b, 1.0f / 281, 1.0f / 609));
+      nir_tex_instr *tx = nir_tex_instr_create(b.shader, 2);
+      tx->op = nir_texop_txl;
+      tx->sampler_dim = GLSL_SAMPLER_DIM_2D;
+      tx->dest_type = nir_type_float32;
+      tx->coord_components = 2;
+      tx->texture_index = 2;
+      tx->sampler_index = 3;
+      tx->src[0] = nir_tex_src_for_ssa(nir_tex_src_coord, uv);
+      tx->src[1] = nir_tex_src_for_ssa(nir_tex_src_lod, nir_imm_float(&b, 0.0f));
+      nir_def_init(&tx->instr, &tx->def, 4, 32);
+      nir_builder_instr_insert(&b, &tx->instr);
+      nir_def *r = nir_iadd_imm(&b, nir_f2u32(&b, nir_fmul_imm(&b, nir_channel(&b, &tx->def, 0), 255.0f)), 0x77);
+      nir_store_ssbo(&b, r, nir_imm_int(&b, 0), nir_ishl_imm(&b, i, 2), .write_mask = 1, .align_mul = 4);
+      ok = cs_run("T8 sample 281x609 R8 render target", cs_end(&b), big, NULL, tex2, samp, 0x77);
+   }
+   cs_block[0] = cs_block[1] = cs_block[2] = 1;
+   cs_grid[0] = cs_grid[1] = cs_grid[2] = 1;
+   if (ok) {      /* T10: a value read from the UBO (not 0) into the SSBO */
+      cs_ubo[0] = 0x0000abcd;
+      cs_begin(&b, "lv_t10");
+      nir_def *v = nir_load_ubo(&b, 1, 32, nir_imm_int(&b, 1), nir_imm_int(&b, 0), .align_mul = 4, .range = ~0);
+      nir_store_ssbo(&b, v, nir_imm_int(&b, 0), nir_imm_int(&b, 0), .write_mask = 1, .align_mul = 4);
+      ok = cs_run("T10 UBO value into the SSBO", cs_end(&b), ssbo, NULL, NULL, samp, 0x0000abcd);
+   }
+   if (ok) {      /* T11: as Pride's setup: a 64-bit pointer from the UBO (slot 0, offset 16) + 64-bit maths, then a store */
+      cs_ubo[0] = 16;
+      cs_ubo[1] = 0;
+      cs_begin(&b, "lv_t11");
+      nir_def *u = nir_load_ubo(&b, 2, 32, nir_imm_int(&b, 1), nir_imm_int(&b, 0), .align_mul = 8, .range = ~0);
+      nir_def *ptr = nir_pack_64_2x32_split(&b, nir_channel(&b, u, 0), nir_channel(&b, u, 1));
+      nir_def *gid = nir_channel(&b, nir_load_workgroup_id(&b), 0);
+      nir_def *addr = nir_iadd(&b, ptr, nir_imul(&b, nir_u2u64(&b, gid), nir_imm_int64(&b, 40)));
+      nir_store_ssbo(&b, nir_imm_int(&b, 0x5a5a5a5a), nir_unpack_64_2x32_split_y(&b, addr),
+                     nir_unpack_64_2x32_split_x(&b, addr), .write_mask = 1, .align_mul = 4);
+      /* (cs_run checks word 0: copy word 4 there in a second store from the same address maths, offset -16) */
+      nir_def *back = nir_iadd(&b, addr, nir_imm_int64(&b, -16));
+      nir_store_ssbo(&b, nir_imm_int(&b, 0x5a5a5a5a), nir_unpack_64_2x32_split_y(&b, back),
+                     nir_unpack_64_2x32_split_x(&b, back), .write_mask = 1, .align_mul = 4);
+      ok = cs_run("T11 64-bit pointer from the UBO", cs_end(&b), ssbo, NULL, NULL, samp, 0x5a5a5a5a);
+   }
+   if (ok && big) {   /* T14: as setup with many threads: ptr from the UBO + u64(wg.x*32 + local.x) * 40, 64 groups */
+      cs_ubo[0] = 0;
+      cs_ubo[1] = 0;
+      cs_block[0] = 32;
+      cs_grid[0] = 64;
+      nir_shader *sh = cs_begin(&b, "lv_t14");
+      sh->info.workgroup_size[0] = 32;
+      nir_def *u = nir_load_ubo(&b, 2, 32, nir_imm_int(&b, 1), nir_imm_int(&b, 0), .align_mul = 8, .range = ~0);
+      nir_def *ptr = nir_pack_64_2x32_split(&b, nir_channel(&b, u, 0), nir_channel(&b, u, 1));
+      nir_def *gid = nir_iadd(&b, nir_ishl_imm(&b, nir_channel(&b, nir_load_workgroup_id(&b), 0), 5),
+                              nir_channel(&b, nir_load_local_invocation_id(&b), 0));
+      nir_def *addr = nir_iadd(&b, ptr, nir_imul(&b, nir_u2u64(&b, gid), nir_imm_int64(&b, 40)));
+      nir_store_ssbo(&b, nir_iadd_imm(&b, gid, 1), nir_unpack_64_2x32_split_y(&b, addr),
+                     nir_unpack_64_2x32_split_x(&b, addr), .write_mask = 1, .align_mul = 4);
+      uint32_t *all = calloc(2048, 40);
+      if (all)
+         pipe_buffer_write(pctx, big, 0, 2048 * 40, all);   /* T6 left its numbers there */
+      ok = cs_run("T14 2048 threads, 64-bit address maths", cs_end(&b), big, NULL, NULL, samp, 1);
+      if (all) {
+         pipe_buffer_read(pctx, big, 0, 2048 * 40, all);
+         unsigned good = 0, nz = 0, firstbad = ~0u;
+         for (unsigned i = 0; i < 2048 * 10; i++) {
+            nz += all[i] != 0;
+            if (i % 10 == 0 && all[i] == i / 10 + 1)
+               good++;
+            else if (i % 10 == 0 && firstbad == ~0u)
+               firstbad = i / 10;
+         }
+         fprintf(stderr, "lvmtl: cstest T14 %u/2048 threads right, %u nonzero words, first wrong thread %d (%08x)\n",
+                 good, nz, (int)firstbad, firstbad < 2048 ? all[firstbad * 10] : 0);
+         ok = ok && good == 2048;
+         free(all);
+      }
+      cs_block[0] = 1;
+      cs_grid[0] = 1;
+   }
+   /*
+    * T15-T17: what Pride's setup does beyond T14 (setup writes nothing): T15 also reads a word of an SSBO (ldgb) through
+    * a pointer from the UBO; T16 = T15 through lvmtl_dispatch with two buffers (particles + params, ptrs 0 and 1<<32,
+    * as setup); T17 = T14 with a long program (setup: 734 instructions).
+    */
+   uint32_t *zero = calloc(2048, 40);
+   if (ok && big && zero) {
+      const uint32_t hundred = 0x100;
+      pipe_buffer_write(pctx, big, 0, 2048 * 40, zero);
+      pipe_buffer_write(pctx, big, 100000, 4, &hundred);
+      cs_ubo[0] = 0;
+      cs_ubo[1] = 0;
+      cs_block[0] = 32;
+      cs_grid[0] = 64;
+      nir_shader *sh = cs_begin(&b, "lv_t15");
+      sh->info.workgroup_size[0] = 32;
+      nir_def *u = nir_load_ubo(&b, 2, 32, nir_imm_int(&b, 1), nir_imm_int(&b, 0), .align_mul = 8, .range = ~0);
+      nir_def *ptr = nir_pack_64_2x32_split(&b, nir_channel(&b, u, 0), nir_channel(&b, u, 1));
+      nir_def *pa = nir_iadd(&b, ptr, nir_imm_int64(&b, 100000));
+      nir_def *ld = nir_load_ssbo(&b, 1, 32, nir_unpack_64_2x32_split_y(&b, pa), nir_unpack_64_2x32_split_x(&b, pa),
+                                  .align_mul = 4);
+      nir_def *gid = nir_iadd(&b, nir_ishl_imm(&b, nir_channel(&b, nir_load_workgroup_id(&b), 0), 5),
+                              nir_channel(&b, nir_load_local_invocation_id(&b), 0));
+      nir_def *addr = nir_iadd(&b, ptr, nir_imul(&b, nir_u2u64(&b, gid), nir_imm_int64(&b, 40)));
+      nir_store_ssbo(&b, nir_iadd(&b, gid, ld), nir_unpack_64_2x32_split_y(&b, addr),
+                     nir_unpack_64_2x32_split_x(&b, addr), .write_mask = 1, .align_mul = 4);
+      cs_run("T15 ldgb through a UBO pointer", cs_end(&b), big, NULL, NULL, samp, 0x100);
+      ok = cs_count("T15", big, 0x100);
+   }
+   if (ok && big && zero) {   /* T16: setup's shape through dispatch_locked: params (0x100 at +8) in a second buffer */
+      struct pipe_resource tp = t;
+      tp.width0 = 16384;
+      struct pipe_resource *pr = screen->resource_create(screen, &tp);
+      void *cso = NULL;
+      if (pr) {
+         const uint32_t params[4] = { 0x43bb8000, 0x444b0000, 0x100, 64 };
+         pipe_buffer_write(pctx, pr, 0, 16, params);
+         pipe_buffer_write(pctx, big, 0, 2048 * 40, zero);
+         nir_shader *sh = cs_begin(&b, "lv_t16");
+         sh->info.workgroup_size[0] = 32;
+         nir_def *u = nir_load_ubo(&b, 4, 32, nir_imm_int(&b, 1), nir_imm_int(&b, 0), .align_mul = 16, .range = ~0);
+         nir_def *ptr = nir_pack_64_2x32_split(&b, nir_channel(&b, u, 0), nir_channel(&b, u, 1));
+         nir_def *pp = nir_pack_64_2x32_split(&b, nir_channel(&b, u, 2), nir_channel(&b, u, 3));
+         nir_def *pa = nir_iadd(&b, pp, nir_imm_int64(&b, 8));
+         nir_def *ld = nir_load_ssbo(&b, 1, 32, nir_unpack_64_2x32_split_y(&b, pa), nir_unpack_64_2x32_split_x(&b, pa),
+                                     .align_mul = 8);
+         nir_def *gid = nir_iadd(&b, nir_ishl_imm(&b, nir_channel(&b, nir_load_workgroup_id(&b), 0), 5),
+                                 nir_channel(&b, nir_load_local_invocation_id(&b), 0));
+         nir_def *addr = nir_iadd(&b, ptr, nir_imul(&b, nir_u2u64(&b, gid), nir_imm_int64(&b, 40)));
+         nir_store_ssbo(&b, nir_iadd(&b, gid, ld), nir_unpack_64_2x32_split_y(&b, addr),
+                        nir_unpack_64_2x32_split_x(&b, addr), .write_mask = 1, .align_mul = 4);
+         cso = cs_end(&b);
+      }
+      if (cso) {
+         struct lvmtl_res r0 = { .pr = big }, r1 = { .pr = pr };
+         struct lvmtl_dispatch d;
+         memset(&d, 0, sizeof(d));
+         d.cs.shader = cso;
+         d.cs.nbuf = 2;
+         d.cs.ptr[0] = 0;
+         d.cs.ptr[1] = 1ull << 32;
+         d.ssbo[0] = &r0;
+         d.ssbo[1] = &r1;
+         d.nssbo = 2;
+         d.grid[0] = 64;
+         d.grid[1] = d.grid[2] = 1;
+         d.block[0] = 32;
+         d.block[1] = d.block[2] = 1;
+         dispatch_locked(&d);
+         struct pipe_fence_handle *f = NULL;
+         pctx->flush(pctx, &f, 0);
+         if (f) {
+            screen->fence_finish(screen, NULL, f, OS_TIMEOUT_INFINITE);
+            screen->fence_reference(screen, &f, NULL);
+         }
+         ok = cs_count("T16 setup's shape through lvmtl_dispatch", big, 0x100);
+         pctx->delete_compute_state(pctx, cso);
+      } else {
+         ok = 0;
+      }
+      pipe_resource_reference(&pr, NULL);
+   }
+   if (ok && big && zero) {   /* T17: T14 with a long program: 200 rounds of a hash into word 1 */
+      pipe_buffer_write(pctx, big, 0, 2048 * 40, zero);
+      nir_shader *sh = cs_begin(&b, "lv_t17");
+      sh->info.workgroup_size[0] = 32;
+      nir_def *u = nir_load_ubo(&b, 2, 32, nir_imm_int(&b, 1), nir_imm_int(&b, 0), .align_mul = 8, .range = ~0);
+      nir_def *ptr = nir_pack_64_2x32_split(&b, nir_channel(&b, u, 0), nir_channel(&b, u, 1));
+      nir_def *gid = nir_iadd(&b, nir_ishl_imm(&b, nir_channel(&b, nir_load_workgroup_id(&b), 0), 5),
+                              nir_channel(&b, nir_load_local_invocation_id(&b), 0));
+      nir_def *h = gid;
+      for (int k = 0; k < 200; k++)
+         h = nir_ixor(&b, nir_imul_imm(&b, h, 0x27d4eb2d + k), nir_ushr_imm(&b, h, 15));
+      nir_def *addr = nir_iadd(&b, ptr, nir_imul(&b, nir_u2u64(&b, gid), nir_imm_int64(&b, 40)));
+      nir_store_ssbo(&b, nir_iadd_imm(&b, gid, 1), nir_unpack_64_2x32_split_y(&b, addr),
+                     nir_unpack_64_2x32_split_x(&b, addr), .write_mask = 1, .align_mul = 4);
+      nir_def *a4 = nir_iadd(&b, addr, nir_imm_int64(&b, 4));
+      nir_store_ssbo(&b, h, nir_unpack_64_2x32_split_y(&b, a4), nir_unpack_64_2x32_split_x(&b, a4), .write_mask = 1,
+                     .align_mul = 4);
+      cs_run("T17 long program", cs_end(&b), big, NULL, NULL, samp, 1);
+      ok = cs_count("T17", big, 1);
+   }
+   /* (hangs the GPU with the orders tried so far, and three hangs in a row took the phone down: only on request,
+    *  lv_metal_atomic=N tests source order N - 1) */
+   if (cs_atomic_test && ok && big && zero) {
+      unsigned add = 1 + 0x1000 * ir3_lv_atomic_order;
+      /*
+       * T18: setup's 16-bit stores (lowered to atomic and + atomic or on the 32-bit word, sharing one offset pair):
+       * 2048 threads, slot and offset from 64-bit maths on a UBO pointer (setup hangs the GPU, FAR 0x1d70affff0300)
+       */
+      pipe_buffer_write(pctx, big, 0, 2048 * 40, zero);
+      nir_shader *sh = cs_begin(&b, "lv_t18");
+      sh->info.workgroup_size[0] = 32;
+      nir_def *u = nir_load_ubo(&b, 2, 32, nir_imm_int(&b, 1), nir_imm_int(&b, 0), .align_mul = 8, .range = ~0);
+      nir_def *ptr = nir_pack_64_2x32_split(&b, nir_channel(&b, u, 0), nir_channel(&b, u, 1));
+      nir_def *gid = nir_iadd(&b, nir_ishl_imm(&b, nir_channel(&b, nir_load_workgroup_id(&b), 0), 5),
+                              nir_channel(&b, nir_load_local_invocation_id(&b), 0));
+      nir_def *addr = nir_iadd(&b, ptr, nir_imul(&b, nir_u2u64(&b, gid), nir_imm_int64(&b, 40)));
+      nir_def *hi = nir_unpack_64_2x32_split_y(&b, addr), *lo = nir_unpack_64_2x32_split_x(&b, addr);
+      nir_ssbo_atomic(&b, 32, hi, lo, nir_imm_int(&b, (int)0xffff0000), .atomic_op = nir_atomic_op_iand);
+      nir_ssbo_atomic(&b, 32, hi, lo, nir_iand_imm(&b, nir_iadd_imm(&b, gid, add), 0xffff),
+                      .atomic_op = nir_atomic_op_ior);
+      char nm[64];
+      snprintf(nm, sizeof(nm), "T18 atomic and + or, source order %d", ir3_lv_atomic_order);
+      cs_run(nm, cs_end(&b), big, NULL, NULL, samp, add);
+      ok = cs_count(nm, big, add);
+   }
+   /*
+    * T19: ASTC decoding (CoreAnimation's ASTC snapshots come out tinted purple, PosterBoard's gallery needs ASTC):
+    * void-extent 4x4 blocks of known colours, fetched and packed as RGBA8 - the decoded value and the channel order.
+    * A void-extent block: bits 0-8 0x1fc, bit 9 LDR, 10-11 set, the extents all ones, RGBA as UNORM16 in bits 64-127.
+    */
+   if (big) {
+      const uint16_t colours[3][4] = { { 0xffff, 0x8000, 0x4000, 0xffff }, { 0xffff, 0xffff, 0xffff, 0xffff },
+                                       { 0xf2f2, 0xf2f2, 0xf7f7, 0xffff } };
+      for (int c = 0; c < 3; c++) {
+         struct pipe_resource ta = ti;
+         ta.format = PIPE_FORMAT_ASTC_4x4;
+         ta.width0 = ta.height0 = 4;      /* one block: the template is T8's 281x609 here, whose centre was never written */
+         ta.bind = PIPE_BIND_SAMPLER_VIEW;
+         struct pipe_resource *astc = screen->is_format_supported(screen, ta.format, ta.target, 0, 0, ta.bind) ?
+            screen->resource_create(screen, &ta) : NULL;
+         if (!astc) {
+            fprintf(stderr, "lvmtl: cstest T19 ASTC: not supported\n");
+            break;
+         }
+         uint64_t blk[2];
+         blk[0] = 0xfffffffffffffdfcull;
+         blk[1] = (uint64_t)colours[c][0] | (uint64_t)colours[c][1] << 16 | (uint64_t)colours[c][2] << 32 |
+                  (uint64_t)colours[c][3] << 48;
+         struct pipe_box ab;
+         u_box_2d(0, 0, 4, 4, &ab);
+         pctx->texture_subdata(pctx, astc, 0, PIPE_MAP_WRITE, &ab, blk, 16, 16);
+         cs_begin(&b, "lv_t19");
+         nir_tex_instr *tx = nir_tex_instr_create(b.shader, 2);
+         tx->op = nir_texop_txl;
+         tx->sampler_dim = GLSL_SAMPLER_DIM_2D;
+         tx->dest_type = nir_type_float32;
+         tx->coord_components = 2;
+         tx->texture_index = 2;
+         tx->sampler_index = 3;
+         tx->src[0] = nir_tex_src_for_ssa(nir_tex_src_coord, nir_imm_vec2(&b, 0.5f, 0.5f));
+         tx->src[1] = nir_tex_src_for_ssa(nir_tex_src_lod, nir_imm_float(&b, 0.0f));
+         nir_def_init(&tx->instr, &tx->def, 4, 32);
+         nir_builder_instr_insert(&b, &tx->instr);
+         nir_store_ssbo(&b, nir_pack_unorm_4x8(&b, &tx->def), nir_imm_int(&b, 0), nir_imm_int(&b, 0), .write_mask = 1,
+                        .align_mul = 4);
+         uint32_t want = (uint32_t)(colours[c][0] >> 8) | (uint32_t)(colours[c][1] >> 8) << 8 |
+                         (uint32_t)(colours[c][2] >> 8) << 16 | (uint32_t)(colours[c][3] >> 8) << 24;
+         char nm[64];
+         snprintf(nm, sizeof(nm), "T19 ASTC void-extent colour %d (RGBA8, R low)", c);
+         cs_run(nm, cs_end(&b), ssbo, NULL, astc, samp, want);
+         pipe_resource_reference(&astc, NULL);
+      }
+   }
+   free(zero);
+   cs_block[0] = 1;
+   cs_grid[0] = 1;
+   memset(cs_ubo, 0, sizeof(cs_ubo));
+   if (ok) {      /* T13: T1 into a buffer made as LVMetal's (persistent + coherent, mapped all the time) */
+      struct pipe_resource tp = t;
+      tp.width0 = 16384;
+      tp.flags = PIPE_RESOURCE_FLAG_MAP_PERSISTENT | PIPE_RESOURCE_FLAG_MAP_COHERENT;
+      tp.bind |= PIPE_BIND_VERTEX_BUFFER | PIPE_BIND_INDEX_BUFFER;
+      struct pipe_resource *pb = screen->resource_create(screen, &tp);
+      struct pipe_transfer *px = NULL;
+      uint32_t *pm = pb ? pipe_buffer_map(pctx, pb, PIPE_MAP_READ | PIPE_MAP_WRITE | PIPE_MAP_PERSISTENT |
+                                          PIPE_MAP_COHERENT | PIPE_MAP_UNSYNCHRONIZED, &px) : NULL;
+      if (pm) {
+         memset(pm, 0, 16384);
+         cs_begin(&b, "lv_t13");
+         nir_store_ssbo(&b, nir_imm_int(&b, 0x13131313), nir_imm_int(&b, 0), nir_imm_int(&b, 0), .write_mask = 1,
+                        .align_mul = 4);
+         ok = cs_run("T13 store into a persistent mapped buffer", cs_end(&b), pb, NULL, NULL, samp, 0x13131313);
+         fprintf(stderr, "lvmtl: cstest T13 CPU view of the persistent map: %08x\n", pm[0]);
+         pipe_buffer_unmap(pctx, px);
+      }
+      pipe_resource_reference(&pb, NULL);
+   }
+   pipe_resource_reference(&big, NULL);
+   pipe_resource_reference(&img2, NULL);
+   pipe_resource_reference(&tex2, NULL);
+   fprintf(stderr, "lvmtl: cstest done\n");
+   pctx->delete_sampler_state(pctx, samp);
+   pipe_resource_reference(&ssbo, NULL);
+   pipe_resource_reference(&img, NULL);
+   pipe_resource_reference(&tex, NULL);
+   UNLOCK;
+}
+
+LVMTL_EXPORT void
+lvmtl_buffer_copy(lvmtl_res *dst, size_t dst_off, lvmtl_res *src, size_t src_off, size_t size)
+{
+   struct pipe_box box;
+   u_box_1d(src_off, size, &box);
+   LOCK;
+   pctx->resource_copy_region(pctx, dst->pr, 0, dst_off, 0, 0, src->pr, 0, &box);
+   UNLOCK;
+}
+
+LVMTL_EXPORT void
+lvmtl_flush(int wait)
+{
+   struct pipe_fence_handle *f = NULL;
+   LOCK;
+   pctx->flush(pctx, wait ? &f : NULL, 0);
+   if (f) {
+      screen->fence_finish(screen, NULL, f, OS_TIMEOUT_INFINITE);
+      screen->fence_reference(screen, &f, NULL);
+   }
+   UNLOCK;
+}

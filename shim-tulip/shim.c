@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include "console.h"
 #include "mmu.h"
+#include "gold_clock.h"
 #ifdef BOOT_XNU
 #include "loader.h"
 #endif
@@ -95,9 +96,54 @@ void exc_handler(int slot, uint64_t *regs)
 		__asm__ volatile("wfe");
 }
 
+
+#ifdef TULIP_16K
+#define PSCI_CPU_OFF_ID		0x84000002UL
+#define PSCI_CPU_ON_ID		0xc4000003UL
+#define GOLD0_MPIDR		0x100UL
+
+static volatile uint32_t gold_alive;
+static uintptr_t gold_fdt_ptr;
+extern void secondary_entry(void);
+
+static int64_t psci_call(uint64_t fn, uint64_t a1, uint64_t a2, uint64_t a3)
+{
+	register uint64_t x0 __asm__("x0") = fn;
+	register uint64_t x1 __asm__("x1") = a1;
+	register uint64_t x2 __asm__("x2") = a2;
+	register uint64_t x3 __asm__("x3") = a3;
+	__asm__ volatile("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3) : : "memory");
+	return (int64_t)x0;
+}
+#endif
+
 void secondary_main(uint64_t cpu_id)
 {
+#ifdef TULIP_16K
+	if (cpu_id == 0x100UL) {
+		gold_alive = 1;
+		__asm__ volatile("dsb sy; sev" ::: "memory");
+
+		struct mmu_info info;
+		mmu_enable_16k(&info);
+		con_box(220, 0, 200, 200, GREEN);
+		con_clear(0x00102040);
+
+		uint32_t reached_l = gold_clock_ladder(91U); /* 1747.2 MHz safe at 868 mV */
+		con_str("PROJECT", "ios-tulip 16K+4K MIXED");
+		con_str("DEVICE", "Redmi Note 6 Pro SDM636");
+		con_hex("MPIDR", rsr("mpidr_el1"));
+		con_dec("GOLD_L", reached_l);
+		con_dec("GOLD_MHZ", (uint64_t)reached_l * 192UL / 10UL);
+
+#ifdef BOOT_XNU
+		const char *why = loader_boot(gold_fdt_ptr);
+		con_str_color("LOADER", why, RED);
+#endif
+	}
+#else
 	(void)cpu_id;
+#endif
 	for (;;)
 		__asm__ volatile("wfe");
 }
@@ -201,6 +247,20 @@ void shim_main(void *fdt)
 	/* stage 0: before the MMU, before anything: red box proves the shim runs */
 	con_box(0, 0, 200, 200, RED);
 
+#ifdef TULIP_16K
+	gold_fdt_ptr = (uintptr_t)fdt;
+	__asm__ volatile("dsb sy" ::: "memory");
+	int64_t rc = psci_call(PSCI_CPU_ON_ID, GOLD0_MPIDR, (uint64_t)secondary_entry, GOLD0_MPIDR);
+	if (rc == 0) {
+		while (!gold_alive)
+			__asm__ volatile("wfe");
+		/* Power off Silver0 so XNU can bring Silver0-3 up without -4 ALREADY_ON */
+		psci_call(PSCI_CPU_OFF_ID, 0, 0, 0);
+	}
+	con_str_color("PSCI_GOLD0", "failed", RED);
+	for (;;)
+		__asm__ volatile("wfe");
+#endif
 	struct mmu_info info;
 	mmu_enable(&info);
 

@@ -7,3 +7,5 @@ struct mmu_info {
 };
 
 int mmu_enable(struct mmu_info *info);
+
+int mmu_enable_16k(struct mmu_info *info);

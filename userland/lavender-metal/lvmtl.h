@@ -1,0 +1,147 @@
+/* lavender METAL-PLAN stage 3: the gallium (freedreno a5xx) side of LVMetal.
+ * lvmtl.c is built into libOSMesa.8.dylib (the userland CI turns it into a Mesa patch); LVMetal finds these
+ * functions with dlopen/dlsym (no link: without them LVMetal keeps its CPU-only path).
+ * All functions take one process-wide lock: Metal command buffers commit from any thread.
+ * Formats are MTLPixelFormat values; states use MTL enum values. */
+#ifndef LVMTL_H
+#define LVMTL_H
+#include <stddef.h>
+#include <stdint.h>
+
+#define LVMTL_MAX_COLOR 4
+#define LVMTL_MAX_BUF 16
+/* SSBO slots of a draw or dispatch (the shaders say num_ssbos = this: a5xx puts images at IBO num_ssbos + i, and
+ * slot 17 was past what the hardware takes, run prdg) */
+#define LVMTL_SSBO_SLOTS 8
+#define LVMTL_MAX_TEX 16
+
+typedef struct lvmtl_res lvmtl_res;
+
+struct lvmtl_sampler_desc {
+	uint8_t s, t, r;                        /* MTLSamplerAddressMode */
+	uint8_t mag, min, mip;                  /* MTLSamplerMinMagFilter, MTLSamplerMipFilter */
+	uint8_t normalized, compare, aniso, border;
+	float lod_min, lod_max;
+};
+
+struct lvmtl_blend_desc {
+	struct {
+		uint8_t enable, write_mask;     /* write_mask: MTLColorWriteMask (R 8, G 4, B 2, A 1) */
+		uint8_t rgb_op, a_op;           /* MTLBlendOperation */
+		uint8_t src_rgb, dst_rgb, src_a, dst_a;   /* MTLBlendFactor */
+	} rt[LVMTL_MAX_COLOR];
+	uint8_t alpha_to_coverage;
+};
+
+struct lvmtl_depth_desc {
+	uint8_t compare, write;                 /* MTLCompareFunction (Always + no write: off) */
+	uint8_t stencil;                        /* 0: off (stencil later) */
+};
+
+struct lvmtl_pass {
+	lvmtl_res *color[LVMTL_MAX_COLOR];
+	unsigned level[LVMTL_MAX_COLOR], slice[LVMTL_MAX_COLOR];
+	uint8_t load[LVMTL_MAX_COLOR];          /* MTLLoadAction: 0 don't care, 1 load, 2 clear */
+	float clear[LVMTL_MAX_COLOR][4];
+	lvmtl_res *depth;
+	uint8_t depth_load;
+	double clear_depth;
+	unsigned width, height;
+};
+
+struct lvmtl_stage {
+	void *shader;                           /* lvmtl_shader_create */
+	unsigned nbuf;                          /* pointer slots of the stage's argument UBO */
+	uint64_t ptr[LVMTL_MAX_BUF];            /* (SSBO slot << 32) | offset, see lvmtl_draw.ssbo */
+	lvmtl_res *tex[LVMTL_MAX_TEX];          /* by gallium slot (Iridium internal binding) */
+	void *samp[LVMTL_MAX_TEX];              /* lvmtl_sampler_create, by gallium slot */
+	unsigned ntex, nsamp;
+	lvmtl_res *img[8];                      /* written textures (images), by gallium image slot */
+	unsigned nimg;
+};
+
+struct lvmtl_draw {
+	struct lvmtl_stage vs, fs;
+	lvmtl_res *ssbo[LVMTL_MAX_BUF];         /* all buffers the draw reads, both stages (one SSBO space) */
+	unsigned nssbo;
+	void *blend, *depth;                    /* lvmtl_blend_create / lvmtl_depth_create */
+	uint8_t prim;                           /* MTLPrimitiveType */
+	uint8_t cull, front_ccw, fill_lines;    /* cull: MTLCullMode; front_ccw: set for the hardware (see lvmtl.c) */
+	float viewport[6];                      /* x, y, w, h, znear, zfar (Metal: top-left origin) */
+	int scissor[4];                         /* x, y, w, h; w == 0: none */
+	float blend_color[4];
+	lvmtl_res *index;                       /* NULL: not indexed */
+	unsigned index_size, index_offset;
+	unsigned start, count, instances, base_instance;
+	int base_vertex;
+	/* fbtex[n] = 1 + the fragment stage's texture slot that reads colour attachment n ([[color(n)]] as an input:
+	 * no framebuffer fetch on a5xx, the slot gets a copy of the attachment made right before the draw); 0: none */
+	uint8_t fbtex[LVMTL_MAX_COLOR];
+};
+
+/* specialization constant (SPIR-V SpecId; value as its bit pattern) */
+struct lvmtl_spec {
+	uint32_t id, pad;
+	uint64_t bits;
+};
+
+/* 0: no GPU (software screen, or the device cannot be opened in this process) */
+int lvmtl_init(void);
+/* ir3's debug flags (IR3_DBG_*: 32 shows the compute shaders' code, 16 fragment, 1 vertex; errors always) */
+void lvmtl_set_debug(unsigned ir3_flags);
+void lvmtl_set_atomic(int n);         /* 0: 16-bit stores without atomics; N: atomics, source order N - 1 */
+/* compute self-tests T1-T5 (one-thread kernels), results to stderr, stop at the first failure */
+void lvmtl_cstest(void);
+/* stage: 0 vertex, 1 fragment, 2 compute (a kernel: its threadgroup size is SpecIds 0-2, so it comes from SPIR-V) */
+/* a shader from serialized NIR (lvlower.c output, made on the host) */
+void *lvmtl_shader_create(int stage, const void *nir, size_t size);
+/* a shader from SPIR-V with specialization constants (Metal function constants): lvlower.c on the phone */
+void *lvmtl_shader_spirv(int stage, const uint32_t *words, size_t nwords, const char *entry,
+                         const struct lvmtl_spec *spec, unsigned nspec);
+/* the same, with the slots the shader still uses after specialization: slotmap[0..127] textures, [128..255]
+ * samplers, [256..383] images, each Iridium slot -> the gallium slot (0xff: not used); identity unless packed */
+#define LVMTL_SLOTMAP_SIZE 384
+/* the same lowering, serialized (for lvmtl_shader_create); malloc'd, *size bytes */
+void *lvmtl_spirv_nir(int stage, const uint32_t *words, size_t nwords, const char *entry, const struct lvmtl_spec *spec,
+                      unsigned nspec, uint8_t *slotmap, size_t *size);
+void *lvmtl_shader_spirv2(int stage, const uint32_t *words, size_t nwords, const char *entry,
+                          const struct lvmtl_spec *spec, unsigned nspec, uint8_t *slotmap);
+
+/* a compute dispatch (Metal compute encoder): the kernel's stage as for draws, its buffers in one SSBO space */
+struct lvmtl_dispatch {
+	struct lvmtl_stage cs;
+	lvmtl_res *ssbo[LVMTL_MAX_BUF];
+	unsigned nssbo;
+	unsigned grid[3], block[3];             /* threadgroups, threads per threadgroup */
+};
+void lvmtl_dispatch(const struct lvmtl_dispatch *d);
+void lvmtl_shader_destroy(void *shader, int stage);
+void *lvmtl_sampler_create(const struct lvmtl_sampler_desc *d);
+void *lvmtl_blend_create(const struct lvmtl_blend_desc *d);
+void *lvmtl_depth_create(const struct lvmtl_depth_desc *d);
+void lvmtl_state_destroy(void *state, int kind);   /* 0 sampler, 1 blend, 2 depth */
+
+/* buffers: CPU address in *map stays valid until destroy (persistent, coherent) */
+lvmtl_res *lvmtl_buffer_create(size_t size, void **map);
+/* textures: type MTLTextureType; usage MTLTextureUsage */
+lvmtl_res *lvmtl_texture_create(unsigned format, unsigned type, unsigned w, unsigned h, unsigned depth,
+                                unsigned layers, unsigned levels, unsigned usage);
+lvmtl_res *lvmtl_texture_iosurface(uint32_t surface_id, unsigned format);
+void lvmtl_texture_upload(lvmtl_res *tex, unsigned level, unsigned slice, unsigned x, unsigned y, unsigned z,
+                          unsigned w, unsigned h, unsigned d, const void *data, size_t row_bytes, size_t image_bytes);
+/* read a texture back (after the GPU drew into it): waits for the GPU work that writes it */
+void lvmtl_texture_download(lvmtl_res *tex, unsigned level, unsigned slice, unsigned x, unsigned y, unsigned w,
+                            unsigned h, void *data, size_t row_bytes);
+void lvmtl_res_destroy(lvmtl_res *res);
+/* copy (or resolve) level/slice of src into dst, the whole size of dst (render pass resolveTexture, blits) */
+void lvmtl_texture_copy(lvmtl_res *dst, unsigned dst_level, unsigned dst_slice, lvmtl_res *src, unsigned src_level,
+                        unsigned src_slice);
+
+void lvmtl_pass_begin(const struct lvmtl_pass *p);
+void lvmtl_draw(const struct lvmtl_draw *d);
+void lvmtl_pass_end(void);
+/* copy (blit encoder) between buffers */
+void lvmtl_buffer_copy(lvmtl_res *dst, size_t dst_off, lvmtl_res *src, size_t src_off, size_t size);
+/* flush the GPU work; wait != 0: return when done */
+void lvmtl_flush(int wait);
+#endif

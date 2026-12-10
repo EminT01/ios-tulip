@@ -1,0 +1,53 @@
+lavender: uploads into an a5xx UBWC texture keep it compressed (FD_A5XX_UBWC_UPLOAD, default 1; 0 = as before).
+A write-only CPU map no longer uncompresses the texture for good: the tiled staging path writes a linear
+staging texture and the 3D blitter copies it in, compressed. The home screen is DDR-bandwidth bound (DDR 1017
+MHz: 28.5 fps vs ~44 at 1804.8), and uploaded images (wallpaper parts, icons) are sampled every frame.
+
+Only for an image of 128x128 or more, while it has been uploaded fewer than 4 times (glyphs, gradients the CPU
+refills every frame go linear as before: a staging blit each time cost batches - 4000 a second, run ls1).
+
+Such a texture may be drawn into as any other compressed one (the dotted diagonal of 2026-12-05 was not theirs:
+freedreno-a5xx-ubwcloop.patch, docs/UBWC-A5XX.md 11).
+
+diff -ruN mu.orig/src/gallium/drivers/freedreno/freedreno_resource.c mu/src/gallium/drivers/freedreno/freedreno_resource.c
+--- mu.orig/src/gallium/drivers/freedreno/freedreno_resource.c	2026-12-05 07:27:47.669864515 +0000
++++ mu/src/gallium/drivers/freedreno/freedreno_resource.c	2026-12-05 07:27:47.685852509 +0000
+@@ -1038,8 +1038,24 @@
+     * fallback of a blit maps its resources; the tiled staging path below then
+     * still reads it with a GPU blit).
+     */
+-   if (unlikely(rsc->layout.ubwc) && is_a5xx(ctx->screen) && !(usage & TC_TRANSFER_MAP_THREADED_UNSYNC))
++   /* lavender (freedreno-a5xx-ubwcupload.patch): a write-only map (an upload: glTexImage2D / glTexSubImage2D)
++    * keeps UBWC - the tiled staging path below writes a linear staging texture and blits it in, compressed;
++    * the texture is read compressed from then on. FD_A5XX_UBWC_UPLOAD=0: uncompressed first, as before.
++    */
++   static int lv_ubwc_upload = -1;
++   if (lv_ubwc_upload < 0)
++      lv_ubwc_upload = debug_get_bool_option("FD_A5XX_UBWC_UPLOAD", true);
++   /* (only an image of some size, uploaded a few times: one the CPU refills often - glyphs, a gradient - a
++    * staging blit each time costs more than its compression saves, it goes linear as before)
++    */
++   if (unlikely(rsc->layout.ubwc) && is_a5xx(ctx->screen) && !(usage & TC_TRANSFER_MAP_THREADED_UNSYNC) &&
++       !(lv_ubwc_upload && (usage & PIPE_MAP_WRITE) && !(usage & (PIPE_MAP_READ | PIPE_MAP_DIRECTLY |
++                                                                 PIPE_MAP_UNSYNCHRONIZED | PIPE_MAP_PERSISTENT |
++                                                                 PIPE_MAP_COHERENT)) &&
++         prsc->width0 * prsc->height0 >= 128 * 128 && rsc->lv_uploads < 4))
+       a5xx_ubwc_uncompress_for_map(ctx, rsc);
++   else if (unlikely(rsc->layout.ubwc) && is_a5xx(ctx->screen) && rsc->lv_uploads < 255)
++      rsc->lv_uploads++;
+ 
+    if ((usage & PIPE_MAP_DIRECTLY) && rsc->layout.tile_mode) {
+       DBG("CANNOT MAP DIRECTLY!\n");
+diff -ruN mu.orig/src/gallium/drivers/freedreno/freedreno_resource.h mu/src/gallium/drivers/freedreno/freedreno_resource.h
+--- mu.orig/src/gallium/drivers/freedreno/freedreno_resource.h	2026-12-05 07:27:47.675515395 +0000
++++ mu/src/gallium/drivers/freedreno/freedreno_resource.h	2026-12-05 07:27:47.688812711 +0000
+@@ -140,6 +140,9 @@
+     */
+    bool needs_ubwc_clear : 1;
+ 
++   /* lavender (freedreno-a5xx-ubwcupload.patch): CPU uploads into this a5xx UBWC texture so far */
++   uint8_t lv_uploads;
++
+    /* LRZ */
+    struct fdl_lrz_layout lrz_layout;
+    bool lrz_valid : 1;
