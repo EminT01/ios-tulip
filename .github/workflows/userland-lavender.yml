@@ -7,7 +7,7 @@ name: userland
 # /usr/libexec on the iOS root (the kernel installs them: patch 1015, mkpayload.py --userland).
 #
 # Sources: the MakrSas/ios-topaz userland at the same pinned commit as the kernel (not copied into
-# this repo), plus userland/gpu/mkeagl.py and eagl_slots.txt of this repo (the generator of
+# this repo), plus userland/lavender-gpu/mkeagl.py and eagl_slots.txt of this repo (the generator of
 # eagl_gen.h, which the base does not publish; ).
 # Workflow adapted from that project's userland.yml.
 
@@ -42,51 +42,51 @@ jobs:
           git -C base checkout -q FETCH_HEAD
           mkdir -p work
           cp -R base/userland/. work/
-          cp userland/gpu/* work/gpu/
+          cp userland/lavender-gpu/* work/gpu/
           # lavender's own changes to the base sources (each script asserts its anchors)
-          python3 userland/gpu/patch_preserve.py work/gpu/eagl.c
-          python3 userland/gpu/patch_seed.py work/gpu/eagl.c
-          python3 userland/gpu/patch_order.py work/gpu/eagl.c
-          python3 userland/gpu/patch_sysmem.py work/gpu/eagl.c
-          python3 userland/gpu/patch_sum.py work/gpu/eagl.c
-          python3 userland/gpu/patch_tc.py work/gpu/eagl.c
-          python3 userland/gpu/patch_blurcolour.py work/gpu/eagl.c
-          python3 userland/gpu/patch_zero.py work/gpu/eagl.c
-          python3 userland/gpu/patch_sumfull.py work/gpu/eagl.c
-          python3 userland/gpu/patch_preservelog.py work/gpu/eagl.c
-          python3 userland/gpu/patch_damage.py work/gpu/eagl.c
-          python3 userland/gpu/patch_scanout.py work/gpu/eagl.c
-          python3 userland/gpu/patch_flushwho.py work/gpu/eagl.c
-          python3 userland/gpu/patch_canvas.py work/gpu/eagl.c
-          python3 userland/gpu/patch_sumfast.py work/gpu/eagl.c
-          python3 userland/gpu/patch_sharewhy.py work/gpu/eagl.c
-          python3 userland/gpu/patch_sumstat.py work/gpu/eagl.c
-          python3 userland/gpu/patch_quietlog.py work/gpu/eagl.c
-          python3 userland/gpu/patch_pace.py work/gpu/eagl.c
-          python3 userland/gpu/patch_imageindex.py work/gpu/eagl.c
-          python3 userland/gpu/patch_dups.py work/gpu/eagl.c
-          python3 userland/gpu/patch_memo.py work/gpu/eagl.c
-          python3 userland/gpu/patch_vibrantcopy.py work/gpu/eagl.c
-          python3 userland/gpu/patch_vcwhy.py work/gpu/eagl.c
-          python3 userland/gpu/patch_longframe.py work/gpu/eagl.c
-          python3 userland/gpu/patch_gpuwrote.py work/gpu/eagl.c
-          python3 userland/gpu/patch_sumwho.py work/gpu/eagl.c
-          python3 userland/gpu/patch_sumevery.py work/gpu/eagl.c
-          python3 userland/gpu/patch_snaplog.py work/gpu/eagl.c
-          python3 userland/gpu/patch_xr.py work/gpu/eagl.c
-          python3 userland/gpu/patch_ablate.py work/gpu/eagl.c
-          python3 userland/gpu/patch_redrawstat.py work/gpu/eagl.c
-          python3 userland/gpu/patch_pixeltrace.py work/gpu/eagl.c
-          python3 userland/gpu/patch_coordarg.py work/gpu/eagl.c
-          python3 userland/gpu/patch_vcmover.py work/gpu/eagl.c
-          python3 userland/gpu/patch_groupside.py work/gpu/eagl.c
-          python3 userland/gpu/patch_hwastc.py work/gpu/eagl.c
-          python3 userland/gpu/patch_bbdnano.py work/gpu/bbd_wrap.c
+          python3 userland/lavender-gpu/patch_preserve.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_seed.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_order.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_sysmem.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_sum.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_tc.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_blurcolour.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_zero.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_sumfull.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_preservelog.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_damage.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_scanout.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_flushwho.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_canvas.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_sumfast.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_sharewhy.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_sumstat.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_quietlog.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_pace.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_imageindex.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_dups.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_memo.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_vibrantcopy.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_vcwhy.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_longframe.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_gpuwrote.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_sumwho.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_sumevery.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_snaplog.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_xr.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_ablate.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_redrawstat.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_pixeltrace.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_coordarg.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_vcmover.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_groupside.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_hwastc.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_bbdnano.py work/gpu/bbd_wrap.c
           # Mesa patches of this repo (threaded context for OSMesa + a5xx fixes), applied with the base's by mk-mesa-mac.sh
-          cp userland/mesa/*.patch work/mesa/
+          cp userland/lavender-mesa/*.patch work/mesa/
           # lavender: METAL-PLAN stage 3 - lvmtl (LVMetal's gallium side) built into libOSMesa
-          python3 userland/metal/mkpatch.py > work/mesa/osmesa-zlvmetal.patch
-          python3 userland/gpu/patch_mesacpu.py work
+          python3 userland/lavender-metal/mkpatch.py > work/mesa/osmesa-zlvmetal.patch
+          python3 userland/lavender-gpu/patch_mesacpu.py work
           # lavender installs into existing directories (the kernel writes the files, it makes no
           # directories): libraries in /usr/lib, the real backboardd kept as /usr/sbin/backboardd
           # (same file name: the process stays "backboardd")
@@ -146,8 +146,8 @@ jobs:
             -o out/libtopaz-inject.dylib gpu/topaz_inject.c
           $CC -o out/backboardd gpu/bbd_wrap.c
           # lavender: METAL-PLAN stage 1 - the Metal driver bundle's binary and Info.plist (installed by the kernel, xnu 1227)
-          $CC -fobjc-arc -bundle -framework Foundation -framework Metal -framework IOSurface -o out/LVMetal ../userland/metal/LVMetal.m ../userland/metal/LVMetalObjects.m ../userland/metal/LVMetalGPU.m
-          cp ../userland/metal/Info.plist out/LVMetal.plist
+          $CC -fobjc-arc -bundle -framework Foundation -framework Metal -framework IOSurface -o out/LVMetal ../userland/lavender-metal/LVMetal.m ../userland/lavender-metal/LVMetalObjects.m ../userland/lavender-metal/LVMetalGPU.m
+          cp ../userland/lavender-metal/Info.plist out/LVMetal.plist
           cp $M/libOSMesa.8.dylib out/
           for f in out/*.dylib out/backboardd out/LVMetal; do codesign -s - -f "$f"; done
           ls -la out
