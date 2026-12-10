@@ -218,7 +218,11 @@ const char *loader_boot(uintptr_t dtb)
 	ba->Video.v_width = FB_W;
 	ba->Video.v_height = FB_H;
 	ba->Video.v_depth = FB_BPP;
+#ifdef TULIP_16K
+	ba->deviceTreeP = adt_pa - pa_of_va_base;
+#else
 	ba->deviceTreeP = adt_pa;
+#endif
 	ba->deviceTreeLength = (uint32_t)p->adt_size;
 	for (int i = 0; i < BOOT_LINE_LENGTH; i++)
 		ba->CommandLine[i] = p->cmdline[i];
