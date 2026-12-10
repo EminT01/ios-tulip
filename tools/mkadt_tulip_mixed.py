@@ -33,7 +33,7 @@ def main():
         sys.exit(1)
 
     root, _ = adt.parse(open(sys.argv[1], "rb").read())
-    cpus = root.child("cpus")
+    cpus = next(c for c in root.children if c.name == "cpus")
     nodes = [c for c in cpus.children if c.name.startswith("cpu")]
 
     # Map existing nodes by MPIDR (reg)
