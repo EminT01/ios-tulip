@@ -44,7 +44,7 @@ jobs:
 
       - name: Dependencies
         run: |
-          brew install jq gum bash cmake ninja ccache
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 brew install jq gum bash cmake ninja
           printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/xcodes >/dev/null
           sudo chmod +x /usr/local/bin/xcodes
           XC=$(ls -d /Applications/Xcode_*.app | sort -V | head -1)

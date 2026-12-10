@@ -97,7 +97,7 @@ jobs:
 
       - name: Deps
         run: |
-          brew install meson ninja bison
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 brew install meson ninja bison
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
 
