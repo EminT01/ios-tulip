@@ -23,19 +23,11 @@ new_pe = '\tregisterService();\n\tpublishResource("IORTC");\n'
 assert old_pe in s, "SweetPlatformExpert registerService not found"
 p.write_text(s.replace(old_pe, new_pe, 1))
 
-# 3. SweetHID.cpp: 2280 panel boyu, tulipfb_top=N, sweetvolhome=1
+# 3. SweetHID.cpp: 2280 fit Y olcekleme, tulipfb_top=N, sweetvolhome=1
+# (2339->2279 clamp ve edge zaten adapt_lavender_for_tulip.py tarafindan yapiliyor)
 p = Path("iokit/Kernel/arm/hid/SweetHID.cpp")
 s = p.read_text()
-
-old_y1 = "y = y < 0 ? 0 : (y > 2339 ? 2339 : y);         /* lavender panel: 2340 rows */"
-new_y1 = "y = y < 0 ? 0 : (y > 2279 ? 2279 : y);         /* tulip panel: 2280 rows */"
-assert old_y1 in s, "SweetHID y clamp not found"
-s = s.replace(old_y1, new_y1, 1)
-
-old_y2 = "y < SWEET_TOUCH_EDGE_PX || y > 2339 - SWEET_TOUCH_EDGE_PX;"
-new_y2 = "y < SWEET_TOUCH_EDGE_PX || y > 2279 - SWEET_TOUCH_EDGE_PX;"
-assert old_y2 in s, "SweetHID edge not found"
-s = s.replace(old_y2, new_y2, 1)
+assert "y > 2279" in s, "SweetHID 2279 clamp not found"
 
 old_ny = "\tIOFixed ny = fit ? (IOFixed)(((int64_t)y << 16) / 2340) : (IOFixed)(((int64_t)(y + fOffY) << 16) / fLogicalH);"
 new_ny = """\tstatic int fb_top = -1;
@@ -66,7 +58,7 @@ assert old_key in s, "SweetHID sweet_hid_key not found"
 s = s.replace(old_key, new_key, 1)
 p.write_text(s)
 
-# 4. SweetFramebuffer.cpp: tulipfb_top=N (centik alti bosluk + ust serit siyah)
+# 4. SweetFramebuffer.cpp: tulipfb_top=N (centik alti bosluk, dc zva olmadan siyah serit)
 p = Path("iokit/Kernel/arm/SweetFramebuffer.cpp")
 s = p.read_text()
 old_fb = "\tif (pw > 2048 || lw == 0 || pw == 0 || ph == 0) {"
@@ -79,7 +71,11 @@ new_fb = """\tstatic int fb_top = -1;
 \tif (fb_top > 0 && (uint32_t)fb_top < ph) {
 \t\tstatic bool cleared_top;
 \t\tif (!cleared_top) {
-\t\t\tbzero(dst, (size_t)fb_top * dstRowBytes);
+\t\t\tvolatile uint32_t *p32 = (volatile uint32_t *)dst;
+\t\t\tsize_t n32 = ((size_t)fb_top * dstRowBytes) / 4;
+\t\t\tfor (size_t i = 0; i < n32; i++) {
+\t\t\t\tp32[i] = 0;
+\t\t\t}
 \t\t\tcleared_top = true;
 \t\t}
 \t\tdst += (uint64_t)fb_top * dstRowBytes;
