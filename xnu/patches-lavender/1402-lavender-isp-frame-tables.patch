@@ -1,0 +1,217 @@
+From bb5ad481c0143f40c536d3a84cb859880452a0df Mon Sep 17 00:00:00 2001
+From: lv <lv@localhost>
+Date: Sat, 12 Dec 2026 16:27:50 +0000
+Subject: [PATCH] lavender 1402 isp frame tables
+
+---
+ bsd/dev/sweet_cam.c              |  8 +++
+ iokit/Kernel/arm/LavenderIsp.cpp | 89 +++++++++++++++++++++++++++-----
+ 2 files changed, 83 insertions(+), 14 deletions(-)
+
+diff --git a/bsd/dev/sweet_cam.c b/bsd/dev/sweet_cam.c
+index 06a0be6..cdebb3f 100644
+--- a/bsd/dev/sweet_cam.c
++++ b/bsd/dev/sweet_cam.c
+@@ -1418,6 +1418,14 @@ lv_cam_live_stop(void)
+ 	cam_live_on = 0;
+ }
+ 
++/* lavender (mk_ispfast.py): the raw buffer's physical address (LavenderIsp maps it cacheable) */
++uint64_t lv_cam_live_pa(void);
++uint64_t
++lv_cam_live_pa(void)
++{
++	return cam_live_up && cr_buf != 0 ? cr_buf_pa : 0;
++}
++
+ int
+ lv_cam_live_frame(const uint8_t **raw, uint32_t *w, uint32_t *h, uint32_t *stride, uint32_t *seq, uint32_t *front)
+ {
+diff --git a/iokit/Kernel/arm/LavenderIsp.cpp b/iokit/Kernel/arm/LavenderIsp.cpp
+index c1f8983..c25d707 100644
+--- a/iokit/Kernel/arm/LavenderIsp.cpp
++++ b/iokit/Kernel/arm/LavenderIsp.cpp
+@@ -125,6 +125,8 @@ static thread_call_t s_isp_tc;
+ static volatile uint32_t s_isp_run;     /* streaming: sel 58 .. sel 59 */
+ static uint32_t s_isp_frames = 2;       /* lv_isp_frames: 2 the camera (mk_camlive.py), 1 test pattern, 0 off */
+ static uint32_t s_isp_fps = 30;
++static uint32_t s_isp_stamp = 1;        /* lavender (mk_ispfast.py): lv_isp_stamp=0 stamps frames before the conversion */
++static uint32_t s_isp_back;             /* buffers mediaserverd gave back */
+ static uint32_t s_isp_fno;
+ static uint32_t s_isp_sent;
+ 
+@@ -134,6 +136,7 @@ extern "C" void lv_cam_live_start(unsigned front);
+ extern "C" void lv_cam_live_stop(void);
+ extern "C" int lv_cam_live_frame(const uint8_t **raw, uint32_t *w, uint32_t *h, uint32_t *stride, uint32_t *seq, uint32_t *front);
+ extern "C" void lv_cam_live_ae(uint32_t mean);
++extern "C" uint64_t lv_cam_live_pa(void);       /* (mk_ispfast.py) the raw buffer's physical address */
+ static uint32_t s_cam_wb_r = 346, s_cam_wb_b = 561;     /* 1/256: the grey-world gains of run cr1212c */
+ static uint8_t s_cam_gamma[256];
+ static uint32_t s_cam_seq_lines = ~0u;
+@@ -148,9 +151,15 @@ isp_is_picture(uint32_t f)
+ static void
+ isp_arm(void)
+ {
+-	uint64_t dl;
+-	clock_interval_to_deadline(1000 / (s_isp_fps ? s_isp_fps : 30), kMillisecondScale, &dl);
+-	thread_call_enter_delayed(s_isp_tc, dl);
++	/* lavender (mk_ispfast.py): one period after the previous tick, not after this one's work; late: at once */
++	static uint64_t next;
++	uint64_t now = mach_absolute_time(), period = 0;
++	nanoseconds_to_absolutetime(1000000000ull / (s_isp_fps ? s_isp_fps : 30), &period);
++	next = (next != 0 && next + 2 * period > now && next < now + period) ? next + period : now;
++	if (next <= now) {
++		next = now + 1;
++	}
++	thread_call_enter_delayed(s_isp_tc, next);
+ }
+ 
+ /* a moving pattern: luma bands that move every frame, chroma bands (one memset per row: cheap at 4032x3024) */
+@@ -196,6 +205,29 @@ isp_fill_camera(SweetSurface *s)
+ 		return -1;
+ 	}
+ 	uint64_t t0 = mach_absolute_time();
++	/*
++	 * lavender (mk_ispfast.py): the RDI buffer is Normal non-cacheable: the line copies took ~23 ms a frame. A cacheable
++	 * view of it (a descriptor of its own, mapped once), invalidated before each frame, reads at cache speed.
++	 */
++	static const uint8_t *cview;
++	static uint64_t cviewPa;
++	uint64_t rpa = lv_cam_live_pa();
++	if (rpa != 0 && cviewPa != rpa) {
++		IOMemoryDescriptor *md = IOMemoryDescriptor::withAddressRange(rpa, 4u << 20,
++		    kIODirectionInOut | (kIOCopybackCache << kIOMemoryBufferCacheShift), TASK_NULL);
++		IOMemoryMap *map = md != NULL ? md->map(kIOMapCopybackCache) : NULL;
++		if (map != NULL) {
++			cview = (const uint8_t *)map->getVirtualAddress();        /* (kept for good, with md) */
++			cviewPa = rpa;
++			LOG("the raw buffer %#llx: a cacheable view for the conversion", rpa);
++		} else {
++			OSSafeReleaseNULL(md);
++		}
++	}
++	if (cview != NULL && cviewPa == rpa && (uint64_t)rs * rh <= (4u << 20)) {
++		sweet_dcache_flush((vm_offset_t)cview, (unsigned)((uint64_t)rs * rh));
++		raw = cview;
++	}
+ 	if (s_cam_gamma[255] == 0) {
+ 		for (uint32_t i = 0; i < 256; i++) {      /* about x^(1/2.2): a square-root curve with a linear foot */
+ 			uint32_t v = i < 4 ? i * 4 : 0;
+@@ -227,6 +259,20 @@ isp_fill_camera(SweetSurface *s)
+ 	/* Bayer: main GRBG (G R / B G), front BGGR (B G / G R) */
+ 	uint64_t ysum = 0;
+ 	int64_t gg = (int64_t)s_cam_dg << 8, gr = (int64_t)s_cam_dg * s_cam_wb_r, gb = (int64_t)s_cam_dg * s_cam_wb_b;
++	/* lavender (mk_ispfast.py): black level, gain and gamma of a 10-bit value per colour, one table each */
++	static uint8_t lut[3][1024];
++	static int64_t lutFor[3] = { -1, -1, -1 };
++	const int64_t gains[3] = { gr, gg, gb };
++	for (uint32_t c = 0; c < 3; c++) {
++		if (lutFor[c] != gains[c]) {
++			for (int v = 0; v < 1024; v++) {
++				int o = (int)(((v - 64) * gains[c]) >> 18);
++				lut[c][v] = s_cam_gamma[o < 0 ? 0 : o > 255 ? 255 : o];
++			}
++			lutFor[c] = gains[c];
++		}
++	}
++	const uint8_t *lr = lut[0], *lg = lut[1], *lb = lut[2];
+ 	for (uint32_t y = 0; y < H; y++) {
+ 		uint32_t ry = ((uint64_t)y * rh / H) & ~1u;
+ 		/* the two raw lines into cached memory first: the RDI buffer is uncached, byte reads cost ~90 ns each */
+@@ -240,8 +286,11 @@ isp_fill_camera(SweetSurface *s)
+ 			s_cam_seq_lines = seq;
+ 		}
+ 		const uint8_t *r0 = lines[0], *r1 = lines[1];
+-		uint8_t *yo = va + yp->offset + (uint64_t)y * yp->bytesPerRow;
+-		uint8_t *co = (y & 1) ? NULL : va + cp->offset + (uint64_t)(y / 2) * cp->bytesPerRow;
++		/* (mk_ispfast.py) the row in cached memory, then one copy out: byte stores to the pool surface were ~40 ms a frame */
++		static uint8_t yrow[4096], crow[4096];
++		uint8_t *yout = va + yp->offset + (uint64_t)y * yp->bytesPerRow;
++		uint8_t *cout = (y & 1) ? NULL : va + cp->offset + (uint64_t)(y / 2) * cp->bytesPerRow;
++		uint8_t *yo = yrow, *co = cout != NULL ? crow : NULL;
+ 		for (uint32_t x = 0; x < W; x++) {
+ 			uint32_t b = colb[x];
+ 			uint32_t k = b >> 24, l = (b & 0xffffff) - k + 4;      /* k: the pixel in its group of 4; l: the low bits' byte */
+@@ -254,12 +303,9 @@ isp_fill_camera(SweetSurface *s)
+ 			} else {
+ 				G = (p00 + p11) >> 1; R = p01; B = p10;
+ 			}
+-			R = (int)(((R - 64) * gr) >> 18);         /* 10 bits, black 64, digital gain x white balance -> 8 bits */
+-			G = (int)(((G - 64) * gg) >> 18);
+-			B = (int)(((B - 64) * gb) >> 18);
+-			R = s_cam_gamma[R < 0 ? 0 : R > 255 ? 255 : R];
+-			G = s_cam_gamma[G < 0 ? 0 : G > 255 ? 255 : G];
+-			B = s_cam_gamma[B < 0 ? 0 : B > 255 ? 255 : B];
++			R = lr[R];                                 /* 10 bits, black 64, digital gain x white balance, gamma */
++			G = lg[G];
++			B = lb[B];
+ 			int Y = (77 * R + 150 * G + 29 * B) >> 8;
+ 			ysum += (uint32_t)Y;
+ 			yo[x] = (uint8_t)(full ? Y : 16 + ((Y * 219) >> 8));
+@@ -273,6 +319,10 @@ isp_fill_camera(SweetSurface *s)
+ 				co[x + 1] = (uint8_t)(cr < 0 ? 0 : cr > 255 ? 255 : cr);
+ 			}
+ 		}
++		memcpy(yout, yrow, W);
++		if (cout != NULL) {
++			memcpy(cout, crow, W);
++		}
+ 	}
+ 	sweet_dcache_flush((vm_offset_t)(va + yp->offset), (unsigned)(cp->offset + (uint64_t)cp->bytesPerRow * cp->height - yp->offset));
+ 	sweet_surface_touch(s);
+@@ -323,6 +373,9 @@ isp_frame_tick(thread_call_param_t, thread_call_param_t)
+ 		SweetSurface *si = sweet_surface_copy(bi.sid), *sm = sweet_surface_copy(bm.sid);
+ 		if (si != NULL) {
+ 			int mean = s_isp_frames == 2 ? isp_fill_camera(si) : -1;
++			if (s_isp_stamp) {
++				now = mach_absolute_time();    /* lavender (mk_ispfast.py): the time the frame is ready */
++			}
+ 			if (mean < 0) {
+ 				isp_fill_pattern(si, fno);      /* (no camera frame yet: the pattern) */
+ 			} else if (fno % 4 == 0) {
+@@ -355,7 +408,8 @@ isp_frame_tick(thread_call_param_t, thread_call_param_t)
+ 		io_user_reference_t a[4] = { fno, 0, bm.sid, bi.sid };
+ 		IOReturn r = isp_send_async(ref, a, 4);
+ 		if (++s_isp_sent <= 5 || s_isp_sent % 300 == 0) {
+-			LOG("t=%u frame %u: image %u (pool %u) metadata %u -> %#x", isp_ms(), fno, bi.sid, bi.pool, bm.sid, r);
++			LOG("t=%u frame %u: image %u (pool %u) metadata %u -> %#x; buffers given back %u, waiting %u", isp_ms(), fno, bi.sid,
++			    bi.pool, bm.sid, r, s_isp_back, s_isp_nbuf);
+ 		}
+ 	}
+ 	isp_arm();
+@@ -397,6 +451,7 @@ isp_take_buffers(const char *who, IOExternalMethodArguments *args)
+ 			sf->release();
+ 		}
+ 		IOLockLock(s_isp_lock);
++		s_isp_back++;
+ 		if (s_isp_nbuf < ISP_NBUF) {
+ 			s_isp_buf[s_isp_nbuf++] = b;
+ 		}
+@@ -540,9 +595,14 @@ isp_command(const char *who, uint64_t uaddr, uint64_t ulen)
+ 	const char *what = "unknown, zeros";
+ 	switch (op) {
+ 	case 0x003:
+-		isp_put32(buf, len, 8, 24000000);
++		{
++			/* lavender (mk_ispfast.py): the rate of the clock the frames are stamped with (19.2 MHz here) */
++			mach_timebase_info_data_t tb;
++			clock_timebase_info(&tb);
++			isp_put32(buf, len, 8, tb.numer ? (uint32_t)(1000000000ull * tb.denom / tb.numer) : 24000000);
++		}
+ 		isp_put32(buf, len, 12, s_isp_ch);
+-		what = "config: 24 MHz timestamps, channels";
++		what = "config: timestamp clock rate, channels";
+ 		break;
+ 	case 0x10d:
+ 		if (isp_present(a0)) {
+@@ -690,6 +750,7 @@ lv_isp_start(void)
+ 		return;
+ 	}
+ 	PE_parse_boot_argn("lv_isp_log", &s_isp_log, sizeof(s_isp_log));
++	PE_parse_boot_argn("lv_isp_stamp", &s_isp_stamp, sizeof(s_isp_stamp));
+ 	PE_parse_boot_argn("lv_isp_ch", &s_isp_ch, sizeof(s_isp_ch));
+ 	PE_parse_boot_argn("lv_isp_sensor", &s_isp_sensor, sizeof(s_isp_sensor));
+ 	PE_parse_boot_argn("lv_isp_torch_ma", &s_isp_torch_ma, sizeof(s_isp_torch_ma));
+-- 
+2.53.0
+
