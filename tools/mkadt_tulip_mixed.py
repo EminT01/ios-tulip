@@ -43,9 +43,15 @@ def main():
     root, _ = adt.parse(open(sys.argv[1], "rb").read())
 
     # 1. Root compatible & target-type for SweetPE (ios-topaz / ios-lavender)
-    put(root, "compatible", cstr("D22AP", "iPhone10,3", "xiaomi,lavender", "xiaomi,sweet", "qcom,sdm660", "AppleARM") + b"\0")
-    put(root, "target-type", cstr("D22"))
-    put(root, "target-sub-type", cstr("D22AP"))
+    is_w750 = any(k == "model" and b"iPhone10,1" in v for k, _f, v in root.props)
+    if is_w750:
+        put(root, "compatible", cstr("D20AP", "iPhone10,1", "xiaomi,lavender", "xiaomi,sweet", "qcom,sdm660", "AppleARM") + b"\0")
+        put(root, "target-type", cstr("D20"))
+        put(root, "target-sub-type", cstr("D20AP"))
+    else:
+        put(root, "compatible", cstr("D22AP", "iPhone10,3", "xiaomi,lavender", "xiaomi,sweet", "qcom,sdm660", "AppleARM") + b"\0")
+        put(root, "target-type", cstr("D22"))
+        put(root, "target-sub-type", cstr("D22AP"))
 
     # 2. /chosen: 32 MiB-aligned contiguous RAM (0xa2000000..0xfc000000) + asmb SIP node
     chosen = child(root, "chosen")

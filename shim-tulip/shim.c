@@ -34,10 +34,12 @@
 
 #define GICR_TYPER	0x008
 #define GICR_WAKER	0x014
+#define GICR_IGROUPR0	0x080
 #define GICR_ISENABLER0	0x100
 #define GICR_ICENABLER0	0x180
 #define GICR_IPRIORITYR	0x400
 
+#define PTIMER_INTID	18
 #define VTIMER_INTID	19	/* DTB /soc/timer: PPI 3 -> INTID 16 + 3 */
 
 #define rsr(r) ({ uint64_t _v; __asm__ volatile("mrs %0, " r : "=r"(_v)); _v; })
@@ -117,6 +119,8 @@ static int64_t psci_call(uint64_t fn, uint64_t a1, uint64_t a2, uint64_t a3)
 }
 #endif
 
+static int gicv3_init(uintptr_t *rd_out);
+
 void secondary_main(uint64_t cpu_id)
 {
 #ifdef TULIP_16K
@@ -136,6 +140,8 @@ void secondary_main(uint64_t cpu_id)
 		con_dec("GOLD_L", reached_l);
 		con_dec("GOLD_MHZ", (uint64_t)reached_l * 192UL / 10UL);
 
+		uintptr_t rd = 0;
+		con_dec("GIC", (uint64_t)gicv3_init(&rd));
 #ifdef BOOT_XNU
 		const char *why = loader_boot(gold_fdt_ptr);
 		con_str_color("LOADER", why, RED);
@@ -199,10 +205,28 @@ static int gicv3_init(uintptr_t *rd_out)
 
 	/* PPIs/SGIs: all disabled, default priority, then enable the timer PPI */
 	uintptr_t sgi = rd + GICR_SGI_OFF;
+	wr32(sgi + GICR_IGROUPR0, 0xffffffffU);
 	wr32(sgi + GICR_ICENABLER0, 0xffffffffU);
 	for (int i = 0; i < 8; i++)
 		wr32(sgi + GICR_IPRIORITYR + i * 4, 0xa0a0a0a0U);
-	wr32(sgi + GICR_ISENABLER0, 1U << VTIMER_INTID);
+	wr32(sgi + GICR_ISENABLER0, 0xffffU | (1U << VTIMER_INTID) | (1U << PTIMER_INTID));
+	for (uintptr_t r = GICR_BASE; r < GICR_BASE + 8 * GICR_STRIDE; r += GICR_STRIDE) {
+		uint64_t ty = rd64(r + GICR_TYPER);
+		uint64_t aff = ty >> 32;
+		if (r != rd && (aff & 0xffff00UL) == 0x100UL) {
+			wr32(r + GICR_WAKER, rd32(r + GICR_WAKER) & ~2U);
+			for (int n = 0; (rd32(r + GICR_WAKER) & 4U) && n < 100000; n++)
+				;
+			uintptr_t rsgi = r + GICR_SGI_OFF;
+			wr32(rsgi + GICR_IGROUPR0, 0xffffffffU);
+			wr32(rsgi + GICR_ICENABLER0, 0xffffffffU);
+			for (int i = 0; i < 8; i++)
+				wr32(rsgi + GICR_IPRIORITYR + i * 4, 0xa0a0a0a0U);
+			wr32(rsgi + GICR_ISENABLER0, 0xffffU | (1U << VTIMER_INTID) | (1U << PTIMER_INTID));
+		}
+		if (ty & (1UL << 4))
+			break;
+	}
 
 	/* CPU interface */
 	uint64_t sre;
