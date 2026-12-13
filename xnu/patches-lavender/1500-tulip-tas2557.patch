@@ -71,7 +71,7 @@ diff --git a/iokit/Kernel/arm/LavenderAudio.cpp b/iokit/Kernel/arm/LavenderAudio
  
  extern "C" int
  lv_amp_read(uint16_t reg)
-@@ -186,88 +230,235 @@
+@@ -186,88 +230,259 @@
  	if (pin_sda == NULL) {
  		return -1;
  	}
@@ -362,6 +362,30 @@ diff --git a/iokit/Kernel/arm/LavenderAudio.cpp b/iokit/Kernel/arm/LavenderAudio
 -	LOG("max98927: init table written, %d NAKs; 0x0020=%#x 0x0023=%#x 0x0036=%#x", bad, lv_amp_read(0x0020), lv_amp_read(0x0023),
 -	    lv_amp_read(0x0036));
 -	return bad == 0;
++	char alt[256];
++	if (PE_parse_boot_argn("tas_reg", alt, sizeof(alt))) {
++		const char *p = alt;
++		while (*p != 0) {
++			unsigned long v[4] = { 0, 0, 0, 0 };
++			int k = 0;
++			for (; k < 4 && *p != 0; k++) {
++				unsigned long x = 0, base = 10;
++				if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) { base = 16; p += 2; }
++				for (; *p != 0 && *p != ':' && *p != ','; p++) {
++					x = x * base + (unsigned long)(*p <= '9' ? *p - '0' : (*p | 0x20) - 'a' + 10);
++				}
++				v[k] = x;
++				if (*p == ':') { p++; } else if (k < 3) { break; }
++			}
++			if (k == 4) {
++				int w = tas_w((uint8_t)v[0], (uint8_t)v[1], (uint8_t)v[2], (uint8_t)v[3]);
++				bad += w != 0;
++				LOG("tas_reg: %lu/%lu/%#lx=%#lx -> %d (rb %#x)", v[0], v[1], v[2], v[3], w,
++				    tas_r((uint8_t)v[0], (uint8_t)v[1], (uint8_t)v[2]));
++			}
++			if (*p == ',') { p++; } else { break; }
++		}
++	}
 +	LOG("tas2557: ROM mode 1 init written, %d NAKs; dsp=%#x asi1=%#x", bad, tas_r(0, 0, 0x22), tas_r(0, 1, 0x01));
 +	return true;
  }
