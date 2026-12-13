@@ -3,7 +3,7 @@ tulip: audio - TI TAS2557 speaker amp (I2C6 0x4C, ROM Mode 1, PLL from 1.536 MHz
 diff --git a/iokit/Kernel/arm/LavenderAudio.cpp b/iokit/Kernel/arm/LavenderAudio.cpp
 --- a/iokit/Kernel/arm/LavenderAudio.cpp	2026-12-13 11:07:41.214151061 +0000
 +++ b/iokit/Kernel/arm/LavenderAudio.cpp	2026-12-13 11:07:41.214151061 +0000
-@@ -165,19 +165,63 @@
+@@ -165,19 +165,67 @@
  	return 0;
  }
  
@@ -26,6 +26,10 @@ diff --git a/iokit/Kernel/arm/LavenderAudio.cpp b/iokit/Kernel/arm/LavenderAudio
 +#define TAS_ADDR 0x4c
 +static int tas_book = -1, tas_page = -1;
 +static bool tas_ok;
++static bool tas_dirty;
++extern "C" bool lv_amp_setup(void);
++static bool tas_dirty;
++extern "C" bool lv_amp_setup(void);
 +
 +static int
 +tas_sel(uint8_t book, uint8_t page)
@@ -71,7 +75,7 @@ diff --git a/iokit/Kernel/arm/LavenderAudio.cpp b/iokit/Kernel/arm/LavenderAudio
  
  extern "C" int
  lv_amp_read(uint16_t reg)
-@@ -186,88 +230,259 @@
+@@ -186,88 +230,275 @@
  	if (pin_sda == NULL) {
  		return -1;
  	}
@@ -97,6 +101,14 @@ diff --git a/iokit/Kernel/arm/LavenderAudio.cpp b/iokit/Kernel/arm/LavenderAudio
 +		}
 +		if (val != 0) {
 +			int bad = 0;
++			if (tas_dirty) {
++				(void)lv_amp_setup();
++				tas_dirty = false;
++			}
++			if (tas_dirty) {
++				(void)lv_amp_setup();
++				tas_dirty = false;
++			}
 +			bad += tas_w(0, 1, 0x4D, 0x15) != 0;     /* GPI: enable DIN/MCLK/CCI */
 +			bad += tas_w(0, 1, 0x3D, 0x01) != 0;     /* GPIO1: BCLK1 input */
 +			bad += tas_w(0, 1, 0x3E, 0x01) != 0;     /* GPIO2: WCLK1 input */
@@ -117,6 +129,14 @@ diff --git a/iokit/Kernel/arm/LavenderAudio.cpp b/iokit/Kernel/arm/LavenderAudio
 +			IOSleep(2);
 +			bad += tas_w(0, 0, 0x05, 0x00) != 0;     /* POWER_2: Class-D + Boost off */
 +			bad += tas_w(0, 0, 0x04, 0x00) != 0;     /* POWER_1: all off */
++			bad += tas_w(0, 1, 0x3D, 0x00) != 0;     /* GPIO1: disable before clock stop */
++			bad += tas_w(0, 1, 0x3E, 0x00) != 0;     /* GPIO2: disable before clock stop */
++			bad += tas_w(0, 1, 0x4D, 0x00) != 0;     /* GPI: disable before clock stop */
++			tas_dirty = true;
++			bad += tas_w(0, 1, 0x3D, 0x00) != 0;     /* GPIO1: disable before clock stop */
++			bad += tas_w(0, 1, 0x3E, 0x00) != 0;     /* GPIO2: disable before clock stop */
++			bad += tas_w(0, 1, 0x4D, 0x00) != 0;     /* GPI: disable before clock stop */
++			tas_dirty = true;
 +			return bad == 0 ? 0 : -1;
 +		}
 +	}
