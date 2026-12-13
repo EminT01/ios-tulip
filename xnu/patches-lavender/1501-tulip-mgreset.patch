@@ -1,0 +1,65 @@
+tulip: run lv_mgreset=1/2/3 without gpu=1 (from LavenderAudio thread)
+
+diff --git a/bsd/dev/topaz_fw.c b/bsd/dev/topaz_fw.c
+index 25739a9..3a1c001 100644
+--- a/bsd/dev/topaz_fw.c
++++ b/bsd/dev/topaz_fw.c
+@@ -126,6 +126,36 @@ lv_chown_mobile(const char *path)
+ 	return err;
+ }
+ 
++int tulip_mgreset_try(void);
++int
++tulip_mgreset_try(void)
++{
++	extern int sweet_rename(const char *from, const char *to);
++	static const char mg[] = "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist";
++	static const char mg_old[] = "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist.lv-old";
++	static const char mg_new[] = "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist.lv-new";
++	uint32_t mgreset = 0;
++
++	if (!PE_parse_boot_argn("lv_mgreset", &mgreset, sizeof(mgreset)) || mgreset == 0) {
++		return 1;
++	}
++	if (!lv_exists("/private/var")) {
++		return 0;
++	}
++	if (mgreset == 1 && lv_exists(mg)) {
++		printf("LVINSTALL tulip MobileGestalt cache -> .lv-old: %d\n", sweet_rename(mg, mg_old));
++	} else if (mgreset == 2 && lv_exists(mg_old)) {
++		int a = lv_exists(mg) ? sweet_rename(mg, mg_new) : 0;
++		printf("LVINSTALL tulip MobileGestalt cache -> .lv-new %d, .lv-old -> cache %d\n", a, sweet_rename(mg_old, mg));
++	} else if (mgreset == 3 && lv_exists(mg_new)) {
++		int a = lv_exists(mg) ? sweet_rename(mg, mg_old) : 0;
++		printf("LVINSTALL tulip MobileGestalt cache -> .lv-old %d, .lv-new -> cache %d\n", a, sweet_rename(mg_new, mg));
++	} else {
++		printf("LVINSTALL tulip lv_mgreset=%u: nothing (mg=%d old=%d new=%d)\n", mgreset, lv_exists(mg), lv_exists(mg_old), lv_exists(mg_new));
++	}
++	return 1;
++}
++
+ /* 0 written, -1 already so, else errno */
+ static int
+ lv_write(const char *path, const uint8_t *data, size_t size)
+diff --git a/iokit/Kernel/arm/LavenderAudio.cpp b/iokit/Kernel/arm/LavenderAudio.cpp
+index 08b6b1d..4c2d002 100644
+--- a/iokit/Kernel/arm/LavenderAudio.cpp
++++ b/iokit/Kernel/arm/LavenderAudio.cpp
+@@ -14,6 +14,7 @@ extern "C" int sweet_spmi_peek(unsigned sid, unsigned addr, uint8_t *out);
+ extern "C" void lv_audio_start(void);
+ extern "C" void topaz_audio_init(void);
+ extern "C" void lv_ioaudio2_publish(void);      /* LavenderIOAudio2.cpp (audio_ios=1) */         /* TopazAudio.cpp: ADSP boot, GLINK, QRTR (adsp=1) */
++extern "C" int tulip_mgreset_try(void);         /* bsd/dev/topaz_fw.c */
+ 
+ #define TLMM_CENTER_PA      0x03500000ull
+ #define TLMM_NORTH_PA       0x03900000ull
+@@ -348,6 +349,9 @@ audio_thread(__unused void *arg, __unused wait_result_t w)
+ 		if (PE_parse_boot_argn("audio_ios", &ios, sizeof(ios)) && ios != 0) {
+ 			lv_ioaudio2_publish();          /* A9 (mk_audio16.py) */
+ 		}
+ 	}
++	for (int i = 0; i < 60 && !tulip_mgreset_try(); i++) {
++		IOSleep(250);
++	}
+ 	thread_terminate(current_thread());
+ }
