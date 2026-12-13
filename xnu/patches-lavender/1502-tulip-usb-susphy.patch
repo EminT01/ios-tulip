@@ -1,0 +1,35 @@
+tulip: clear DWC3 USB2/USB3 SUSPHY before EP0 setup + log ud_epcmd failures
+
+diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
+index 9ee053d..4b2e001 100644
+--- a/bsd/dev/sweet_usb.c
++++ b/bsd/dev/sweet_usb.c
+@@ -208,9 +208,14 @@ ud_epcmd(unsigned ep, uint32_t cmd, uint32_t p0, uint32_t p1, uint32_t p2)
+ 	for (int i = 0; i < 1000; i++) {
+ 		uint32_t v = dwc_rd(DEPCMD(ep));
+ 		if (!(v & DEPCMD_CMDACT)) {
+-			return ((v >> 12) & 0xf) ? -1 : 0;
++			if ((v >> 12) & 0xf) {
++				printf("LV USB: ep%u cmd 0x%x status %u\n", ep, cmd & 0xf, (v >> 12) & 0xf);
++				return -1;
++			}
++			return 0;
+ 		}
+ 		delay(1);
+ 	}
++	printf("LV USB: ep%u cmd 0x%x timeout (0x%08x)\n", ep, cmd & 0xf, dwc_rd(DEPCMD(ep)));
+ 	return -1;
+ }
+@@ -740,5 +745,12 @@ sweet_usb_gadget_start(vm_offset_t dwc)
+ 	dwc_wr(DCFG, dwc_rd(DCFG) & ~(7u | (0x7fu << 3)));      /* high speed, address 0 */
+ 	dwc_wr(DEVTEN, 0x7);                                    /* disconnect, USB reset, connect done */
+ 
++	/* tulip: clear SUSPHY on USB2/USB3 PHYs before DEPCMD */
++	uint32_t p2 = dwc_rd(0xc200), p3 = dwc_rd(0xc2c0);
++	printf("LV USB: GUSB2PHYCFG 0x%08x GUSB3PIPECTL 0x%08x\n", p2, p3);
++	if (p2 & (1u << 6)) { dwc_wr(0xc200, p2 & ~(1u << 6)); }
++	if (p3 & (1u << 17)) { dwc_wr(0xc2c0, p3 & ~(1u << 17)); }
++	delay(1000);
++
+ 	/* Endpoint 0 OUT/IN: start config, control type, max packet 512 until connect done. */
+ 	if (ud_epcmd(0, DEPCMD_DEPSTARTCFG, 0, 0, 0) ||
