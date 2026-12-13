@@ -1,7 +1,7 @@
-tulip: clear DWC3 USB2/USB3 SUSPHY before EP0 setup + log ud_epcmd failures
+tulip: DWC3 disable-clk-gating, UTMI pipe clk, clear SUSPHY/ENBLSLPM before EP0
 
 diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
-index 9ee053d..4b2e001 100644
+index 9ee053d..4b2e002 100644
 --- a/bsd/dev/sweet_usb.c
 +++ b/bsd/dev/sweet_usb.c
 @@ -208,9 +208,14 @@ ud_epcmd(unsigned ep, uint32_t cmd, uint32_t p0, uint32_t p1, uint32_t p2)
@@ -20,15 +20,26 @@ index 9ee053d..4b2e001 100644
 +	printf("LV USB: ep%u cmd 0x%x timeout (0x%08x)\n", ep, cmd & 0xf, dwc_rd(DEPCMD(ep)));
  	return -1;
  }
-@@ -740,5 +745,12 @@ sweet_usb_gadget_start(vm_offset_t dwc)
+@@ -740,5 +745,23 @@ sweet_usb_gadget_start(vm_offset_t dwc)
  	dwc_wr(DCFG, dwc_rd(DCFG) & ~(7u | (0x7fu << 3)));      /* high speed, address 0 */
  	dwc_wr(DEVTEN, 0x7);                                    /* disconnect, USB reset, connect done */
  
-+	/* tulip: clear SUSPHY on USB2/USB3 PHYs before DEPCMD */
++	/* tulip: disable clk gating + UTMI pipe clk + clear SUSPHY/ENBLSLPM before DEPCMD */
++	dwc_wr(GCTL, dwc_rd(GCTL) | 1u);
 +	uint32_t p2 = dwc_rd(0xc200), p3 = dwc_rd(0xc2c0);
-+	printf("LV USB: GUSB2PHYCFG 0x%08x GUSB3PIPECTL 0x%08x\n", p2, p3);
-+	if (p2 & (1u << 6)) { dwc_wr(0xc200, p2 & ~(1u << 6)); }
-+	if (p3 & (1u << 17)) { dwc_wr(0xc2c0, p3 & ~(1u << 17)); }
++	dwc_wr(0xc200, p2 & ~((1u << 6) | (1u << 8)));
++	dwc_wr(0xc2c0, p3 & ~(1u << 17));
++	vm_offset_t qs0 = ml_io_map(QSCRATCH_PA, 0x100);
++	if (qs0 != 0) {
++		uint32_t gen = usb_rd(qs0, 0x08);
++		printf("LV USB: GCTL 0x%08x P2 0x%08x P3 0x%08x HS 0x%08x SS 0x%08x GEN 0x%08x\n", dwc_rd(GCTL), p2, p3, usb_rd(qs0, QSCRATCH_HS_PHY_CTRL), usb_rd(qs0, QSCRATCH_SS_PHY_CTRL), gen);
++		*(volatile uint32_t *)(qs0 + QSCRATCH_HS_PHY_CTRL) = usb_rd(qs0, QSCRATCH_HS_PHY_CTRL) | UTMI_OTG_VBUS_VALID | SW_SESSVLD_SEL;
++		if (!(gen & 1u)) {
++			*(volatile uint32_t *)(qs0 + 0x08) = gen | (1u << 8); delay(100);
++			*(volatile uint32_t *)(qs0 + 0x08) = gen | (1u << 8) | 7u; delay(100);
++			*(volatile uint32_t *)(qs0 + 0x08) = (gen & ~(1u << 8)) | 7u; delay(100);
++		}
++	}
 +	delay(1000);
 +
  	/* Endpoint 0 OUT/IN: start config, control type, max packet 512 until connect done. */
