@@ -65,7 +65,7 @@ sub('''	began = now_us();
 # boot-arg
 sub('''		order_draws = strstr(arguments, "glorder=0") == NULL;
 ''', '''		order_draws = strstr(arguments, "glorder=0") == NULL;
-		tc_flush_sync = strstr(arguments, "gltcflush=1") != NULL;       /* lavender: patch_tcflush.py */
+		tc_flush_sync = strstr(arguments, "gltcflush=0") == NULL;       /* lavender: patch_tcflush.py */
 		if (tc_flush_sync) {
 			say("redwood-gl: gltcflush=1: every glFlush runs Mesa's threaded-context queue to its end\\n");
 		}
