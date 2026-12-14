@@ -40,9 +40,6 @@ def adapt_text(name: str, text: str) -> str:
         text = text.replace("case 0x01: *value = 512;", "case 0x01: *value = 509;")
         text = text.replace("#define GMEM_SIZE           0x44000", "#define GMEM_SIZE           0x22000")
 
-    # 3. Gold PLL max default for SDM636 (1747 MHz at stock 868 mV)
-    if name == "1161-lavender-gold-clock.patch":
-        text = text.replace("#define GOLD_L_MAX          115u", "#define GOLD_L_MAX          94u ")
 
     return text
 

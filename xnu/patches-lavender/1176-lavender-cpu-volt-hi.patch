@@ -10,7 +10,7 @@ index e258f1f..7f18813 100644
  static uint32_t cv_on, cv_boot, cv_now, cv_lo = 768, cv_mid = 828;
 +/* mk_cpuvolthi.py: the stock voltage above the boot value, through the array power mux */
 +#define CV_APM_MV       872u                    /* stock DT: qcom,apm-threshold-voltage */
-+#define CV_TOP_MV       960u
++#define CV_TOP_MV       1020u
 +static volatile uint32_t *cv_apm;               /* 0x179d0000: +0x10 mode (2 = APC, 0 = MX), +0x18 status (& 0x1f: 3 / 0) */
 +static uint32_t cv_hi = 1, cv_top, cv_1958 = 885, cv_2150 = 937, cv_2208 = 948;
 +static bool cv_apc;                             /* the arrays are on the APC rail */
