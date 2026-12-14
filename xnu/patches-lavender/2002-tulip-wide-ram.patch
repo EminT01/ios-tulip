@@ -2,7 +2,7 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
 index 568b647..5757cad 100644
 --- a/osfmk/arm/pmap/pmap.c
 +++ b/osfmk/arm/pmap/pmap.c
-@@ -2572,6 +2572,52 @@ pmap_virtual_region(
+@@ -2572,6 +2572,51 @@ pmap_virtual_region(
  static unsigned int avail_page_count = 0;
  static bool need_ram_ranges_init = true;
  
@@ -165,7 +165,7 @@ index f49aba1..8d37b7e 100644
  
  #if KASAN
  	real_avail_end = gPhysBase + real_phys_size;
-@@ -2305,6 +2332,13 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+@@ -2305,7 +2332,14 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
  
  	sane_size = mem_size - (avail_start - gPhysBase);
  	max_mem = mem_size;
@@ -179,22 +179,11 @@ index f49aba1..8d37b7e 100644
  	vm_kernel_slid_base = segLOWESTTEXT;
  	// vm_kernel_slide is set by arm_init()->arm_slide_rebase_and_sign_image()
  	vm_kernel_stext = segTEXTB;
-
-Subject: tulip: vm_pages[] slots for the RAM holes (0414)
-
-First wide-RAM boot (0412) panicked in vm_page_init:
-  vm_resident.c:2627 Assertion failed: phys_page == VM_PAGE_GET_PHYS_PAGE(mem)
-
-On arm64 vm_pages[i] stands for physical page vm_first_phys_ppnum + i, so the
-array can not skip a hole: the first page after the hole has index i but
-phys_page > first + i. pmap_startup() now gives every skipped page frame of a
-hole its own slot, marked vmp_error (the "retired page" flag the release loop
-already skips), so those frames never reach the free lists. Only for VINCE;
-without holes the new loop never runs.
-
+ 
+diff --git a/osfmk/vm/vm_resident.c b/osfmk/vm/vm_resident.c
 --- a/osfmk/vm/vm_resident.c
 +++ b/osfmk/vm/vm_resident.c
-@@ -1559,6 +1559,21 @@
+@@ -1559,7 +1559,22 @@
  		}
  #endif /* defined(__arm64__) */
  
@@ -216,7 +205,7 @@ without holes the new loop never runs.
  #if defined(__x86_64__)
  		/* The x86 clump freeing code requires increasing ppn's to work correctly */
  		if (i > 0) {
-
+ 
 diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
 --- a/bsd/dev/sweet_ufs.c
 +++ b/bsd/dev/sweet_ufs.c
