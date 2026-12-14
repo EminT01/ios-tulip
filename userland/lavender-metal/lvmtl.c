@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "pipe/p_context.h"
 #include "pipe/p_defines.h"
@@ -50,8 +51,24 @@ static struct pipe_screen *screen;
 static struct pipe_context *pctx;
 static int query_fd = -1, inited;
 static void *velems, *rast_cache[32];
+
+/* [[stage_in]] vertex functions: input slot (the driver's vertex element index) -> Metal attribute index, 0xff none;
+ * integer: the function reads the attribute as an integer (else integer data is converted, as Metal does) */
+struct vs_inputs {
+   void *cso;
+   uint8_t n, attr[LVMTL_MAX_ATTR], integer[LVMTL_MAX_ATTR];
+};
+static struct vs_inputs *vs_in;
+static unsigned vs_in_n, vs_in_cap;
+
+/* vertex elements with the buffers they need (lvmtl_draw.vb) */
+struct lv_velems {
+   void *cso;
+   uint32_t vbmask;
+};
 static struct pipe_framebuffer_state fb;
 
+#include "util/os_time.h"
 #define LOCK pthread_mutex_lock(&lock)
 #define UNLOCK pthread_mutex_unlock(&lock)
 
@@ -62,10 +79,24 @@ mtl_format(unsigned f)
    case 10: return PIPE_FORMAT_R8_UNORM;
    case 12: return PIPE_FORMAT_R8_SNORM;
    case 13: return PIPE_FORMAT_R8_UINT;
+   case 14: return PIPE_FORMAT_R8_SINT;
    case 20: return PIPE_FORMAT_R16_UNORM;
+   case 22: return PIPE_FORMAT_R16_SNORM;
+   case 23: return PIPE_FORMAT_R16_UINT;      /* (NRF's still path views a camera plane as R16Uint) */
+   case 24: return PIPE_FORMAT_R16_SINT;
    case 25: return PIPE_FORMAT_R16_FLOAT;
    case 30: return PIPE_FORMAT_R8G8_UNORM;
+   case 32: return PIPE_FORMAT_R8G8_SNORM;
+   case 33: return PIPE_FORMAT_R8G8_UINT;
+   case 34: return PIPE_FORMAT_R8G8_SINT;
    case 53: return PIPE_FORMAT_R32_UINT;
+   case 54: return PIPE_FORMAT_R32_SINT;
+   case 62: return PIPE_FORMAT_R16G16_SNORM;
+   case 63: return PIPE_FORMAT_R16G16_UINT;
+   case 64: return PIPE_FORMAT_R16G16_SINT;
+   case 72: return PIPE_FORMAT_R8G8B8A8_SNORM;
+   case 73: return PIPE_FORMAT_R8G8B8A8_UINT;
+   case 74: return PIPE_FORMAT_R8G8B8A8_SINT;
    case 55: return PIPE_FORMAT_R32_FLOAT;
    case 60: return PIPE_FORMAT_R16G16_UNORM;
    case 65: return PIPE_FORMAT_R16G16_FLOAT;
@@ -164,6 +195,44 @@ lvmtl_init(void)
 static const gl_shader_stage gl_stages[3] = { MESA_SHADER_VERTEX, MESA_SHADER_FRAGMENT, MESA_SHADER_COMPUTE };
 static const enum pipe_shader_type pipe_stages[3] = { PIPE_SHADER_VERTEX, PIPE_SHADER_FRAGMENT, PIPE_SHADER_COMPUTE };
 
+/* what a vertex function fetches: its load_input slots and their attributes (SPIR-V Location = Metal attribute) */
+static void
+vs_scan(nir_shader *nir, struct vs_inputs *v)
+{
+   memset(v, 0, sizeof(*v));
+   memset(v->attr, 0xff, sizeof(v->attr));
+   nir_foreach_function_impl(impl, nir) {
+      nir_foreach_block(block, impl) {
+         nir_foreach_instr(instr, block) {
+            if (instr->type != nir_instr_type_intrinsic)
+               continue;
+            nir_intrinsic_instr *li = nir_instr_as_intrinsic(instr);
+            if (li->intrinsic != nir_intrinsic_load_input)
+               continue;
+            nir_io_semantics sem = nir_intrinsic_io_semantics(li);
+            unsigned slot = nir_intrinsic_base(li);
+            if (nir_src_is_const(li->src[0]))
+               slot += nir_src_as_uint(li->src[0]);
+            if (slot >= LVMTL_MAX_ATTR || sem.location < VERT_ATTRIB_GENERIC0)
+               continue;
+            v->attr[slot] = (uint8_t)MIN2(sem.location - VERT_ATTRIB_GENERIC0, 0xfe);
+            v->integer[slot] = nir_alu_type_get_base_type(nir_intrinsic_dest_type(li)) != nir_type_float;
+            v->n = MAX2(v->n, slot + 1);
+         }
+      }
+   }
+}
+
+static const struct vs_inputs *
+vs_find(void *cso)
+{
+   for (unsigned i = 0; i < vs_in_n; i++) {
+      if (vs_in[i].cso == cso)
+         return &vs_in[i];
+   }
+   return NULL;
+}
+
 /* finalized NIR -> the driver's CSO for the stage */
 static void *
 make_cso(int stage, nir_shader *nir)
@@ -179,7 +248,20 @@ make_cso(int stage, nir_shader *nir)
       return pctx->create_compute_state(pctx, &cs);
    }
    struct pipe_shader_state s = { .type = PIPE_SHADER_IR_NIR, .ir.nir = nir };
-   return stage == 1 ? pctx->create_fs_state(pctx, &s) : pctx->create_vs_state(pctx, &s);
+   if (stage == 1)
+      return pctx->create_fs_state(pctx, &s);
+   struct vs_inputs in;
+   vs_scan(nir, &in);      /* (before the driver takes the NIR) */
+   void *cso = pctx->create_vs_state(pctx, &s);
+   if (cso && in.n) {
+      if (vs_in_n == vs_in_cap) {
+         vs_in_cap = vs_in_cap ? vs_in_cap * 2 : 16;
+         vs_in = realloc(vs_in, vs_in_cap * sizeof(*vs_in));
+      }
+      in.cso = cso;
+      vs_in[vs_in_n++] = in;
+   }
+   return cso;
 }
 
 extern int ir3_shader_debug;   /* (enum ir3_shader_debug in ir3_compiler.h) */
@@ -314,9 +396,121 @@ lvmtl_shader_destroy(void *shader, int stage)
       pctx->delete_compute_state(pctx, shader);
    else if (stage == 1)
       pctx->delete_fs_state(pctx, shader);
-   else
+   else {
+      for (unsigned i = 0; i < vs_in_n; i++) {
+         if (vs_in[i].cso == shader) {
+            vs_in[i] = vs_in[--vs_in_n];
+            break;
+         }
+      }
       pctx->delete_vs_state(pctx, shader);
+   }
    UNLOCK;
+}
+
+/* MTLVertexFormat -> the gallium format; integer data read by a float input is converted (the scaled formats) */
+static enum pipe_format
+vertex_format(unsigned f, int integer)
+{
+#define I(u, s) return integer ? PIPE_FORMAT_##u : PIPE_FORMAT_##s
+   switch (f) {
+   case 1: I(R8G8_UINT, R8G8_USCALED);
+   case 2: I(R8G8B8_UINT, R8G8B8_USCALED);
+   case 3: I(R8G8B8A8_UINT, R8G8B8A8_USCALED);
+   case 4: I(R8G8_SINT, R8G8_SSCALED);
+   case 5: I(R8G8B8_SINT, R8G8B8_SSCALED);
+   case 6: I(R8G8B8A8_SINT, R8G8B8A8_SSCALED);
+   case 7: return PIPE_FORMAT_R8G8_UNORM;
+   case 8: return PIPE_FORMAT_R8G8B8_UNORM;
+   case 9: return PIPE_FORMAT_R8G8B8A8_UNORM;
+   case 10: return PIPE_FORMAT_R8G8_SNORM;
+   case 11: return PIPE_FORMAT_R8G8B8_SNORM;
+   case 12: return PIPE_FORMAT_R8G8B8A8_SNORM;
+   case 13: I(R16G16_UINT, R16G16_USCALED);
+   case 14: I(R16G16B16_UINT, R16G16B16_USCALED);
+   case 15: I(R16G16B16A16_UINT, R16G16B16A16_USCALED);
+   case 16: I(R16G16_SINT, R16G16_SSCALED);
+   case 17: I(R16G16B16_SINT, R16G16B16_SSCALED);
+   case 18: I(R16G16B16A16_SINT, R16G16B16A16_SSCALED);
+   case 19: return PIPE_FORMAT_R16G16_UNORM;
+   case 20: return PIPE_FORMAT_R16G16B16_UNORM;
+   case 21: return PIPE_FORMAT_R16G16B16A16_UNORM;
+   case 22: return PIPE_FORMAT_R16G16_SNORM;
+   case 23: return PIPE_FORMAT_R16G16B16_SNORM;
+   case 24: return PIPE_FORMAT_R16G16B16A16_SNORM;
+   case 25: return PIPE_FORMAT_R16G16_FLOAT;
+   case 26: return PIPE_FORMAT_R16G16B16_FLOAT;
+   case 27: return PIPE_FORMAT_R16G16B16A16_FLOAT;
+   case 28: return PIPE_FORMAT_R32_FLOAT;
+   case 29: return PIPE_FORMAT_R32G32_FLOAT;
+   case 30: return PIPE_FORMAT_R32G32B32_FLOAT;
+   case 31: return PIPE_FORMAT_R32G32B32A32_FLOAT;
+   case 32: I(R32_SINT, R32_SSCALED);
+   case 33: I(R32G32_SINT, R32G32_SSCALED);
+   case 34: I(R32G32B32_SINT, R32G32B32_SSCALED);
+   case 35: I(R32G32B32A32_SINT, R32G32B32A32_SSCALED);
+   case 36: I(R32_UINT, R32_USCALED);
+   case 37: I(R32G32_UINT, R32G32_USCALED);
+   case 38: I(R32G32B32_UINT, R32G32B32_USCALED);
+   case 39: I(R32G32B32A32_UINT, R32G32B32A32_USCALED);
+   case 40: return PIPE_FORMAT_R10G10B10A2_SNORM;
+   case 41: return PIPE_FORMAT_R10G10B10A2_UNORM;
+   case 42: return PIPE_FORMAT_B8G8R8A8_UNORM;
+   case 45: I(R8_UINT, R8_USCALED);
+   case 46: I(R8_SINT, R8_SSCALED);
+   case 47: return PIPE_FORMAT_R8_UNORM;
+   case 48: return PIPE_FORMAT_R8_SNORM;
+   case 49: I(R16_UINT, R16_USCALED);
+   case 50: I(R16_SINT, R16_SSCALED);
+   case 51: return PIPE_FORMAT_R16_UNORM;
+   case 52: return PIPE_FORMAT_R16_SNORM;
+   case 53: return PIPE_FORMAT_R16_FLOAT;
+   default: return PIPE_FORMAT_NONE;
+   }
+#undef I
+}
+
+LVMTL_EXPORT void *
+lvmtl_velems_create(void *vs, const struct lvmtl_attr *attr, unsigned nattr)
+{
+   struct pipe_vertex_element e[LVMTL_MAX_ATTR];
+   struct lv_velems *ve = NULL;
+   uint32_t vbmask = 0;
+   memset(e, 0, sizeof(e));
+   LOCK;
+   const struct vs_inputs *v = vs_find(vs);
+   unsigned n = v ? v->n : 0;
+   for (unsigned i = 0; i < n; i++) {
+      unsigned a = v->attr[i];
+      if (a == 0xff)
+         continue;            /* (a slot the function does not load: the driver skips it) */
+      enum pipe_format f = a < nattr && attr[a].vb < LVMTL_MAX_VB ? vertex_format(attr[a].format, v->integer[i])
+                                                                  : PIPE_FORMAT_NONE;
+      if (f == PIPE_FORMAT_NONE || attr[a].offset > 0xffff ||
+          !screen->is_format_supported(screen, f, PIPE_BUFFER, 0, 0, PIPE_BIND_VERTEX_BUFFER)) {
+         fprintf(stderr, "lvmtl: vertex input %u (attribute %u, format %u): no fetch\n", i, a,
+                 a < nattr ? attr[a].format : 0);
+         n = 0;
+         break;
+      }
+      e[i].src_offset = (uint16_t)attr[a].offset;
+      e[i].vertex_buffer_index = attr[a].vb;
+      e[i].src_format = f;
+      e[i].src_stride = attr[a].stride;
+      e[i].instance_divisor = attr[a].step;
+      vbmask |= 1u << attr[a].vb;
+   }
+   if (n && vbmask) {
+      ve = calloc(1, sizeof(*ve));
+      ve->cso = pctx->create_vertex_elements_state(pctx, n, e);
+      ve->vbmask = vbmask;
+      if (!ve->cso) {
+         free(ve);
+         ve = NULL;
+      }
+   }
+   UNLOCK;
+   return ve;
 }
 
 static const unsigned wrap[] = { PIPE_TEX_WRAP_CLAMP_TO_EDGE, PIPE_TEX_WRAP_MIRROR_CLAMP_TO_EDGE, PIPE_TEX_WRAP_REPEAT,
@@ -447,6 +641,12 @@ lvmtl_state_destroy(void *state, int kind)
    }
    else if (kind == 1)
       pctx->delete_blend_state(pctx, state);
+   else if (kind == 3) {
+      struct lv_velems *ve = state;
+      pctx->bind_vertex_elements_state(pctx, velems);
+      pctx->delete_vertex_elements_state(pctx, ve->cso);
+      free(ve);
+   }
    else
       pctx->delete_depth_stencil_alpha_state(pctx, state);
    UNLOCK;
@@ -575,6 +775,36 @@ lvmtl_texture_download(lvmtl_res *tex, unsigned level, unsigned slice, unsigned 
          memcpy((uint8_t *)data + r * row_bytes, src + r * xfer->stride, MIN2(len, row_bytes));
       pctx->texture_unmap(pctx, xfer);
    }
+   UNLOCK;
+}
+
+/* a region of src into dst (blit encoder copyFromTexture:...): w x h at (sx, sy) to (dx, dy), clipped to both */
+LVMTL_EXPORT void
+lvmtl_texture_copy_box(lvmtl_res *dst, unsigned dst_level, unsigned dst_slice, unsigned dx, unsigned dy, lvmtl_res *src,
+                       unsigned src_level, unsigned src_slice, unsigned sx, unsigned sy, unsigned w, unsigned h)
+{
+   if (!dst || !src)
+      return;
+   unsigned dw = u_minify(dst->pr->width0, dst_level), dh = u_minify(dst->pr->height0, dst_level);
+   unsigned sw = u_minify(src->pr->width0, src_level), sh = u_minify(src->pr->height0, src_level);
+   if (dx >= dw || dy >= dh || sx >= sw || sy >= sh)
+      return;
+   w = MIN2(w, MIN2(dw - dx, sw - sx));
+   h = MIN2(h, MIN2(dh - dy, sh - sy));
+   struct pipe_blit_info b;
+   memset(&b, 0, sizeof(b));
+   b.dst.resource = dst->pr;
+   b.dst.level = dst_level;
+   b.dst.format = dst->pr->format;
+   u_box_3d(dx, dy, dst_slice, w, h, 1, &b.dst.box);
+   b.src.resource = src->pr;
+   b.src.level = src_level;
+   b.src.format = src->pr->format;
+   u_box_3d(sx, sy, src_slice, w, h, 1, &b.src.box);
+   b.mask = PIPE_MASK_RGBA;
+   b.filter = PIPE_TEX_FILTER_NEAREST;
+   LOCK;
+   pctx->blit(pctx, &b);
    UNLOCK;
 }
 
@@ -798,6 +1028,25 @@ lvmtl_draw(const struct lvmtl_draw *d)
    if (!d->vs.shader || !d->fs.shader || d->prim > 4)
       return;
    LOCK;
+   /* a [[stage_in]] function draws only with its vertex elements and every buffer they read: the driver takes the
+    * buffer of each input it fetches without a check (mediaserverd fell there, run ph1213zk) */
+   const struct lv_velems *ve = d->velems;
+   unsigned nvb = ve ? util_last_bit(ve->vbmask) : 0;
+   int fetch_ok = ve != NULL || vs_find(d->vs.shader) == NULL;
+   for (unsigned i = 0; i < nvb; i++) {
+      if ((ve->vbmask & (1u << i)) && !d->vb[i])
+         fetch_ok = 0;
+   }
+   if (!fetch_ok) {
+      static int told;
+      if (told < 4) {
+         told++;
+         fprintf(stderr, "lvmtl: draw skipped: the vertex function's inputs have no %s\n",
+                 ve ? "buffer" : "vertex descriptor");
+      }
+      UNLOCK;
+      return;
+   }
    struct lvmtl_stage fs = d->fs;
    for (unsigned n = 0; n < LVMTL_MAX_COLOR; n++) {
       unsigned slot = d->fbtex[n];
@@ -811,7 +1060,20 @@ lvmtl_draw(const struct lvmtl_draw *d)
    pctx->bind_blend_state(pctx, d->blend);
    pctx->bind_depth_stencil_alpha_state(pctx, d->depth);
    pctx->bind_rasterizer_state(pctx, rasterizer(d));
-   pctx->bind_vertex_elements_state(pctx, velems);
+   if (ve) {
+      struct pipe_vertex_buffer vb[LVMTL_MAX_VB];
+      memset(vb, 0, sizeof(vb));
+      for (unsigned i = 0; i < nvb; i++) {
+         /* (a slot no element reads still gets a buffer: the driver walks all of them) */
+         lvmtl_res *r = d->vb[i] ? d->vb[i] : d->vb[ffs(ve->vbmask) - 1];
+         pipe_resource_reference(&vb[i].buffer.resource, r->pr);   /* (set_vertex_buffers takes the reference) */
+         vb[i].buffer_offset = d->vb[i] ? d->vb_offset[i] : 0;
+      }
+      pctx->set_vertex_buffers(pctx, nvb, vb);
+      pctx->bind_vertex_elements_state(pctx, ve->cso);
+   } else {
+      pctx->bind_vertex_elements_state(pctx, velems);
+   }
 
    struct pipe_viewport_state vp = { 0 };
    vp.scale[0] = d->viewport[2] * 0.5f;
@@ -861,6 +1123,10 @@ lvmtl_draw(const struct lvmtl_draw *d)
       dc.index_bias = d->base_vertex;
    }
    pctx->draw_vbo(pctx, &info, 0, NULL, &dc, 1);
+   if (ve) {               /* (the batch holds the buffers it reads; the context lets them go) */
+      pctx->set_vertex_buffers(pctx, 0, NULL);
+      pctx->bind_vertex_elements_state(pctx, velems);
+   }
    UNLOCK;
 }
 
@@ -1491,6 +1757,56 @@ lvmtl_cstest(void)
       }
       pipe_resource_reference(&pb, NULL);
    }
+   /*
+    * T21 (before T20, which may hang): the size of a written texture asked in a kernel (ir3 getsize on the image's
+    * texture state; so far only fragment functions asked a size, of sampled textures). The NRF pyramid kernel
+    * compares its position with the output's size before it writes: a size of 0 would make it write nothing.
+    * One thread writes (width - 256, height) / 255 of T7's 281x91 BGRA image into its first pixel: 25, 91.
+    */
+   if (ok && img2) {
+      cs_begin(&b, "lv_t21");
+      nir_def *zero = nir_imm_int(&b, 0);
+      nir_def *size = nir_image_size(&b, 2, 32, nir_imm_int(&b, 1), zero, .image_dim = GLSL_SAMPLER_DIM_2D,
+                                     .format = PIPE_FORMAT_NONE);
+      nir_def *w = nir_fmul_imm(&b, nir_i2f32(&b, nir_iadd_imm(&b, nir_channel(&b, size, 0), -256)), 1.0 / 255);
+      nir_def *h = nir_fmul_imm(&b, nir_i2f32(&b, nir_channel(&b, size, 1)), 1.0 / 255);
+      nir_image_store(&b, nir_imm_int(&b, 1), nir_vec4(&b, zero, zero, zero, zero), nir_undef(&b, 1, 32),
+                      nir_vec4(&b, w, h, nir_imm_float(&b, 0.0f), nir_imm_float(&b, 1.0f)), zero,
+                      .image_dim = GLSL_SAMPLER_DIM_2D, .format = PIPE_FORMAT_NONE, .src_type = nir_type_float32);
+      ok = cs_run("T21 size of a written texture", cs_end(&b), ssbo, img2, NULL, samp, 0xff195b00);
+   }
+   /*
+    * T20: threadgroup memory (ir3 stl / ldl) and the threadgroup barrier, which no kernel run so far has used
+    * (Metal threadgroup variables; a kernel imageblock would need them if its threads read each other's elements).
+    * 2048 threads in groups of 32: each stores its neighbour's number (thread x ^ 1 of the group) into the
+    * neighbour's word of the group's memory, all meet at the barrier, then each copies its own word - written by
+    * the neighbour - into its record (ir3: stl.u32, fence.l.r.w, bar.g.l, ldl.u32). Last on purpose: a hang here
+    * costs one GPU reset and no other test.
+    */
+   uint32_t *clear = ok && big ? calloc(2048, 40) : NULL;
+   if (clear) {
+      pipe_buffer_write(pctx, big, 0, 2048 * 40, clear);
+      free(clear);
+      cs_block[0] = 32;
+      cs_grid[0] = 64;
+      nir_shader *sh = cs_begin(&b, "lv_t20");
+      sh->info.workgroup_size[0] = 32;
+      sh->info.shared_size = 32 * 4;
+      nir_def *first = nir_ishl_imm(&b, nir_channel(&b, nir_load_workgroup_id(&b), 0), 5);
+      nir_def *x = nir_channel(&b, nir_load_local_invocation_id(&b), 0);
+      nir_def *other = nir_ixor(&b, x, nir_imm_int(&b, 1));
+      nir_store_shared(&b, nir_iadd_imm(&b, nir_iadd(&b, first, other), 0x2000), nir_ishl_imm(&b, other, 2),
+                       .write_mask = 1, .align_mul = 4);
+      nir_barrier(&b, .execution_scope = SCOPE_WORKGROUP, .memory_scope = SCOPE_WORKGROUP,
+                  .memory_semantics = NIR_MEMORY_ACQ_REL, .memory_modes = nir_var_mem_shared);
+      nir_def *v = nir_load_shared(&b, 1, 32, nir_ishl_imm(&b, x, 2), .align_mul = 4);
+      nir_store_ssbo(&b, v, nir_imm_int(&b, 0), nir_imul_imm(&b, nir_iadd(&b, first, x), 40), .write_mask = 1,
+                     .align_mul = 4);
+      cs_run("T20 threadgroup memory + barrier", cs_end(&b), big, NULL, NULL, samp, 0x2000);
+      ok = cs_count("T20", big, 0x2000);
+      cs_block[0] = 1;
+      cs_grid[0] = 1;
+   }
    pipe_resource_reference(&big, NULL);
    pipe_resource_reference(&img2, NULL);
    pipe_resource_reference(&tex2, NULL);
@@ -1523,4 +1839,347 @@ lvmtl_flush(int wait)
       screen->fence_reference(screen, &f, NULL);
    }
    UNLOCK;
+}
+
+/*
+ * lavender (xnu 1454): the camera frame's conversion, raw RAW10 (the S5KGM1's GRBG, the OV13855's BGGR) to two-plane
+ * 4:2:0, as LavenderIsp.cpp's isp_band on the CPU: one 2x2 Bayer cell per output pixel (nearest, the crop's rows
+ * and columns from tables), black level + digital gain + white balance + gamma from the frame's three tables, BT.601
+ * (video range for 420v), the chroma of each 2x2 block from its top-left pixel.
+ * The raw frame is one stream of lines (2504 bytes for the S5KGM1's 2000 pixels, no multiple of the GPU's pitch):
+ * its surface is 2048 bytes a row and a raw byte is found by its address. Everything per frame is read through the
+ * texture cache (on the Adreno 5xx SSBO loads are not cached: 18-60 ms a frame when the tables were an SSBO): one
+ * R32_UINT table texture, rows 0-2 the colour tables, 3 the raw column of each output column, 4 the raw row of each
+ * output row. What stays for the stream (sizes, pattern, range, line) is built into the shader.
+ */
+struct isp_key {
+   uint32_t W, H, front, full, bpr;
+};
+static struct {
+   struct isp_key k;
+   void *cs;
+} isp_cs[4];
+static unsigned isp_cs_next;
+static struct pipe_resource *isp_tab;
+static struct pipe_sampler_view *isp_tab_sv;
+static void *isp_samp;
+static struct {
+   uint32_t sid, off, fmt;
+   uint64_t pa;
+   struct pipe_resource *pr;
+   struct pipe_sampler_view *sv;
+} isp_imp[24];
+static unsigned isp_imp_next;
+
+static nir_def *
+isp_txf(nir_builder *b, unsigned unit, nir_def *x, nir_def *y, nir_alu_type t)
+{
+   nir_tex_instr *tx = nir_tex_instr_create(b->shader, 2);
+   tx->op = nir_texop_txf;
+   tx->sampler_dim = GLSL_SAMPLER_DIM_2D;
+   tx->dest_type = t;
+   tx->coord_components = 2;
+   tx->texture_index = unit;
+   tx->sampler_index = unit;
+   tx->src[0] = nir_tex_src_for_ssa(nir_tex_src_coord, nir_vec2(b, x, y));
+   tx->src[1] = nir_tex_src_for_ssa(nir_tex_src_lod, nir_imm_int(b, 0));
+   nir_def_init(&tx->instr, &tx->def, 4, 32);
+   nir_builder_instr_insert(b, &tx->instr);
+   return nir_channel(b, &tx->def, 0);
+}
+
+static nir_def *
+isp_tab_at(nir_builder *b, nir_def *x, unsigned row)
+{
+   return isp_txf(b, 1, x, nir_imm_int(b, row), nir_type_uint32);
+}
+
+/* the 32-bit word at word address w of the raw frame (its surface: 512 words a row) */
+static nir_def *
+isp_word32(nir_builder *b, nir_def *w)
+{
+   return isp_txf(b, 0, nir_iand_imm(b, w, 511), nir_ushr_imm(b, w, 9), nir_type_uint32);
+}
+
+/* byte i (0..7) of the pair of words (lo, hi) */
+static nir_def *
+isp_byte8(nir_builder *b, nir_def *lo, nir_def *hi, nir_def *i)
+{
+   nir_def *w = nir_bcsel(b, nir_ult_imm(b, i, 4), lo, hi);
+   return nir_iand_imm(b, nir_ushr(b, w, nir_ishl_imm(b, nir_iand_imm(b, i, 3), 3)), 255);
+}
+
+/* the two 10-bit pixels at raw column rx (even) of raw line ry: the 5-byte group read as two words */
+static void
+isp_pair(nir_builder *b, const struct isp_key *k, nir_def *rx, nir_def *ry, nir_def **pa, nir_def **pb)
+{
+   nir_def *grp = nir_imul_imm(b, nir_ushr_imm(b, rx, 2), 5);
+   nir_def *kk = nir_iand_imm(b, rx, 3);
+   nir_def *a = nir_iadd(b, nir_imul_imm(b, ry, k->bpr), grp);
+   nir_def *w = nir_ushr_imm(b, a, 2), *o = nir_iand_imm(b, a, 3);
+   nir_def *lo = isp_word32(b, w), *hi = isp_word32(b, nir_iadd_imm(b, w, 1));
+   nir_def *i0 = nir_iadd(b, o, kk);
+   nir_def *l = isp_byte8(b, lo, hi, nir_iadd_imm(b, o, 4));
+   nir_def *s0 = nir_ishl_imm(b, kk, 1);
+   *pa = nir_ior(b, nir_ishl_imm(b, isp_byte8(b, lo, hi, i0), 2), nir_iand_imm(b, nir_ushr(b, l, s0), 3));
+   *pb = nir_ior(b, nir_ishl_imm(b, isp_byte8(b, lo, hi, nir_iadd_imm(b, i0, 1)), 2),
+                 nir_iand_imm(b, nir_ushr(b, l, nir_iadd_imm(b, s0, 2)), 3));
+}
+
+/* the gamma-corrected R, G, B (0..255) of the Bayer cell at raw (rx, ry) */
+static void
+isp_rgb(nir_builder *b, const struct isp_key *k, nir_def *rx, nir_def *ry, nir_def **R, nir_def **G, nir_def **B)
+{
+   nir_def *p00, *p01, *p10, *p11;
+   isp_pair(b, k, rx, ry, &p00, &p01);
+   isp_pair(b, k, rx, nir_iadd_imm(b, ry, 1), &p10, &p11);
+   nir_def *r, *g, *bl;
+   if (k->front) {                      /* BGGR: B G / G R */
+      r = p11;
+      g = nir_ushr_imm(b, nir_iadd(b, p01, p10), 1);
+      bl = p00;
+   } else {                             /* GRBG: G R / B G */
+      r = p01;
+      g = nir_ushr_imm(b, nir_iadd(b, p00, p11), 1);
+      bl = p10;
+   }
+   *R = isp_tab_at(b, r, 0);
+   *G = isp_tab_at(b, g, 1);
+   *B = isp_tab_at(b, bl, 2);
+}
+
+static nir_def *
+isp_clamp255(nir_builder *b, nir_def *v)
+{
+   return nir_imin(b, nir_imax(b, v, nir_imm_int(b, 0)), nir_imm_int(b, 255));
+}
+
+/*
+ * One thread a 4x2 block of the output: the luma of each row as one 32-bit store (the plane bound as R32_UINT),
+ * the two chroma pairs of the block's top row as one more.
+ */
+static void *
+isp_build(const struct isp_key *k)
+{
+   nir_builder b;
+   nir_shader *sh = cs_begin(&b, "lv_isp");
+   sh->info.workgroup_size[0] = 8;
+   sh->info.workgroup_size[1] = 8;
+   nir_def *id = nir_load_global_invocation_id(&b, 32);
+   nir_def *bx = nir_channel(&b, id, 0), *by = nir_channel(&b, id, 1);
+   nir_def *x = nir_ishl_imm(&b, bx, 2), *y = nir_ishl_imm(&b, by, 1);
+   nir_push_if(&b, nir_iand(&b, nir_ult_imm(&b, x, k->W), nir_ult_imm(&b, y, k->H)));
+   nir_def *zero = nir_imm_int(&b, 0);
+   nir_def *rx[4];
+   for (int c = 0; c < 4; c++)
+      rx[c] = isp_tab_at(&b, nir_iadd_imm(&b, x, c), 3);
+   for (int r = 0; r < 2; r++) {
+      nir_def *py = nir_iadd_imm(&b, y, r);
+      nir_def *ry = isp_tab_at(&b, py, 4);
+      nir_def *yw = zero, *cw = zero;
+      for (int c = 0; c < 4; c++) {
+         nir_def *R, *G, *B;
+         isp_rgb(&b, k, rx[c], ry, &R, &G, &B);
+         nir_def *Y = nir_ushr_imm(&b, nir_iadd(&b, nir_iadd(&b, nir_imul_imm(&b, R, 77), nir_imul_imm(&b, G, 150)),
+                                               nir_imul_imm(&b, B, 29)), 8);
+         if (!k->full)
+            Y = nir_iadd_imm(&b, nir_ushr_imm(&b, nir_imul_imm(&b, Y, 219), 8), 16);
+         yw = nir_ior(&b, yw, nir_ishl_imm(&b, Y, 8 * c));
+         if (r == 0 && (c & 1) == 0) {
+            nir_def *cb = nir_iadd_imm(&b, nir_ishr_imm(&b, nir_iadd(&b, nir_iadd(&b, nir_imul_imm(&b, R, -43),
+                                       nir_imul_imm(&b, G, -85)), nir_imul_imm(&b, B, 128)), 8), 128);
+            nir_def *cr = nir_iadd_imm(&b, nir_ishr_imm(&b, nir_iadd(&b, nir_iadd(&b, nir_imul_imm(&b, R, 128),
+                                       nir_imul_imm(&b, G, -107)), nir_imul_imm(&b, B, -21)), 8), 128);
+            if (!k->full) {
+               cb = nir_iadd_imm(&b, nir_ishr_imm(&b, nir_imul_imm(&b, nir_iadd_imm(&b, cb, -128), 224), 8), 128);
+               cr = nir_iadd_imm(&b, nir_ishr_imm(&b, nir_imul_imm(&b, nir_iadd_imm(&b, cr, -128), 224), 8), 128);
+            }
+            nir_def *pair = nir_ior(&b, isp_clamp255(&b, cb), nir_ishl_imm(&b, isp_clamp255(&b, cr), 8));
+            cw = nir_ior(&b, cw, nir_ishl_imm(&b, pair, 8 * c));
+         }
+      }
+      nir_image_store(&b, nir_imm_int(&b, 0), nir_vec4(&b, bx, py, zero, zero), nir_undef(&b, 1, 32),
+                      nir_vec4(&b, yw, yw, yw, yw), zero, .image_dim = GLSL_SAMPLER_DIM_2D,
+                      .format = PIPE_FORMAT_NONE, .src_type = nir_type_uint32);
+      if (r == 0)
+         nir_image_store(&b, nir_imm_int(&b, 1), nir_vec4(&b, bx, by, zero, zero), nir_undef(&b, 1, 32),
+                         nir_vec4(&b, cw, cw, cw, cw), zero, .image_dim = GLSL_SAMPLER_DIM_2D,
+                         .format = PIPE_FORMAT_NONE, .src_type = nir_type_uint32);
+   }
+   nir_pop_if(&b, NULL);
+   return cs_end(&b);
+}
+
+/* a surface's plane as a gallium texture, kept by (surface, memory, offset, format) (lock held) */
+static int
+isp_import(uint32_t sid, uint64_t pa, enum pipe_format fmt, unsigned w, unsigned h, unsigned off, unsigned stride)
+{
+   for (unsigned i = 0; i < ARRAY_SIZE(isp_imp); i++) {
+      if (isp_imp[i].pr && isp_imp[i].sid == sid && isp_imp[i].pa == pa && isp_imp[i].off == off &&
+          isp_imp[i].fmt == (uint32_t)fmt && isp_imp[i].pr->width0 == w && isp_imp[i].pr->height0 == h)
+         return (int)i;
+   }
+   struct redwood_drm_surface s = { .surface = sid };
+   if (query_fd < 0 || redwood_drm_surface(query_fd, &s) != 0) {
+      fprintf(stderr, "lvmtl: isp: surface %u: no description\n", sid);
+      return -1;
+   }
+   struct pipe_resource t = { 0 };
+   t.target = PIPE_TEXTURE_2D;
+   t.format = fmt;
+   t.width0 = w;
+   t.height0 = h;
+   t.depth0 = t.array_size = 1;
+   t.bind = PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_SHADER_IMAGE;
+   struct winsys_handle hd = { .type = WINSYS_HANDLE_TYPE_FD };
+   hd.handle = sid;
+   hd.stride = stride;
+   hd.offset = off;
+   hd.size = s.size;
+   struct pipe_resource *pr = screen->resource_from_handle(screen, &t, &hd, 0);
+   if (!pr) {
+      fprintf(stderr, "lvmtl: isp: surface %u plane at %u (%ux%u, %u a row, fmt %d): no import\n", sid, off, w, h,
+              stride, (int)fmt);
+      return -1;
+   }
+   unsigned i = isp_imp_next++ % ARRAY_SIZE(isp_imp);
+   if (isp_imp[i].sv)
+      pipe_sampler_view_reference(&isp_imp[i].sv, NULL);
+   pipe_resource_reference(&isp_imp[i].pr, NULL);
+   isp_imp[i].sid = sid;
+   isp_imp[i].pa = pa;
+   isp_imp[i].off = off;
+   isp_imp[i].fmt = fmt;
+   isp_imp[i].pr = pr;
+   isp_imp[i].sv = NULL;
+   return (int)i;
+}
+
+LVMTL_EXPORT int
+lvmtl_isp_convert(const struct lvmtl_isp_job *j)
+{
+   if (j->W < 4 || j->H < 2 || j->W > 4096 || j->H > 4096 || (j->W & 3) || (j->H & 1) || j->nout < 1 || j->nout > 2 ||
+       (j->raw_bpr & 3))
+      return 1;
+   int64_t tl = os_time_get_nano();
+   LOCK;
+   if (!isp_tab) {
+      struct pipe_resource t = { 0 };
+      t.target = PIPE_TEXTURE_2D;
+      t.format = PIPE_FORMAT_R32_UINT;
+      t.width0 = 4096;
+      t.height0 = 5;
+      t.depth0 = t.array_size = 1;
+      t.bind = PIPE_BIND_SAMPLER_VIEW;
+      isp_tab = screen->resource_create(screen, &t);
+      if (isp_tab) {
+         struct pipe_sampler_view tv;
+         u_sampler_view_default_template(&tv, isp_tab, PIPE_FORMAT_R32_UINT);
+         isp_tab_sv = pctx->create_sampler_view(pctx, isp_tab, &tv);
+      }
+      struct pipe_sampler_state ss = { 0 };
+      ss.wrap_s = ss.wrap_t = ss.wrap_r = PIPE_TEX_WRAP_CLAMP_TO_EDGE;
+      ss.min_img_filter = ss.mag_img_filter = PIPE_TEX_FILTER_NEAREST;
+      ss.max_lod = 0.0f;
+      isp_samp = pctx->create_sampler_state(pctx, &ss);
+   }
+   if (j->raw_w != 2048 || !isp_tab_sv || !isp_samp) {
+      UNLOCK;
+      return 2;
+   }
+   const struct isp_key key = { j->W, j->H, j->front ? 1 : 0, j->full ? 1 : 0, j->raw_bpr };
+   void *cs = NULL;
+   for (unsigned i = 0; i < ARRAY_SIZE(isp_cs) && !cs; i++)
+      if (isp_cs[i].cs && !memcmp(&isp_cs[i].k, &key, sizeof(key)))
+         cs = isp_cs[i].cs;
+   if (!cs) {
+      cs = isp_build(&key);
+      fprintf(stderr, "lvmtl: isp: conversion shader for %ux%u %s %s, raw lines of %u: %s\n", key.W, key.H,
+              key.front ? "BGGR" : "GRBG", key.full ? "full" : "video", key.bpr, cs ? "built" : "FAILED");
+      if (!cs) {
+         UNLOCK;
+         return 2;
+      }
+      unsigned i = isp_cs_next++ % ARRAY_SIZE(isp_cs);
+      if (isp_cs[i].cs)
+         pctx->delete_compute_state(pctx, isp_cs[i].cs);
+      isp_cs[i].k = key;
+      isp_cs[i].cs = cs;
+   }
+   static unsigned ncalls;
+   const bool tlog = ncalls++ < 12 || ncalls % 300 == 0;
+   int64_t t0 = os_time_get_nano();
+   int ri = isp_import(j->raw_sid, j->raw_pa, PIPE_FORMAT_R32_UINT, j->raw_w / 4, j->raw_h, 0, j->raw_w);
+   int yi[2] = { -1, -1 }, ci[2] = { -1, -1 };
+   for (unsigned o = 0; o < j->nout; o++) {
+      yi[o] = isp_import(j->out[o].sid, j->out[o].pa, PIPE_FORMAT_R32_UINT, j->W / 4, j->H, j->out[o].yoff,
+                         j->out[o].ybpr);
+      ci[o] = isp_import(j->out[o].sid, j->out[o].pa, PIPE_FORMAT_R32_UINT, j->W / 4, j->H / 2, j->out[o].coff,
+                         j->out[o].cbpr);
+   }
+   if (ri < 0 || yi[0] < 0 || ci[0] < 0 || (j->nout == 2 && (yi[1] < 0 || ci[1] < 0))) {
+      UNLOCK;
+      return 3;
+   }
+   /* the tables: colour (3 x 1024), the crop's columns and rows */
+   int64_t t1 = os_time_get_nano();
+   static uint32_t tab[5][4096];
+   for (unsigned c = 0; c < 3; c++)
+      for (unsigned v = 0; v < 1024; v++)
+         tab[c][v] = j->lut[c][v];
+   for (uint32_t x = 0; x < j->W; x++)
+      tab[3][x] = (j->rx0 + (uint32_t)((uint64_t)x * j->rwu / j->W)) & ~1u;
+   for (uint32_t y = 0; y < j->H; y++) {
+      uint32_t ry = (j->ry0 + (uint32_t)((uint64_t)y * j->rhu / j->H)) & ~1u;
+      tab[4][y] = ry + 1 < j->raw_lines ? ry : (j->raw_lines - 2) & ~1u;
+   }
+   struct pipe_box box;
+   u_box_2d(0, 0, 4096, 5, &box);
+   pctx->texture_subdata(pctx, isp_tab, 0, PIPE_MAP_WRITE, &box, tab, 4096 * 4, 4096 * 4 * 5);
+   int64_t t2 = os_time_get_nano();
+   if (!isp_imp[ri].sv) {
+      struct pipe_sampler_view tv;
+      u_sampler_view_default_template(&tv, isp_imp[ri].pr, isp_imp[ri].pr->format);
+      isp_imp[ri].sv = pctx->create_sampler_view(pctx, isp_imp[ri].pr, &tv);
+   }
+   pctx->bind_compute_state(pctx, cs);
+   struct pipe_sampler_view *v[2] = { isp_imp[ri].sv, isp_tab_sv };
+   pctx->set_sampler_views(pctx, PIPE_SHADER_COMPUTE, 0, 2, 0, false, v);
+   void *s2[2] = { isp_samp, isp_samp };
+   pctx->bind_sampler_states(pctx, PIPE_SHADER_COMPUTE, 0, 2, s2);
+   for (unsigned o = 0; o < j->nout; o++) {
+      struct pipe_image_view iv[2];
+      memset(iv, 0, sizeof(iv));
+      iv[0].resource = isp_imp[yi[o]].pr;
+      iv[0].format = PIPE_FORMAT_R32_UINT;
+      iv[1].resource = isp_imp[ci[o]].pr;
+      iv[1].format = PIPE_FORMAT_R32_UINT;
+      iv[0].access = iv[0].shader_access = iv[1].access = iv[1].shader_access = PIPE_IMAGE_ACCESS_WRITE;
+      pctx->set_shader_images(pctx, PIPE_SHADER_COMPUTE, 0, 2, 6, iv);
+      struct pipe_grid_info g = { 0 };
+      g.work_dim = 2;
+      g.block[0] = g.block[1] = 8;
+      g.block[2] = 1;
+      g.grid[0] = (j->W / 4 + 7) / 8;
+      g.grid[1] = (j->H / 2 + 7) / 8;
+      g.grid[2] = 1;
+      pctx->launch_grid(pctx, &g);
+   }
+   /* the wait without the lock: LVMetal's command buffers (CoreMedia's kernels in this process) go on meanwhile */
+   struct pipe_fence_handle *f = NULL;
+   pctx->flush(pctx, &f, 0);
+   UNLOCK;
+   if (f) {
+      screen->fence_finish(screen, NULL, f, OS_TIMEOUT_INFINITE);
+      LOCK;
+      screen->fence_reference(screen, &f, NULL);
+      UNLOCK;
+   }
+   if (tlog) {
+      int64_t t3 = os_time_get_nano();
+      fprintf(stderr, "lvmtl: isp: frame %u: lock %lld us, imports %lld us, tables %lld us, GPU %lld us\n", j->seq,
+              (long long)(t0 - tl) / 1000, (long long)(t1 - t0) / 1000, (long long)(t2 - t1) / 1000,
+              (long long)(t3 - t2) / 1000);
+   }
+   return 0;
 }

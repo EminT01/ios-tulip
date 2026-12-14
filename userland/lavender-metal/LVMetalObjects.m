@@ -18,6 +18,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dlfcn.h>
+#include <execinfo.h>
+#include <sys/sysctl.h>
 
 #import "LVMetalObjects.h"
 
@@ -30,7 +33,8 @@ lv_bpp(MTLPixelFormat f)
 	case MTLPixelFormatR8Sint: case MTLPixelFormatStencil8:
 		return 1;
 	case MTLPixelFormatRG8Unorm: case MTLPixelFormatR16Float: case MTLPixelFormatR16Unorm: case MTLPixelFormatR16Uint:
-	case MTLPixelFormatB5G6R5Unorm: case MTLPixelFormatDepth16Unorm:
+	case MTLPixelFormatB5G6R5Unorm: case MTLPixelFormatDepth16Unorm: case MTLPixelFormatR16Snorm:
+	case MTLPixelFormatR16Sint: case MTLPixelFormatRG8Snorm: case MTLPixelFormatRG8Uint: case MTLPixelFormatRG8Sint:
 		return 2;
 	case MTLPixelFormatRGBA16Float: case MTLPixelFormatRG32Float: case MTLPixelFormatBGRA10_XR:
 	case MTLPixelFormatBGRA10_XR_sRGB: case MTLPixelFormatDepth32Float_Stencil8: case MTLPixelFormatRGBA16Unorm:
@@ -205,11 +209,11 @@ typedef struct {
 
 - (void)forwardInvocation:(NSInvocation *)inv
 {
-	id none = nil;
-	[inv setReturnValue:&none];
+	lv_forward_zero(self, inv);
 }
 
 - (uint64_t)globalTraceObjectID { return (uint64_t)(uintptr_t)self; }
+- (NSUInteger)protectionOptions { return 0; }   /* (MTLResourceOptions SPI, asked per heap / command buffer by CMCapture) */
 @end
 
 /* ---- MTLBuffer ---- */
@@ -238,6 +242,18 @@ typedef struct {
 	return self;
 }
 
+- (instancetype)initWithDevice:(id<MTLDevice>)device iosurface:(IOSurfaceRef)surface
+{
+	if (surface == NULL) {
+		return nil;
+	}
+	if ((self = [self initWithDevice:device length:IOSurfaceGetAllocSize(surface) options:0 bytes:NULL])) {
+		_surface = (IOSurfaceRef)CFRetain(surface);
+		_surfaceSeed = IOSurfaceGetSeed(surface) + 1;   /* (filled at the first use) */
+	}
+	return self;
+}
+
 - (void)dealloc
 {
 	if (_freeWhenDone) {
@@ -246,16 +262,65 @@ typedef struct {
 	if (_gpu != NULL) {
 		lv_gpu()->res_destroy(_gpu);
 	}
+	if (_surface != NULL) {
+		CFRelease(_surface);
+	}
 }
 
 - (lvmtl_res *)lv_gpuRes { return _gpu; }
 
-- (void *)contents { return _mem; }
+/* the surface's bytes into the GPU's copy, when the surface changed since the copy was made or written back */
+- (void)lv_surfaceIn
+{
+	if (_surface == NULL || IOSurfaceGetSeed(_surface) == _surfaceSeed) {
+		return;
+	}
+	if (IOSurfaceLock(_surface, kIOSurfaceLockReadOnly, NULL) == 0) {
+		const void *base = IOSurfaceGetBaseAddress(_surface);
+		if (base != NULL) {
+			memcpy(_mem, base, MIN(_length, IOSurfaceGetAllocSize(_surface)));
+		}
+		IOSurfaceUnlock(_surface, kIOSurfaceLockReadOnly, NULL);
+	}
+	_surfaceSeed = IOSurfaceGetSeed(_surface);
+}
+
+/* the GPU's copy back into the surface (after the kernels that may have written it) */
+- (void)lv_surfaceOut
+{
+	if (_surface == NULL) {
+		return;
+	}
+	if (IOSurfaceLock(_surface, 0, NULL) == 0) {
+		void *base = IOSurfaceGetBaseAddress(_surface);
+		if (base != NULL) {
+			memcpy(base, _mem, MIN(_length, IOSurfaceGetAllocSize(_surface)));
+		}
+		IOSurfaceUnlock(_surface, 0, NULL);
+	}
+	_surfaceSeed = IOSurfaceGetSeed(_surface);      /* (what the surface holds is the GPU's copy) */
+}
+
+- (void *)contents { return _surface != NULL ? IOSurfaceGetBaseAddress(_surface) : _mem; }
 - (NSUInteger)allocatedSize { return _length; }
 - (MTLStorageMode)storageMode { return MTLStorageModeShared; }
 - (MTLCPUCacheMode)cpuCacheMode { return MTLCPUCacheModeDefaultCache; }
 - (MTLHazardTrackingMode)hazardTrackingMode { return MTLHazardTrackingModeTracked; }
 - (void)didModifyRange:(NSRange)range { (void)range; }
+/* textures on this buffer's memory (CMCapture's pools: heaps of buffers seen as linear textures) */
+- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)offset bytesPerRow:(NSUInteger)bpr
+{
+	if (offset >= _length) {
+		return nil;
+	}
+	return [[LVTexture alloc] initWithDevice:self.device descriptor:d memory:(uint8_t *)_mem + offset bytesPerRow:bpr owner:self];
+}
+- (id<MTLTexture>)newLinearTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)offset
+                                     bytesPerRow:(NSUInteger)bpr bytesPerImage:(NSUInteger)bpi
+{
+	(void)bpi;
+	return [self newTextureWithDescriptor:d offset:offset bytesPerRow:bpr];
+}
 - (uint64_t)gpuAddress { return (uint64_t)(uintptr_t)_mem; }
 - (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)state { (void)state; return MTLPurgeableStateNonVolatile; }
 - (BOOL)isAliasable { return NO; }
@@ -307,9 +372,39 @@ typedef struct {
 	return self;
 }
 
+/* a linear texture on a buffer's memory (the camera pipeline's): rows of bpr bytes, the buffer kept alive */
+- (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLTextureDescriptor *)d memory:(uint8_t *)mem
+                   bytesPerRow:(NSUInteger)bpr owner:(id)owner
+{
+	MTLTextureDescriptor *one = [d copy];
+	one.textureType = MTLTextureType2D;
+	one.width = 1;
+	one.height = 1;
+	one.arrayLength = 1;
+	one.depth = 1;
+	if ((self = [self initWithDevice:device descriptor:one iosurface:NULL plane:0])) {
+		free(_mem);
+		NSUInteger bw, bh, bb;
+		lv_block(d.pixelFormat, &bw, &bh, &bb);
+		_textureType = MTLTextureType2D;
+		_width = d.width;
+		_height = d.height;
+		_depth = 1;
+		_arrayLength = 1;
+		_slices = 1;
+		_rows = (_height + bh - 1) / bh;
+		_rowBytes = bpr;
+		_mem = mem;
+		_memOwner = owner;
+	}
+	return self;
+}
+
 - (void)dealloc
 {
-	free(_mem);
+	if (_memOwner == nil) {
+		free(_mem);
+	}
 	if (_iosurface != NULL) {
 		CFRelease(_iosurface);
 	}
@@ -330,7 +425,22 @@ typedef struct {
 			_gpuTried = YES;
 			if (_iosurface != NULL) {
 				_gpu = g->texture_iosurface(IOSurfaceGetID(_iosurface), (unsigned)_pixelFormat);
-				if (_gpu == NULL && _textureType == MTLTextureType2D && IOSurfaceGetPlaneCount(_iosurface) <= 1) {
+				if (_gpu == NULL && _textureType == MTLTextureType2D && _pixelFormat == 540 &&
+				    IOSurfaceGetPlaneCount(_iosurface) == 2) {
+					/*
+					 * The camera's preview frames (VideoToolbox's rotation kernel reads the whole 420v/420f surface as one
+					 * YCbCr texture, pixel format 540): no such GPU format here, so an RGBA8 copy holding Cr, Y, Cb, 1 per
+					 * pixel, made on the CPU when the surface changed (read-only: nothing written back).
+					 */
+					_gpu = g->texture_create(70, (unsigned)_textureType, (unsigned)_width, (unsigned)_height, 1, 1, 1,
+					    (unsigned)(_usage | MTLTextureUsageShaderRead));
+					_staged = _stagedYUV = _gpu != NULL;
+					_stagedSeed = IOSurfaceGetSeed(_iosurface) + 1;
+					fprintf(stderr, "LVMetal: IOSurface %u (%lux%lu, two planes) as a YCbCr texture: %s\n",
+					    IOSurfaceGetID(_iosurface), (unsigned long)_width, (unsigned long)_height, _staged ? "staged" : "no");
+				}
+				if (_gpu == NULL && _textureType == MTLTextureType2D) {
+					/* (a plane of a two-plane surface too: the camera's rotated preview planes, R32Uint views) */
 					/*
 					 * Rows the GPU cannot take (VideoToolbox's 650-pixel R8 surfaces: 656 bytes, not a multiple of 64):
 					 * a GPU texture of its own, filled from the surface when the surface changed and written back after
@@ -357,8 +467,30 @@ typedef struct {
 		}
 		if (_staged && IOSurfaceGetSeed(_iosurface) != _stagedSeed) {
 			if (IOSurfaceLock(_iosurface, kIOSurfaceLockReadOnly, NULL) == 0) {
-				g->texture_upload(_gpu, 0, 0, 0, 0, 0, (unsigned)_width, (unsigned)_height, 1, IOSurfaceGetBaseAddress(_iosurface),
-				    IOSurfaceGetBytesPerRow(_iosurface), IOSurfaceGetBytesPerRow(_iosurface) * _height);
+				if (_stagedYUV) {
+					const uint8_t *y = IOSurfaceGetBaseAddressOfPlane(_iosurface, 0);
+					const uint8_t *c = IOSurfaceGetBaseAddressOfPlane(_iosurface, 1);
+					size_t yb = IOSurfaceGetBytesPerRowOfPlane(_iosurface, 0), cb = IOSurfaceGetBytesPerRowOfPlane(_iosurface, 1);
+					size_t w = _width & ~(NSUInteger)1, h = _height & ~(NSUInteger)1;
+					uint32_t *rgba = malloc(w * h * 4);
+					if (rgba != NULL && y != NULL && c != NULL) {
+						for (size_t r = 0; r < h; r++) {
+							const uint8_t *yr = y + r * yb, *cr = c + (r / 2) * cb;
+							uint32_t *o = rgba + r * w;
+							for (size_t x = 0; x < w; x++) {
+								/* as Apple's YCbCr formats sample: G = Y, B = Cb, R = Cr */
+								o[x] = (uint32_t)cr[x | 1] | (uint32_t)yr[x] << 8 | (uint32_t)cr[x & ~(size_t)1] << 16 | 0xff000000u;
+							}
+						}
+						g->texture_upload(_gpu, 0, 0, 0, 0, 0, (unsigned)w, (unsigned)h, 1, rgba, (unsigned)(w * 4),
+						    (unsigned)(w * 4 * h));
+					}
+					free(rgba);
+				} else {
+					g->texture_upload(_gpu, 0, 0, 0, 0, 0, (unsigned)_width, (unsigned)_height, 1, [self lv_stagedBase],
+					    [self lv_stagedRowBytes], [self lv_stagedRowBytes] * _height);
+					lv_stage_note("in", self, [self lv_stagedBase], [self lv_stagedRowBytes]);
+				}
 				IOSurfaceUnlock(_iosurface, kIOSurfaceLockReadOnly, NULL);
 			}
 			_stagedSeed = IOSurfaceGetSeed(_iosurface);
@@ -381,9 +513,151 @@ typedef struct {
 
 static NSMutableArray *lv_staged_written;
 
+/* lv_mst=N: N lines of staged-texture traffic (surface, plane, view, bytes in the middle) */
+static void
+lv_stage_note(const char *what, LVTexture *t, const uint8_t *base, unsigned bpr)
+{
+	static int left = -1;
+	if (left < 0) {
+		left = (int)lv_bootarg("lv_mst", 0);
+	}
+	if (left <= 0 || base == NULL) {
+		return;
+	}
+	left--;
+	size_t mid = (size_t)(t->_height / 2) * bpr + bpr / 2;
+	const uint8_t *m = base + (mid & ~(size_t)7);
+	unsigned long sum = 0;
+	for (unsigned r = 0; r < t->_height; r += (unsigned)MAX(t->_height / 16, 1u)) {
+		for (unsigned x = 0; x < bpr; x += MAX(bpr / 16, 1u)) {
+			sum += base[(size_t)r * bpr + x];
+		}
+	}
+	/* a 3 x 3 grid (at 1/4, 1/2, 3/4 of each side) of first bytes: is it a picture, flat, or flat per triangle? */
+	char grid[64];
+	int gl = 0;
+	NSUInteger bpp = MAX(lv_bpp(t->_pixelFormat), 1u);
+	for (unsigned gy = 1; gy <= 3; gy++) {
+		for (unsigned gx = 1; gx <= 3; gx++) {
+			size_t o = (size_t)(t->_height * gy / 4) * bpr + (size_t)(t->_width * gx / 4) * bpp;
+			gl += snprintf(grid + gl, sizeof(grid) - (size_t)gl, "%s%02x", gx == 1 && gy > 1 ? "/" : (gx > 1 ? " " : ""), base[o]);
+		}
+	}
+	/* chroma planes (2 bytes a texel, Cb Cr) of 1000+ wide: 8 x 8 texel blocks no camera picture has (both above
+	 * 200: magenta, both below 50: green), as xnu's lv_ave_chk counts them in what the encoder gets */
+	char chk[96] = "";
+	if (bpp == 2 && t->_iosurfacePlane == 1 && t->_width >= 1000) {
+		unsigned mag = 0, grn = 0, fx = 0, fy = 0;
+		for (unsigned by = 0; by + 8 <= t->_height; by += 8) {
+			for (unsigned bx = 0; bx + 8 <= t->_width; bx += 8) {
+				unsigned cb = 0, cr = 0;
+				for (unsigned r = 0; r < 8; r += 2) {
+					const uint8_t *c = base + (size_t)(by + r) * bpr + (size_t)bx * 2;
+					for (unsigned k = 0; k < 8; k += 2) {
+						cb += c[k * 2];
+						cr += c[k * 2 + 1];
+					}
+				}
+				cb /= 16;
+				cr /= 16;
+				if ((cb > 200 && cr > 200) || (cb < 50 && cr < 50)) {
+					if (mag + grn == 0) {
+						fx = bx;
+						fy = by;
+					}
+					mag += cb > 200;
+					grn += cb < 50;
+				}
+			}
+		}
+		snprintf(chk, sizeof(chk), ", blocks %u magenta %u green (first at texel %u,%u)", mag, grn, fx, fy);
+	}
+	fprintf(stderr, "LVMetal: staged %s: IOSurface %u plane %lu view %lux%lu fmt %lu, mid %02x %02x %02x %02x, sum of 256 %lu, grid %s%s\n",
+	    what, IOSurfaceGetID(t->_iosurface), (unsigned long)t->_iosurfacePlane, (unsigned long)t->_width,
+	    (unsigned long)t->_height, (unsigned long)t->_pixelFormat, m[0], m[1], m[2], m[3], sum, grid, chk);
+}
+
+static NSMutableArray *lv_written_seen;      /* (lv_mst: imported IOSurface targets, their content after the commit) */
+
+/*
+ * lv_mst DIAG: chroma (RG8 / R16Uint) textures NRF's passes write, noted per encoder; commit reads each back through
+ * the GPU after that encoder ran (an imported surface read by the CPU shows its cache, not what the GPU wrote) and
+ * counts the texels no camera picture has (Cb and Cr both below 50: green, both above 200: magenta).
+ */
+static char lv_diag_key;
+
+static void
+lv_diag_note(id enc, id<MTLTexture> t, NSString *label)
+{
+	if (t == nil || (t.pixelFormat != MTLPixelFormatRG8Unorm && t.pixelFormat != MTLPixelFormatR16Uint) ||
+	    lv_bootarg("lv_mst", 0) <= 0) {
+		return;
+	}
+	NSMutableArray *a = objc_getAssociatedObject(enc, &lv_diag_key);
+	if (a == nil) {
+		a = [NSMutableArray array];
+		objc_setAssociatedObject(enc, &lv_diag_key, a, OBJC_ASSOCIATION_RETAIN);
+	}
+	[a addObject:@[ t, label ]];
+}
+
+static void
+lv_diag_check(id enc, const struct lvmtl_api *g)
+{
+	NSArray *a = objc_getAssociatedObject(enc, &lv_diag_key);
+	if (a.count == 0 || g->texture_download == NULL) {
+		return;
+	}
+	static int left = 120;
+	g->flush(1);
+	for (NSArray *e in a) {
+		id<MTLTexture> t = e[0];
+		lvmtl_res *r = [(id)t respondsToSelector:@selector(lv_gpuRes)] ? [(id)t lv_gpuRes] : NULL;
+		size_t w = t.width, h = t.height;
+		uint8_t *px = r != NULL ? malloc(w * h * 2) : NULL;
+		if (px == NULL || left <= 0) {
+			free(px);
+			continue;
+		}
+		left--;
+		g->texture_download(r, 0, 0, 0, 0, (unsigned)w, (unsigned)h, px, w * 2);
+		unsigned grn = 0, mag = 0, fx = 0, fy = 0;
+		unsigned long sb = 0, sr = 0;
+		for (size_t y = 0; y < h; y++) {
+			for (size_t x = 0; x < w; x++) {
+				unsigned cb = px[(y * w + x) * 2], cr = px[(y * w + x) * 2 + 1];
+				sb += cb;
+				sr += cr;
+				if ((cb < 50 && cr < 50) || (cb > 200 && cr > 200)) {
+					if (grn + mag == 0) {
+						fx = (unsigned)x;
+						fy = (unsigned)y;
+					}
+					grn += cb < 50;
+					mag += cb > 200;
+				}
+			}
+		}
+		fprintf(stderr, "LVMetal: diag %s %zux%zu: %u green %u magenta texels (first at %u,%u), mean %lu %lu\n",
+		    [e[1] UTF8String], w, h, grn, mag, fx, fy, sb / (w * h), sr / (w * h));
+		free(px);
+	}
+	objc_setAssociatedObject(enc, &lv_diag_key, nil, OBJC_ASSOCIATION_RETAIN);
+}
+
 - (void)lv_gpuWillWrite
 {
 	_gpuWritten = YES;
+	if (!_staged && _iosurface != NULL && lv_bootarg("lv_mst", 0) > 0) {
+		@synchronized ([LVTexture class]) {
+			if (lv_written_seen == nil) {
+				lv_written_seen = [NSMutableArray array];
+			}
+			if (![lv_written_seen containsObject:self]) {
+				[lv_written_seen addObject:self];
+			}
+		}
+	}
 	if (_staged) {
 		@synchronized ([LVTexture class]) {
 			if (lv_staged_written == nil) {
@@ -398,21 +672,45 @@ static NSMutableArray *lv_staged_written;
 
 + (void)lv_stagedBack
 {
-	NSArray *list = nil;
+	NSArray *list = nil, *seen = nil;
 	@synchronized ([LVTexture class]) {
 		list = lv_staged_written;
 		lv_staged_written = nil;
+		seen = lv_written_seen;
+		lv_written_seen = nil;
+	}
+	for (LVTexture *t in seen) {
+		if (IOSurfaceLock(t->_iosurface, kIOSurfaceLockReadOnly, NULL) == 0) {
+			lv_stage_note("written", t, [t lv_base], (unsigned)t->_rowBytes);
+			IOSurfaceUnlock(t->_iosurface, kIOSurfaceLockReadOnly, NULL);
+		}
 	}
 	const struct lvmtl_api *g = lv_gpu();
 	for (LVTexture *t in list) {
 		if (g == NULL || g->texture_download == NULL || IOSurfaceLock(t->_iosurface, 0, NULL) != 0) {
 			continue;
 		}
-		g->texture_download(t->_gpu, 0, 0, 0, 0, (unsigned)t->_width, (unsigned)t->_height, IOSurfaceGetBaseAddress(t->_iosurface),
-		    IOSurfaceGetBytesPerRow(t->_iosurface));
+		if (!t->_stagedYUV) {
+			g->texture_download(t->_gpu, 0, 0, 0, 0, (unsigned)t->_width, (unsigned)t->_height, [t lv_stagedBase],
+			    [t lv_stagedRowBytes]);
+			lv_stage_note("back", t, [t lv_stagedBase], [t lv_stagedRowBytes]);
+		}
 		IOSurfaceUnlock(t->_iosurface, 0, NULL);
 		t->_stagedSeed = IOSurfaceGetSeed(t->_iosurface);      /* (what it holds is the GPU copy) */
 	}
+}
+
+/* a staged texture's surface memory: its plane's in a surface of several planes */
+- (uint8_t *)lv_stagedBase
+{
+	return IOSurfaceGetPlaneCount(_iosurface) > 1 ? (uint8_t *)IOSurfaceGetBaseAddressOfPlane(_iosurface, _iosurfacePlane)
+	    : (uint8_t *)IOSurfaceGetBaseAddress(_iosurface);
+}
+
+- (unsigned)lv_stagedRowBytes
+{
+	return (unsigned)(IOSurfaceGetPlaneCount(_iosurface) > 1 ? IOSurfaceGetBytesPerRowOfPlane(_iosurface, _iosurfacePlane)
+	    : IOSurfaceGetBytesPerRow(_iosurface));
 }
 
 - (uint8_t *)lv_base
@@ -505,6 +803,30 @@ static NSMutableArray *lv_staged_written;
 {
 	(void)pixelFormat;
 	return self;
+}
+
+/*
+ * views with another type / level / slice range (MPS CNN filters view a 2D-array texture as 2D): no real
+ * sub-views yet - the texture itself (slice 0, level 0 are right; other slices would read slice 0)
+ */
+- (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)pixelFormat textureType:(MTLTextureType)type
+                                         levels:(NSRange)levels slices:(NSRange)slices
+{
+	static int told;
+	if ((slices.location != 0 || levels.location != 0) && told++ < 8) {
+		fprintf(stderr, "LVMetal: texture view type %lu -> %lu, levels %lu+%lu, slices %lu+%lu: the whole texture\n",
+		    (unsigned long)_textureType, (unsigned long)type, (unsigned long)levels.location, (unsigned long)levels.length,
+		    (unsigned long)slices.location, (unsigned long)slices.length);
+	}
+	(void)pixelFormat;
+	return self;
+}
+
+- (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)pixelFormat textureType:(MTLTextureType)type
+                                         levels:(NSRange)levels slices:(NSRange)slices swizzle:(MTLTextureSwizzleChannels)sw
+{
+	(void)sw;
+	return [self newTextureViewWithPixelFormat:pixelFormat textureType:type levels:levels slices:slices];
 }
 
 /* clear to a colour (a render pass with loadAction Clear) */
@@ -664,7 +986,41 @@ static NSMutableArray *lv_staged_written;
 			bd.rt[i].dst_a = (uint8_t)c.destinationAlphaBlendFactor;
 		}
 		_blend = g->blend_create(&bd);
-		fprintf(stderr, "LVMetal: pipeline %s: vs %p fs %p\n", _names.UTF8String, _shader[0], _shader[1]);
+		/* [[stage_in]]: the vertex function's inputs come from the descriptor's attributes; each layout's buffer is one
+		 * of the draw's vertex buffers (setVertexBuffer:offset:atIndex: of that index) */
+		MTLVertexDescriptor *vd = d.vertexDescriptor;
+		if (vd != nil && _shader[0] != NULL && g->velems_create != NULL) {
+			struct lvmtl_attr at[LVMTL_MAX_ATTR];
+			memset(at, 0, sizeof(at));
+			for (unsigned i = 0; i < LVMTL_MAX_ATTR; i++) {
+				MTLVertexAttributeDescriptor *a = vd.attributes[i];
+				NSUInteger bi = a.bufferIndex;
+				if (a == nil || a.format == MTLVertexFormatInvalid || bi >= 31) {
+					continue;
+				}
+				unsigned k = 0;
+				while (k < _nvb && _vbidx[k] != bi) {
+					k++;
+				}
+				if (k == _nvb) {
+					if (_nvb == LVMTL_MAX_VB) {
+						continue;
+					}
+					_vbidx[_nvb++] = (uint8_t)bi;
+				}
+				MTLVertexBufferLayoutDescriptor *l = vd.layouts[bi];
+				at[i].format = (uint8_t)a.format;
+				at[i].vb = (uint8_t)k;
+				at[i].offset = (uint32_t)a.offset;
+				at[i].stride = l.stepFunction == MTLVertexStepFunctionConstant ? 0 : (uint32_t)l.stride;
+				at[i].step = l.stepFunction == MTLVertexStepFunctionPerInstance ? (uint32_t)MAX(l.stepRate, 1u) : 0;
+				fprintf(stderr, "LVMetal: pipeline %s: attribute %u format %u offset %u buffer %lu stride %u step %u\n",
+				    _names.UTF8String, i, at[i].format, at[i].offset, (unsigned long)bi, at[i].stride, at[i].step);
+			}
+			_velems = g->velems_create(_shader[0], at, LVMTL_MAX_ATTR);
+		}
+		fprintf(stderr, "LVMetal: pipeline %s: vs %p fs %p, vertex elements %p (%u buffers)\n", _names.UTF8String,
+		    _shader[0], _shader[1], _velems, _nvb);
 	}
 	return self;
 }
@@ -684,6 +1040,9 @@ static NSMutableArray *lv_staged_written;
 	}
 	if (_blend != NULL) {
 		g->state_destroy(_blend, 1);
+	}
+	if (_velems != NULL) {
+		g->state_destroy(_velems, 3);
 	}
 }
 @end
@@ -754,6 +1113,53 @@ lv_default_depth(void)
 - (void)setVertexTexture:(id<MTLTexture>)t atIndex:(NSUInteger)i { if (i < 31) { _tex[0][i] = t; } }
 - (void)setFragmentSamplerState:(id<MTLSamplerState>)s atIndex:(NSUInteger)i { if (i < 16) { _samp[1][i] = s; } }
 - (void)setVertexSamplerState:(id<MTLSamplerState>)s atIndex:(NSUInteger)i { if (i < 16) { _samp[0][i] = s; } }
+/* the range setters (NRF binds its fragment textures with these: they went to forwardInvocation and were lost) */
+- (void)setVertexBuffers:(id<MTLBuffer> const *)b offsets:(const NSUInteger *)o withRange:(NSRange)r
+{
+	for (NSUInteger k = 0; k < r.length; k++) {
+		[self setVertexBuffer:b[k] offset:o != NULL ? o[k] : 0 atIndex:r.location + k];
+	}
+}
+- (void)setFragmentBuffers:(id<MTLBuffer> const *)b offsets:(const NSUInteger *)o withRange:(NSRange)r
+{
+	for (NSUInteger k = 0; k < r.length; k++) {
+		[self setFragmentBuffer:b[k] offset:o != NULL ? o[k] : 0 atIndex:r.location + k];
+	}
+}
+- (void)setVertexTextures:(id<MTLTexture> const *)t withRange:(NSRange)r
+{
+	for (NSUInteger k = 0; k < r.length; k++) {
+		[self setVertexTexture:t[k] atIndex:r.location + k];
+	}
+}
+- (void)setFragmentTextures:(id<MTLTexture> const *)t withRange:(NSRange)r
+{
+	for (NSUInteger k = 0; k < r.length; k++) {
+		[self setFragmentTexture:t[k] atIndex:r.location + k];
+	}
+}
+- (void)setVertexSamplerStates:(id<MTLSamplerState> const *)st withRange:(NSRange)r
+{
+	for (NSUInteger k = 0; k < r.length; k++) {
+		[self setVertexSamplerState:st[k] atIndex:r.location + k];
+	}
+}
+- (void)setFragmentSamplerStates:(id<MTLSamplerState> const *)st withRange:(NSRange)r
+{
+	for (NSUInteger k = 0; k < r.length; k++) {
+		[self setFragmentSamplerState:st[k] atIndex:r.location + k];
+	}
+}
+- (void)setVertexSamplerState:(id<MTLSamplerState>)st lodMinClamp:(float)a lodMaxClamp:(float)b atIndex:(NSUInteger)i
+{
+	(void)a; (void)b;
+	[self setVertexSamplerState:st atIndex:i];
+}
+- (void)setFragmentSamplerState:(id<MTLSamplerState>)st lodMinClamp:(float)a lodMaxClamp:(float)b atIndex:(NSUInteger)i
+{
+	(void)a; (void)b;
+	[self setFragmentSamplerState:st atIndex:i];
+}
 - (void)setDepthStencilState:(id<MTLDepthStencilState>)s
 {
 	_depth = [(id)s isKindOfClass:[LVDepthState class]] ? (LVDepthState *)s : nil;
@@ -777,6 +1183,12 @@ lv_default_depth(void)
             index:(id<MTLBuffer>)ib indexType:(MTLIndexType)it indexOffset:(NSUInteger)io
 {
 	self.draws++;
+	if (_pipe != nil && ![_pipe lv_drawable] && !_pipe->_toldNoShaders) {
+		/* what a process really draws with among the pipelines it makes: the functions to add to the cache */
+		_pipe->_toldNoShaders = YES;
+		fprintf(stderr, "LVMetal: draw with pipeline %s: not drawn, its functions are not in the cache\n",
+		    _pipe->_names.UTF8String);
+	}
 	if (_pipe == nil || ![_pipe lv_drawable] || count == 0 || n == 0) {
 		return;
 	}
@@ -875,6 +1287,19 @@ lv_default_depth(void)
 			}
 		}
 	}
+	if (_pipe->_velems != NULL) {
+		d.velems = _pipe->_velems;
+		for (unsigned k = 0; k < _pipe->_nvb; k++) {
+			unsigned m = _pipe->_vbidx[k];
+			id b = _buf[0][m];
+			lvmtl_res *r = [b respondsToSelector:@selector(lv_gpuRes)] ? [b lv_gpuRes] : NULL;
+			if (r != NULL) {
+				d.vb[k] = r;
+				d.vb_offset[k] = (uint32_t)_off[0][m];
+				[_keep addObject:b];
+			}
+		}
+	}
 	[_keep addObject:_pipe];
 	d.blend = _pipe->_blend;
 	d.depth = _depth != nil && _depth->_cso != NULL ? _depth->_cso : lv_default_depth();
@@ -918,6 +1343,41 @@ lv_default_depth(void)
 	if (drawlog < 0) {
 		drawlog = lv_bootarg("lv_metal_drawlog", 0);
 	}
+	/* lv_mst: draws into big targets (the still), with what the fragment function gets */
+	static int mst = -1;
+	if (mst < 0) {
+		mst = lv_bootarg("lv_mst", 0);
+	}
+	if (mst > 0 && ([_pipe->_names containsString:@"Denoise"] || [_pipe->_names containsString:@"Remix"])) {
+		for (NSUInteger i = 0; i < LVMTL_MAX_COLOR; i++) {
+			lv_diag_note(self, self.pass.colorAttachments[i].texture, [NSString stringWithFormat:@"%@ RT%lu",
+			    _pipe->_names, (unsigned long)i]);
+		}
+	}
+	if (mst > 0 && rt.width >= 1000) {
+		char line[900];
+		int len = snprintf(line, sizeof(line), "LVMetal: still draw %s -> %lux%lu fmt %lu IOSurface %u | fs:",
+		    _pipe->_names.UTF8String, (unsigned long)rt.width, (unsigned long)rt.height, (unsigned long)rt.pixelFormat,
+		    rt.iosurface != NULL ? IOSurfaceGetID(rt.iosurface) : 0);
+		for (unsigned k = 0; k < 31 && len < (int)sizeof(line) - 60; k++) {
+			id<MTLTexture> tk = _tex[1][k];
+			if (tk != nil) {
+				len += snprintf(line + len, sizeof(line) - (size_t)len, " %u:%lux%lu/%lu/%u", k, (unsigned long)tk.width,
+				    (unsigned long)tk.height, (unsigned long)tk.pixelFormat, tk.iosurface != NULL ? IOSurfaceGetID(tk.iosurface) : 0);
+			}
+		}
+		fprintf(stderr, "%s\n", line);
+		/* the geometry: primitive, counts, index size, the first vertex buffer's first 6 float4s */
+		len = snprintf(line, sizeof(line), "LVMetal: still draw   prim %u start %u count %u inst %u idx %u vb %u:", d.prim, d.start,
+		    d.count, d.instances, d.index_size, _pipe->_nvb);
+		id vb0 = _pipe->_nvb > 0 ? _buf[0][_pipe->_vbidx[0]] : nil;
+		const float *vf = [vb0 respondsToSelector:@selector(contents)] ? (const float *)((const uint8_t *)[vb0 contents] +
+		    _off[0][_pipe->_vbidx[0]]) : NULL;
+		for (unsigned k = 0; vf != NULL && k < 24 && len < (int)sizeof(line) - 20; k++) {
+			len += snprintf(line + len, sizeof(line) - (size_t)len, "%s%.2f", k % 4 == 0 ? " | " : " ", vf[k]);
+		}
+		fprintf(stderr, "%s\n", line);
+	}
 	if (logged < drawlog) {
 		logged++;
 		MTLRenderPassColorAttachmentDescriptor *c0 = self.pass.colorAttachments[0];
@@ -954,6 +1414,56 @@ lv_default_depth(void)
 
 @implementation LVBlitEncoder
 - (void)endEncoding { }
+/*
+ * Texture copies (NRF's still pipeline uses copyFromTexture:sourceSlice:...; it went to forwardInvocation and nothing
+ * was copied). They run on the GPU when the command buffer is committed, in order with its passes and kernels.
+ */
+- (void)copyFromTexture:(id<MTLTexture>)src sourceSlice:(NSUInteger)ss sourceLevel:(NSUInteger)sl sourceOrigin:(MTLOrigin)so
+             sourceSize:(MTLSize)size toTexture:(id<MTLTexture>)dst destinationSlice:(NSUInteger)ds
+       destinationLevel:(NSUInteger)dl destinationOrigin:(MTLOrigin)dor
+{
+	if (src == nil || dst == nil) {
+		return;
+	}
+	_ops = _ops ?: [NSMutableArray array];
+	[_ops addObject:^(const struct lvmtl_api *g) {
+		lvmtl_res *sr = [(id)src respondsToSelector:@selector(lv_gpuRes)] ? [(id)src lv_gpuRes] : NULL;
+		lvmtl_res *dr = [(id)dst respondsToSelector:@selector(lv_gpuRes)] ? [(id)dst lv_gpuRes] : NULL;
+		static int said;
+		if (sr == NULL || dr == NULL || g->texture_copy_box == NULL) {
+			if (said++ < 8) {
+				fprintf(stderr, "LVMetal: blit texture copy %lux%lu: no GPU texture (src %p dst %p)\n", (unsigned long)size.width,
+				    (unsigned long)size.height, (void *)sr, (void *)dr);
+			}
+			return;
+		}
+		if ([(id)dst isKindOfClass:[LVTexture class]]) {
+			[(LVTexture *)dst lv_gpuWillWrite];
+		}
+		for (NSUInteger z = 0; z < MAX(size.depth, 1u); z++) {
+			g->texture_copy_box(dr, (unsigned)dl, (unsigned)(ds + dor.z + z), (unsigned)dor.x, (unsigned)dor.y, sr, (unsigned)sl,
+			    (unsigned)(ss + so.z + z), (unsigned)so.x, (unsigned)so.y, (unsigned)size.width, (unsigned)size.height);
+		}
+	}];
+}
+- (void)copyFromTexture:(id<MTLTexture>)src sourceSlice:(NSUInteger)ss sourceLevel:(NSUInteger)sl toTexture:(id<MTLTexture>)dst
+       destinationSlice:(NSUInteger)ds destinationLevel:(NSUInteger)dl sliceCount:(NSUInteger)sc levelCount:(NSUInteger)lc
+{
+	for (NSUInteger l = 0; l < lc; l++) {
+		for (NSUInteger s = 0; s < sc; s++) {
+			MTLSize size = MTLSizeMake(MAX(src.width >> (sl + l), 1u), MAX(src.height >> (sl + l), 1u), 1);
+			[self copyFromTexture:src sourceSlice:ss + s sourceLevel:sl + l sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:size
+			    toTexture:dst destinationSlice:ds + s destinationLevel:dl + l destinationOrigin:MTLOriginMake(0, 0, 0)];
+		}
+	}
+}
+- (void)copyFromTexture:(id<MTLTexture>)src toTexture:(id<MTLTexture>)dst
+{
+	NSUInteger slices = src.textureType == MTLTextureType3D ? 1 : MAX(src.arrayLength, 1u) *
+	    (src.textureType == MTLTextureTypeCube || src.textureType == MTLTextureTypeCubeArray ? 6 : 1);
+	[self copyFromTexture:src sourceSlice:0 sourceLevel:0 toTexture:dst destinationSlice:0 destinationLevel:0 sliceCount:slices
+	    levelCount:MIN(src.mipmapLevelCount, dst.mipmapLevelCount)];
+}
 - (void)copyFromBuffer:(id<MTLBuffer>)src sourceOffset:(NSUInteger)so toBuffer:(id<MTLBuffer>)dst
      destinationOffset:(NSUInteger)d size:(NSUInteger)n
 {
@@ -1036,6 +1546,9 @@ lv_default_depth(void)
 }
 - (NSUInteger)maxTotalThreadsPerThreadgroup { return (NSUInteger)lv_bootarg("lv_metal_maxthreads", 128); }   /* (512 hung the GPU, run prdl) */
 - (NSUInteger)threadExecutionWidth { return 32; }
+/* a kernel's imageblock (NRF's pyramid): each thread stores its own elements straight to the texture (the cache's
+ * lowering), so no block memory is used; the answer is the size Metal would use, 8 bytes an element being the kernel's */
+- (NSUInteger)imageblockMemoryLengthForDimensions:(MTLSize)d { return d.width * d.height * 8; }
 - (NSUInteger)staticThreadgroupMemoryLength { return 0; }
 - (BOOL)supportIndirectCommandBuffers { return NO; }
 - (void)dealloc
@@ -1050,6 +1563,69 @@ lv_default_depth(void)
 @end
 
 /* ---- the compute encoder: state; dispatches recorded for commit (stage 3) ---- */
+/*
+ * lv_mtt=NAME: from the first time a kernel whose name starts with NAME gets a texture, the next 150
+ * pipeline changes, texture bindings (with the caller of a nil) and dispatches of any kernel (what a caller binds)
+ */
+static int lv_tt_left = -1;
+static bool
+lv_tt_on(LVComputePipeline *p)
+{
+	static char want[32];
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		size_t n = 0;
+		char *args = NULL;
+		if (sysctlbyname("kern.bootargs", NULL, &n, NULL, 0) == 0 && n != 0 && (args = calloc(1, n + 1)) != NULL &&
+		    sysctlbyname("kern.bootargs", args, &n, NULL, 0) == 0) {
+			const char *k = strstr(args, "lv_mtt=");
+			if (k != NULL) {
+				sscanf(k + 7, "%31[^ ]", want);
+			}
+		}
+		free(args);
+	});
+	if (want[0] == 0) {
+		return false;
+	}
+	if (lv_tt_left < 0 && p != nil && strncmp(p->_name.UTF8String, want, strlen(want)) == 0) {
+		lv_tt_left = 150;
+	}
+	if (lv_tt_left > 0) {
+		lv_tt_left--;
+		return true;
+	}
+	return false;
+}
+static void
+lv_tt_texture(LVComputePipeline *p, id<MTLTexture> t, NSUInteger i)
+{
+	char line[700];
+	int len = snprintf(line, sizeof(line), "LVMetal: trace %s: texture %lu = ", p != nil ? p->_name.UTF8String : "-",
+	    (unsigned long)i);
+	if (t == nil) {
+		void *bt[10];
+		int nb = backtrace(bt, 10);
+		len += snprintf(line + len, sizeof(line) - (size_t)len, "nil");
+		for (int k = 2; k < nb && len < (int)sizeof(line) - 80; k++) {
+			Dl_info di;
+			if (dladdr(bt[k], &di) != 0 && di.dli_sname != NULL) {
+				len += snprintf(line + len, sizeof(line) - (size_t)len, " < %.50s+%#lx", di.dli_sname,
+				    (unsigned long)((uintptr_t)bt[k] - (uintptr_t)di.dli_saddr));
+			} else {
+				len += snprintf(line + len, sizeof(line) - (size_t)len, " < %p", bt[k]);
+			}
+		}
+	} else {
+		IOSurfaceRef sf = [(id)t respondsToSelector:@selector(iosurface)] ? t.iosurface : NULL;
+		snprintf(line + len, sizeof(line) - (size_t)len, "%s %p %lux%lu fmt %lu usage %lu, IOSurface %u plane %lu",
+		    object_getClassName(t), (__bridge void *)t, (unsigned long)t.width, (unsigned long)t.height,
+		    (unsigned long)t.pixelFormat, (unsigned long)t.usage, sf != NULL ? IOSurfaceGetID(sf) : 0,
+		    sf != NULL ? (unsigned long)t.iosurfacePlane : 0ul);
+	}
+	fprintf(stderr, "%s\n", line);
+}
+
 @implementation LVComputeEncoder
 - (instancetype)initWithDevice:(id<MTLDevice>)device
 {
@@ -1063,6 +1639,10 @@ lv_default_depth(void)
 - (void)setComputePipelineState:(id<MTLComputePipelineState>)s
 {
 	_pipe = [(id)s isKindOfClass:[LVComputePipeline class]] ? (LVComputePipeline *)s : nil;
+	if (lv_tt_on(_pipe)) {
+		fprintf(stderr, "LVMetal: trace encoder %p: pipeline %s\n", (__bridge void *)self,
+		    _pipe != nil ? _pipe->_name.UTF8String : object_getClassName(s));
+	}
 }
 - (void)setBuffer:(id<MTLBuffer>)b offset:(NSUInteger)o atIndex:(NSUInteger)i { if (i < 31) { _buf[i] = b; _off[i] = o; } }
 - (void)setBufferOffset:(NSUInteger)o atIndex:(NSUInteger)i { if (i < 31) { _off[i] = o; } }
@@ -1080,17 +1660,47 @@ lv_default_depth(void)
 		_off[i] = 0;
 	}
 }
-- (void)setTexture:(id<MTLTexture>)t atIndex:(NSUInteger)i { if (i < 31) { _tex[i] = t; } }
+- (void)setTexture:(id<MTLTexture>)t atIndex:(NSUInteger)i
+{
+	if (i < 31) {
+		_tex[i] = t;
+	}
+	if (lv_tt_on(_pipe)) {
+		lv_tt_texture(_pipe, t, i);
+	}
+}
+- (void)setTextures:(id<MTLTexture> const[])t withRange:(NSRange)r
+{
+	for (NSUInteger k = 0; k < r.length; k++) {
+		[self setTexture:t[k] atIndex:r.location + k];
+	}
+}
 - (void)setSamplerState:(id<MTLSamplerState>)s atIndex:(NSUInteger)i { if (i < 16) { _samp[i] = s; } }
+- (void)setSamplerStates:(id<MTLSamplerState> const *)st withRange:(NSRange)r
+{
+	for (NSUInteger k = 0; k < r.length; k++) {
+		[self setSamplerState:st[k] atIndex:r.location + k];
+	}
+}
+- (void)setSamplerState:(id<MTLSamplerState>)st lodMinClamp:(float)a lodMaxClamp:(float)b atIndex:(NSUInteger)i
+{
+	(void)a; (void)b;
+	[self setSamplerState:st atIndex:i];
+}
 - (void)setThreadgroupMemoryLength:(NSUInteger)l atIndex:(NSUInteger)i { (void)l; (void)i; }
 - (void)pushDebugGroup:(NSString *)s { (void)s; }
 - (void)popDebugGroup { }
 - (void)memoryBarrierWithScope:(MTLBarrierScope)s { (void)s; }
 - (MTLDispatchType)dispatchType { return MTLDispatchTypeSerial; }
+- (void)setImageblockWidth:(NSUInteger)w height:(NSUInteger)h { (void)w; (void)h; }   /* (see imageblockMemoryLength...) */
 
 - (void)lv_record:(MTLSize)groups block:(MTLSize)block
 {
 	self.dispatches++;
+	if (_pipe != nil && _pipe->_rec == NULL && !_pipe->_toldNoKernel) {
+		_pipe->_toldNoKernel = YES;
+		fprintf(stderr, "LVMetal: dispatch of kernel %s: not run, it is not in the cache\n", _pipe->_name.UTF8String);
+	}
 	if (_pipe == nil || _pipe->_rec == NULL || lv_gpu() == NULL) {
 		return;
 	}
@@ -1184,6 +1794,21 @@ lv_default_depth(void)
 			if (said++ < 8) {
 				fprintf(stderr, "LVMetal: %s: %s %u not bound, dispatch skipped\n", _pipe->_name.UTF8String,
 				    i < d.cs.ntex ? "texture" : "image", i < d.cs.ntex ? i : i - d.cs.ntex);
+				/* the function constants it was made with (SpecId = value), then what the encoder has at the kernel's
+				 * texture indices and where the slot map puts them */
+				const struct lvmtl_spec *sp = _pipe->_specs.bytes;
+				for (NSUInteger k = 0; k < _pipe->_specs.length / sizeof(*sp); k++) {
+					fprintf(stderr, "LVMetal:   constant SpecId %u = %#llx\n", sp[k].id, (unsigned long long)sp[k].bits);
+				}
+				for (unsigned k = 0; k < rec->ntex && k < 64; k++) {
+					int mk = lv_tex_index(rec, k, _pipe->_specs);
+					unsigned sl = rec->tex[k].slot;
+					unsigned to = map[(sl & 0x80 ? 256 : 0) + (sl & 0x7f)];
+					id tk = mk >= 0 && mk < 31 ? _tex[mk] : nil;
+					fprintf(stderr, "LVMetal:   texture index %d: slot %#x -> %#x, bound %s %p, GPU %p\n", mk, sl, to,
+					    tk != nil ? object_getClassName(tk) : "nil", (__bridge void *)tk,
+					    [tk respondsToSelector:@selector(lv_gpuRes)] ? (void *)[tk lv_gpuRes] : NULL);
+				}
 			}
 			return;
 		}
@@ -1199,13 +1824,37 @@ lv_default_depth(void)
 }
 - (void)dispatchThreadgroups:(MTLSize)g threadsPerThreadgroup:(MTLSize)t
 {
+	if (lv_tt_left > 0 && lv_tt_on(_pipe)) {
+		fprintf(stderr, "LVMetal: trace %s: dispatch %lux%lu groups of %lux%lu\n", _pipe != nil ? _pipe->_name.UTF8String : "-",
+		    (unsigned long)g.width, (unsigned long)g.height, (unsigned long)t.width, (unsigned long)t.height);
+		for (unsigned k = 0; k < 4; k++) {
+			id b = _buf[k];
+			const uint8_t *c = [b respondsToSelector:@selector(contents)] ? (const uint8_t *)[b contents] : NULL;
+			if (c != NULL) {
+				c += _off[k];
+				fprintf(stderr, "LVMetal: trace   buffer %u (%s, offset %lu): %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x\n",
+				    k, object_getClassName(b), (unsigned long)_off[k], c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9],
+				    c[10], c[11], c[12], c[13], c[14], c[15]);
+			}
+		}
+	}
+	if (_pipe != nil && [_pipe->_name hasPrefix:@"pyramid"]) {
+		lv_diag_note(self, _tex[4], @"pyramid_downsample tex 4");
+	}
 	[self lv_record:g block:t];
 }
 - (void)dispatchThreads:(MTLSize)n threadsPerThreadgroup:(MTLSize)t
 {
 	/* (non-uniform: whole threadgroups, the kernel's own bounds checks keep the extra threads out) */
+	if (lv_tt_left > 0 && lv_tt_on(_pipe)) {
+		fprintf(stderr, "LVMetal: trace %s: dispatch threads %lux%lu in %lux%lu\n", _pipe != nil ? _pipe->_name.UTF8String : "-",
+		    (unsigned long)n.width, (unsigned long)n.height, (unsigned long)t.width, (unsigned long)t.height);
+	}
 	MTLSize g = MTLSizeMake((n.width + t.width - 1) / MAX(t.width, 1u), (n.height + t.height - 1) / MAX(t.height, 1u),
 	    (n.depth + t.depth - 1) / MAX(t.depth, 1u));
+	if (_pipe != nil && [_pipe->_name hasPrefix:@"pyramid"]) {
+		lv_diag_note(self, _tex[4], @"pyramid_downsample tex 4");
+	}
 	[self lv_record:g block:t];
 }
 @end
@@ -1242,7 +1891,9 @@ lv_default_depth(void)
 
 - (id<MTLBlitCommandEncoder>)blitCommandEncoder
 {
-	return [[LVBlitEncoder alloc] initWithDevice:self.device];
+	LVBlitEncoder *e = [[LVBlitEncoder alloc] initWithDevice:self.device];
+	[_passes addObject:e];           /* (its texture copies run in order with the passes) */
+	return e;
 }
 
 - (id<MTLComputeCommandEncoder>)computeCommandEncoder
@@ -1308,7 +1959,8 @@ lv_default_depth(void)
 		}
 		p.color[i] = r;
 		if ([t isKindOfClass:[LVTexture class]]) {
-			((LVTexture *)t)->_gpuWritten = YES;
+			/* (a staged target - a plane of a camera surface - goes back to its surface after the commit) */
+			[(LVTexture *)t lv_gpuWillWrite];
 		}
 		p.level[i] = (unsigned)a.level;
 		p.slice[i] = (unsigned)(a.slice + a.depthPlane);
@@ -1359,7 +2011,7 @@ lv_default_depth(void)
 			g->texture_copy(rr, (unsigned)a.resolveLevel, (unsigned)(a.resolveSlice + a.resolveDepthPlane), p.color[i],
 			    p.level[i], p.slice[i]);
 			if ([rt isKindOfClass:[LVTexture class]]) {
-				((LVTexture *)rt)->_gpuWritten = YES;
+				[(LVTexture *)rt lv_gpuWillWrite];
 			}
 		}
 	}
@@ -1460,10 +2112,38 @@ lv_thumb(id enc, unsigned commit)
 	CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
 	BOOL whole = YES;
 	NSUInteger kernels = 0;
+	NSMutableArray<LVBuffer *> *surfaceBuffers = nil;
 	for (id enc in _passes) {
 		if ([enc isKindOfClass:[LVComputeEncoder class]]) {
 			LVComputeEncoder *ce = enc;
 			kernels += ce.dispatches;
+			/*
+			 * Buffers on IOSurfaces (newBufferWithIOSurface:; the stabiliser's kernel that repeats a picture's last
+			 * rows into its padding): the GPU has a copy. It is filled from the surface before the encoder's
+			 * kernels - after what this command buffer drew so far has reached the surfaces - and goes back after
+			 * the command buffer's work.
+			 */
+			NSMutableArray<LVBuffer *> *mine = nil;
+			for (id o in ce->_keep) {
+				if ([o isKindOfClass:[LVBuffer class]] && ((LVBuffer *)o)->_surface != NULL && ![mine containsObject:o]) {
+					mine = mine ?: [NSMutableArray array];
+					[mine addObject:o];
+				}
+			}
+			if (mine != nil && g != NULL) {
+				g->flush(1);
+				[LVTexture lv_stagedBack];
+				for (LVBuffer *b in surfaceBuffers) {
+					[b lv_surfaceOut];
+				}
+				surfaceBuffers = surfaceBuffers ?: [NSMutableArray array];
+				for (LVBuffer *b in mine) {
+					[b lv_surfaceIn];
+					if (![surfaceBuffers containsObject:b]) {
+						[surfaceBuffers addObject:b];
+					}
+				}
+			}
 			/*
 			 * Kernels run on the GPU (default since 2026-12-10: without them VideoToolbox's scaling of the app
 			 * snapshots writes nothing and the switcher's cards are black). Boot-arg lv_metal_compute=0: none, as
@@ -1481,6 +2161,15 @@ lv_thumb(id enc, unsigned commit)
 						g->dispatch(r.bytes);
 					}
 				}
+				lv_diag_check(ce, g);
+			}
+			continue;
+		}
+		if ([enc isKindOfClass:[LVBlitEncoder class]]) {
+			if (g != NULL) {
+				for (void (^op)(const struct lvmtl_api *) in ((LVBlitEncoder *)enc)->_ops) {
+					op(g);
+				}
 			}
 			continue;
 		}
@@ -1489,6 +2178,7 @@ lv_thumb(id enc, unsigned commit)
 		gpuDraws += e.gpuDraws;
 		if (g != NULL) {
 			whole &= [self lv_runPass:e gpu:g];
+			lv_diag_check(e, g);
 			continue;
 		}
 		for (NSUInteger i = 0; i < 8; i++) {
@@ -1501,6 +2191,9 @@ lv_thumb(id enc, unsigned commit)
 	if (g != NULL) {
 		g->flush(1);
 		[LVTexture lv_stagedBack];
+		for (LVBuffer *b in surfaceBuffers) {
+			[b lv_surfaceOut];
+		}
 	}
 	extern volatile unsigned lv_commits;
 	lv_commits++;
@@ -1528,10 +2221,79 @@ lv_thumb(id enc, unsigned commit)
 }
 @end
 
+/* ---- MTLHeap ---- */
+NSUInteger
+lv_texture_bytes(MTLTextureDescriptor *d)
+{
+	NSUInteger bpp = lv_bpp(d.pixelFormat);
+	NSUInteger n = (d.width ? d.width : 1) * (d.height ? d.height : 1) * (d.depth ? d.depth : 1) *
+	    (d.arrayLength ? d.arrayLength : 1) * (bpp ? bpp : 8);
+	if (d.textureType == MTLTextureTypeCube || d.textureType == MTLTextureTypeCubeArray) {
+		n *= 6;
+	}
+	if (d.mipmapLevelCount > 1) {
+		n += n / 3;
+	}
+	return (n + 0xffff) & ~(NSUInteger)0xffff;
+}
+
+@implementation LVHeap
+- (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLHeapDescriptor *)d
+{
+	if ((self = [super initWithDevice:device])) {
+		_size = d.size;
+		_options = d.resourceOptions;
+		_type = d.type;
+	}
+	return self;
+}
+- (MTLStorageMode)storageMode { return (MTLStorageMode)((_options & MTLResourceStorageModeMask) >> MTLResourceStorageModeShift); }
+- (MTLCPUCacheMode)cpuCacheMode { return (MTLCPUCacheMode)(_options & MTLResourceCPUCacheModeMask); }
+- (MTLHazardTrackingMode)hazardTrackingMode
+{
+	return (MTLHazardTrackingMode)((_options & MTLResourceHazardTrackingModeMask) >> MTLResourceHazardTrackingModeShift);
+}
+- (MTLResourceOptions)resourceOptions { return _options; }
+- (MTLHeapType)type { return _type; }
+- (NSUInteger)size { return _size; }
+- (NSUInteger)usedSize { return _used; }
+- (NSUInteger)currentAllocatedSize { return _size; }
+- (NSUInteger)maxAvailableSizeWithAlignment:(NSUInteger)a { (void)a; return _used < _size ? _size - _used : 0; }
+- (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)s { (void)s; return MTLPurgeableStateNonVolatile; }
+- (id<MTLBuffer>)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options
+{
+	_used += (length + 0xffff) & ~(NSUInteger)0xffff;
+	return [self.device newBufferWithLength:length options:options];
+}
+- (id<MTLBuffer>)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options offset:(NSUInteger)o
+{
+	(void)o;
+	return [self newBufferWithLength:length options:options];
+}
+- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d
+{
+	_used += lv_texture_bytes(d);
+	return [self.device newTextureWithDescriptor:d];
+}
+- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)o
+{
+	(void)o;
+	return [self newTextureWithDescriptor:d];
+}
+@end
+
 /* ---- MTLCommandQueue ---- */
 @implementation LVCommandQueue
 - (id<MTLCommandBuffer>)commandBuffer { return [[LVCommandBuffer alloc] initWithQueue:self]; }
 - (id<MTLCommandBuffer>)commandBufferWithUnretainedReferences { return [self commandBuffer]; }
 - (id<MTLCommandBuffer>)commandBufferWithDescriptor:(MTLCommandBufferDescriptor *)d { (void)d; return [self commandBuffer]; }
 - (void)insertDebugCaptureBoundary { }
+/* queue priorities (SPI; the capture pipeline's CMMTLCommandQueue forwards them): one GPU queue here, kept only */
+- (void)setGPUPriority:(NSUInteger)p { _gpuPriority = p; }
+- (NSUInteger)getGPUPriority { return _gpuPriority; }
+- (void)setBackgroundGPUPriority:(NSUInteger)p { _bgPriority = p; }
+- (NSUInteger)getBackgroundGPUPriority { return _bgPriority; }
+- (BOOL)setBackgroundGPUPriority:(NSUInteger)p offset:(uint16_t)o { (void)o; _bgPriority = p; return YES; }
+- (void)setCompletionQueue:(dispatch_queue_t)q { (void)q; }
+- (void)setSubmissionQueue:(dispatch_queue_t)q { (void)q; }
 @end

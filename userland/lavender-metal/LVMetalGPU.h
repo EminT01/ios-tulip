@@ -39,6 +39,9 @@ struct lvmtl_api {
 	void (*dispatch)(const struct lvmtl_dispatch *);
 	void (*texture_download)(lvmtl_res *, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, void *, size_t);
 	void (*texture_copy)(lvmtl_res *, unsigned, unsigned, lvmtl_res *, unsigned, unsigned);
+	void (*texture_copy_box)(lvmtl_res *, unsigned, unsigned, unsigned, unsigned, lvmtl_res *, unsigned, unsigned, unsigned,
+	    unsigned, unsigned, unsigned);
+	void *(*velems_create)(void *, const struct lvmtl_attr *, unsigned);
 };
 
 /* NULL: CPU-only (no libOSMesa entry points, no GPU in this process, or boot-arg lv_metal_gpu=0) */
@@ -57,6 +60,10 @@ NSData *lv_function_specs(id<MTLFunction> f);
 void lv_metal_hooks(void);
 /* the constants of functions specialized by the compiler service (see LVMetalGPU.m) */
 void lv_spec_hooks(void);
+/* a metallib handed to the device: the AIR reflection of its visible ([[stitchable]]) functions is kept (any thread) */
+void lv_library_note(const void *bytes, size_t size);
+/* -arguments / -returnType of visible functions from that reflection (Metal asks the compiler service, we have none) */
+void lv_stitch_hooks(void);
 /* uncaught ObjC exceptions: reason and the whole stack to stderr (allowed processes only) */
 void lv_exception_handler(void);
 int lv_bootarg(const char *name, int def);
@@ -64,3 +71,6 @@ int lv_bootarg(const char *name, int def);
 @protocol LVGPUResource
 - (lvmtl_res *)lv_gpuRes;     /* uploads pending CPU writes (textures) */
 @end
+
+/* a forwarded call nobody implements: its return value zeroed, whatever its type (void: nothing), the selector logged */
+void lv_forward_zero(id obj, NSInvocation *inv);

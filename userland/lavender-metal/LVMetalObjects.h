@@ -22,11 +22,18 @@ NSUInteger lv_bpp(MTLPixelFormat f);
 	void *_mem;
 	BOOL _freeWhenDone;
 	lvmtl_res *_gpu;                /* stage 3: the memory is a gallium buffer's (persistent map) */
+	/* newBufferWithIOSurface: the contents are the surface's memory; the GPU works on a copy (_mem), kept in step
+	 * by the command buffer that uses it (lv_surfaceIn before its kernels, lv_surfaceOut after them) */
+	IOSurfaceRef _surface;
+	uint32_t _surfaceSeed;
 }
 @property (nonatomic, readonly) NSUInteger length;
 @property (nonatomic, readonly) MTLResourceOptions resourceOptions;
 - (instancetype)initWithDevice:(id<MTLDevice>)device length:(NSUInteger)length options:(MTLResourceOptions)options
                          bytes:(const void *)bytes;
+- (instancetype)initWithDevice:(id<MTLDevice>)device iosurface:(IOSurfaceRef)surface;
+- (void)lv_surfaceIn;
+- (void)lv_surfaceOut;
 @end
 
 @interface LVTexture : LVObject <MTLTexture, LVGPUResource> {
@@ -39,6 +46,8 @@ NSUInteger lv_bpp(MTLPixelFormat f);
 	BOOL _gpuWritten;               /* the GPU drew into it (render target, image): getBytes reads the GPU's copy */
 	BOOL _staged;                   /* an IOSurface the GPU cannot take as it is: a GPU copy, kept in step (lv_gpuRes) */
 	uint32_t _stagedSeed;
+	BOOL _stagedYUV;                /* a whole 4:2:0 two-plane surface (pixel format 540): a Y Cb Cr 1 RGBA8 copy */
+	id _memOwner;                   /* a texture on a buffer's memory (newTextureWithDescriptor:offset:bytesPerRow:): the buffer */
 }
 @property (nonatomic, readonly) MTLTextureType textureType;
 @property (nonatomic, readonly) MTLPixelFormat pixelFormat;
@@ -47,6 +56,8 @@ NSUInteger lv_bpp(MTLPixelFormat f);
 @property (nonatomic, readonly) MTLStorageMode storageMode;
 - (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLTextureDescriptor *)d iosurface:(IOSurfaceRef)surface
                          plane:(NSUInteger)plane;
+- (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLTextureDescriptor *)d memory:(uint8_t *)mem
+                   bytesPerRow:(NSUInteger)bpr owner:(id)owner;
 - (void)lv_clear:(MTLClearColor)c;
 - (void)lv_gpuWillWrite;        /* the command buffer being made writes it (a staged copy goes back after the commit) */
 + (void)lv_stagedBack;          /* after the commit's flush: staged copies the GPU wrote back into their surfaces */
@@ -76,6 +87,11 @@ NSUInteger lv_bpp(MTLPixelFormat f);
 	void *_shader[2], *_blend, *_emb[2][32];
 	NSData *_map[2], *_fspecs[2];    /* the shaders' slot maps (lv_shader_map) and function constants */
 	NSString *_names;
+	/* [[stage_in]]: the vertex descriptor as gallium vertex elements, and the Metal buffer indices they read */
+	void *_velems;
+	uint8_t _vbidx[LVMTL_MAX_VB];
+	unsigned _nvb;
+	BOOL _toldNoShaders;             /* (one line when something draws with it and its functions are not cached) */
 }
 - (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLRenderPipelineDescriptor *)d;
 - (BOOL)lv_drawable;                     /* both shaders there */
@@ -104,7 +120,10 @@ NSUInteger lv_bpp(MTLPixelFormat f);
 @property (nonatomic) BOOL ended;
 @end
 
-@interface LVBlitEncoder : LVObject <MTLBlitCommandEncoder>
+@interface LVBlitEncoder : LVObject <MTLBlitCommandEncoder> {
+@public
+	NSMutableArray *_ops;           /* texture copies, run by commit in order with the other encoders' work */
+}
 @end
 
 /* stage 3: a kernel; its gallium shader per threadgroup size (Iridium: SpecIds 0-2) */
@@ -115,6 +134,7 @@ NSUInteger lv_bpp(MTLPixelFormat f);
 	void *_emb[32];
 	NSString *_name;
 	NSData *_specs;
+	BOOL _toldNoKernel;
 }
 - (instancetype)initWithDevice:(id<MTLDevice>)device function:(id<MTLFunction>)f;
 - (void *)lv_shaderForBlock:(MTLSize)b;
@@ -133,7 +153,19 @@ NSUInteger lv_bpp(MTLPixelFormat f);
 @property (nonatomic) NSUInteger dispatches;
 @end
 
-@interface LVCommandQueue : LVObject <MTLCommandQueue>
+/* MTLHeap: every resource is its own allocation (no aliasing); the heap only counts (the capture pipeline uses heaps) */
+@interface LVHeap : LVObject <MTLHeap> {
+	NSUInteger _size, _used;
+	MTLResourceOptions _options;
+	MTLHeapType _type;
+}
+- (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLHeapDescriptor *)d;
+@end
+NSUInteger lv_texture_bytes(MTLTextureDescriptor *d);
+
+@interface LVCommandQueue : LVObject <MTLCommandQueue> {
+	NSUInteger _gpuPriority, _bgPriority;
+}
 @end
 
 @interface LVCommandBuffer : LVObject <MTLCommandBuffer> {
