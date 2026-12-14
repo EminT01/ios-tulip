@@ -22,7 +22,7 @@ def sub(old, new):
     s = s.replace(old, new)
 
 
-sub('''	struct image images[2048];
+sub('''	struct image images[256];
 	unsigned image_count;
 ''', '''	struct image images[2048];
 	unsigned image_count;
