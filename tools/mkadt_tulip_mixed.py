@@ -57,7 +57,7 @@ def main():
     chosen = child(root, "chosen")
     put(chosen, "dram-base", u64(0x40000000))
     put(chosen, "dram-size", u64(0xbeac0000))
-    put(chosen, "tulip-ram-holes", u64(0x85600000, 0xa0400000))
+    put(chosen, "tulip-ram-holes", u64(0x85600000, 0xb1000000))
     if child(chosen, "asmb") is None:
         asmb = adt.Node()
         asmb.props = [("name", 0, cstr("asmb")), ("lp-sip0", 0, u64(0x6f)), ("lp-sip1", 0, u32(1))]
