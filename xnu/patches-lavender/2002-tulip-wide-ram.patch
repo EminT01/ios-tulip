@@ -2,7 +2,7 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
 index 568b647..5757cad 100644
 --- a/osfmk/arm/pmap/pmap.c
 +++ b/osfmk/arm/pmap/pmap.c
-@@ -2572,6 +2572,49 @@ pmap_virtual_region(
+@@ -2572,6 +2572,52 @@ pmap_virtual_region(
  static unsigned int avail_page_count = 0;
  static bool need_ram_ranges_init = true;
  
@@ -16,6 +16,8 @@ index 568b647..5757cad 100644
 +uint64_t tulip_ram_holes[2 * TULIP_MAX_RAM_HOLES];
 +unsigned int tulip_ram_hole_count;
 +uint64_t tulip_ram_hole_bytes;
++unsigned int tulip_dbg_avail_pages;
++uint64_t tulip_dbg_first, tulip_dbg_end;
 +
 +void
 +tulip_ram_holes_init(pmap_paddr_t lo, pmap_paddr_t hi)
@@ -52,7 +54,7 @@ index 568b647..5757cad 100644
  
  /**
   * Checks to see if a given page is in
-@@ -2603,6 +2646,16 @@ initialize_ram_ranges(void)
+@@ -2603,6 +2646,19 @@ initialize_ram_ranges(void)
  	assert(first == (first & ~PAGE_MASK));
  	assert(end == (end & ~PAGE_MASK));
  	avail_page_count = atop(end - first);
@@ -66,6 +68,9 @@ index 568b647..5757cad 100644
 +		}
 +	}
 +#endif
++	tulip_dbg_avail_pages = avail_page_count;
++	tulip_dbg_first = (uint64_t)first;
++	tulip_dbg_end = (uint64_t)end;
  
  	need_ram_ranges_init = false;
  }
@@ -211,3 +216,21 @@ without holes the new loop never runs.
  #if defined(__x86_64__)
  		/* The x86 clump freeing code requires increasing ppn's to work correctly */
  		if (i > 0) {
+
+diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
+--- a/bsd/dev/sweet_ufs.c
++++ b/bsd/dev/sweet_ufs.c
+@@ -570,6 +570,13 @@
+ 	uint32_t ver = sd_rd(SDHCI_VERSION) >> 16, caps = sd_rd(SDHCI_CAPS);
+ 	uint32_t hc1 = sd_rd(SDHCI_HOST_CTRL1), hc2 = sd_rd(SDHCI_HOST_CTRL2), present = sd_rd(SDHCI_PRESENT);
+ 	uint32_t cqcfg = cq ? *(volatile uint32_t *)(cq + CQ_CFG) : 0;
++	{
++		extern unsigned int tulip_ram_hole_count, tulip_dbg_avail_pages;
++		extern uint64_t tulip_ram_hole_bytes, tulip_dbg_first, tulip_dbg_end, tulip_ram_holes[8];
++		printf("TULIP RAM DBG: first=%#llx end=%#llx avail_pg=%u holes=%u (%#llx B) [%#llx..%#llx)\n",
++		    tulip_dbg_first, tulip_dbg_end, tulip_dbg_avail_pages, tulip_ram_hole_count,
++		    tulip_ram_hole_bytes, tulip_ram_holes[0], tulip_ram_holes[1]);
++	}
+ 
+ 	printf("SWEET EMMC: host version 0x%x caps 0x%08x hc1 0x%08x hc2 0x%08x present 0x%08x cqcfg 0x%x\n",
+ 	    ver, caps, hc1, hc2, present, cqcfg);
