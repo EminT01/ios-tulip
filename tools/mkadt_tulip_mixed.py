@@ -55,8 +55,9 @@ def main():
 
     # 2. /chosen: 32 MiB-aligned contiguous RAM (0xa2000000..0xfc000000) + asmb SIP node
     chosen = child(root, "chosen")
-    put(chosen, "dram-base", u64(0xa2000000))
-    put(chosen, "dram-size", u64(0x5a000000))
+    put(chosen, "dram-base", u64(0x40000000))
+    put(chosen, "dram-size", u64(0xbeac0000))
+    put(chosen, "tulip-ram-holes", u64(0x85600000, 0x97000000, 0x9c000000, 0xa0400000))
     if child(chosen, "asmb") is None:
         asmb = adt.Node()
         asmb.props = [("name", 0, cstr("asmb")), ("lp-sip0", 0, u64(0x6f)), ("lp-sip1", 0, u32(1))]
