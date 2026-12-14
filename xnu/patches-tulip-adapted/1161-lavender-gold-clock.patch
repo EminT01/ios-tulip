@@ -44,7 +44,7 @@ index 70f0cb4..4439fc2 100644
 +/* ---- the Gold clock set at run time (xnu/src/mk_goldclock.py) ---- */
 +
 +#define GOLD_L_MIN          16u                 /* 307 MHz */
-+#define GOLD_L_MAX          94u                 /* 2208 MHz: the top of speed bin 1 (stock DT) */
++#define GOLD_L_MAX          115u                 /* 2208 MHz: the top of speed bin 1 (stock DT) */
 +#define GOLD_SRC_PLL        3u
 +#define GOLD_SRC_GPLL0      4u
 +
