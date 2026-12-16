@@ -119,6 +119,11 @@ def main():
             put(sdhci, "compatible", cstr("qcom,sdhci-msm-v5"))
             put(sdhci, "reg", u64(0x0c0c4000, 0x1000, 0x0c0c5000, 0x1000))
 
+    # 7. /product: force sRGB gamut (iPhone X P3 causes WebKit.GPU 2-plane format 35 mismatch -> black Safari)
+    product = child(root, "product")
+    if product is not None:
+        put(product, "artwork-display-gamut", cstr("sRGB"))
+
     blob = adt.serialize(root)
     open(sys.argv[2], "wb").write(blob)
     print(f"[+] {sys.argv[2]}: {len(blob)} bytes, SWEET/TOPAZ_MIXED ready (Gold0=0x100 running)")
