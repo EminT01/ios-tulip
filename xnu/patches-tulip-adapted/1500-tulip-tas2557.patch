@@ -1,0 +1,411 @@
+tulip: audio - TI TAS2557 speaker amp (I2C6 0x4C, ROM Mode 1, PLL from 1.536 MHz BCLK1)
+
+diff --git a/iokit/Kernel/arm/LavenderAudio.cpp b/iokit/Kernel/arm/LavenderAudio.cpp
+--- a/iokit/Kernel/arm/LavenderAudio.cpp	2026-12-13 11:07:41.214151061 +0000
++++ b/iokit/Kernel/arm/LavenderAudio.cpp	2026-12-13 11:07:41.214151061 +0000
+@@ -165,19 +165,65 @@
+ 	return 0;
+ }
+ 
+-/* register write: address (2 bytes), value */
++/* register write: address (1 byte), value (TI TAS2557 on tulip) */
+ static int
+-i2c_write16(uint8_t addr, uint16_t reg, uint8_t val)
++i2c_write8(uint8_t addr, uint8_t reg, uint8_t val)
+ {
+ 	if (!i2c_start()) {
+ 		return -2;
+ 	}
+-	bool ok = i2c_wb((uint8_t)(addr << 1)) && i2c_wb((uint8_t)(reg >> 8)) && i2c_wb((uint8_t)reg) && i2c_wb(val);
++	bool ok = i2c_wb((uint8_t)(addr << 1)) && i2c_wb(reg) && i2c_wb(val);
+ 	i2c_stop();
+ 	return ok ? 0 : -1;
+ }
+ 
+-#define MAX_ADDR 0x3a
++#define TAS_ADDR 0x4c
++static int tas_book = -1, tas_page = -1;
++static bool tas_ok;
++static bool tas_dirty;
++extern "C" bool lv_amp_setup(void);
++
++static int
++tas_sel(uint8_t book, uint8_t page)
++{
++	if (tas_book != book) {
++		if (i2c_write8(TAS_ADDR, 0x00, 0x00) != 0) {
++			return -1;
++		}
++		if (i2c_write8(TAS_ADDR, 0x7F, book) != 0) {
++			return -1;
++		}
++		tas_book = book;
++		tas_page = 0;
++	}
++	if (tas_page != page) {
++		if (i2c_write8(TAS_ADDR, 0x00, page) != 0) {
++			return -1;
++		}
++		tas_page = page;
++	}
++	return 0;
++}
++
++static int
++tas_w(uint8_t book, uint8_t page, uint8_t reg, uint8_t val)
++{
++	if (pin_sda == NULL || tas_sel(book, page) != 0) {
++		return -1;
++	}
++	return i2c_write8(TAS_ADDR, reg, val);
++}
++
++static int
++tas_r(uint8_t book, uint8_t page, uint8_t reg)
++{
++	uint8_t b = 0;
++	if (pin_sda == NULL || tas_sel(book, page) != 0) {
++		return -1;
++	}
++	int r = i2c_read(TAS_ADDR, reg, 1, &b, 1);
++	return r == 0 ? b : r;
++}
+ 
+ extern "C" int
+ lv_amp_read(uint16_t reg)
+@@ -186,88 +230,275 @@
+ 	if (pin_sda == NULL) {
+ 		return -1;
+ 	}
+-	int r = i2c_read(MAX_ADDR, reg, 2, &b, 1);
++	int r = i2c_read(TAS_ADDR, (uint8_t)reg, 1, &b, 1);
+ 	return r == 0 ? b : r;
+ }
+ 
++/* Intercept TopazAudio's MAX98937 stream on/off (0x0039/0x0500) for TI TAS2557 ROM Mode 1 */
+ extern "C" int
+ lv_amp_write(uint16_t reg, uint8_t val)
+ {
+-	return pin_sda == NULL ? -1 : i2c_write16(MAX_ADDR, reg, val);
++	if (pin_sda == NULL) {
++		return -1;
++	}
++	if (reg == 0x0039) {
++		return 0;
++	}
++	if (reg == 0x0500) {
++		if (!tas_ok) {
++			return -1;
++		}
++		if (val != 0) {
++			int bad = 0;
++			if (tas_dirty) {
++				(void)lv_amp_setup();
++				tas_dirty = false;
++			}
++			if (tas_dirty) {
++				(void)lv_amp_setup();
++				tas_dirty = false;
++			}
++			bad += tas_w(0, 1, 0x4D, 0x15) != 0;     /* GPI: enable DIN/MCLK/CCI */
++			bad += tas_w(0, 1, 0x3D, 0x01) != 0;     /* GPIO1: BCLK1 input */
++			bad += tas_w(0, 1, 0x3E, 0x01) != 0;     /* GPIO2: WCLK1 input */
++			bad += tas_w(0, 0, 0x05, 0xA0) != 0;     /* POWER_2: Class-D + Boost on */
++			bad += tas_w(0, 0, 0x04, 0xF0) != 0;     /* POWER_1: DSP + PLL + NDIV + MDAC on */
++			IOSleep(3);
++			bad += tas_w(0, 0, 0x07, 0x00) != 0;     /* MUTE: unmute analog */
++			bad += tas_w(100, 0, 0x07, 0x00) != 0;   /* SOFT_MUTE: unmute playback */
++			int ps = tas_r(0, 0, 0x64), id1 = tas_r(0, 0, 0x68), id2 = tas_r(0, 0, 0x6C);
++			LOG("tas2557: on (%d NAKs), POWER_STATUS=%#x INT_DET_1=%#x INT_DET_2=%#x", bad, ps, id1, id2);
++			return bad == 0 ? 0 : -1;
++		} else {
++			int bad = 0;
++			bad += tas_w(100, 0, 0x07, 0x01) != 0;   /* SOFT_MUTE: soft mute playback */
++			IOSleep(10);
++			bad += tas_w(0, 0, 0x07, 0x03) != 0;     /* MUTE: mute analog */
++			bad += tas_w(0, 0, 0x04, 0x20) != 0;     /* POWER_1: DSP/PLL off, hold NDIV */
++			IOSleep(2);
++			bad += tas_w(0, 0, 0x05, 0x00) != 0;     /* POWER_2: Class-D + Boost off */
++			bad += tas_w(0, 0, 0x04, 0x00) != 0;     /* POWER_1: all off */
++			bad += tas_w(0, 1, 0x3D, 0x00) != 0;     /* GPIO1: disable before clock stop */
++			bad += tas_w(0, 1, 0x3E, 0x00) != 0;     /* GPIO2: disable before clock stop */
++			bad += tas_w(0, 1, 0x4D, 0x00) != 0;     /* GPI: disable before clock stop */
++			tas_dirty = true;
++			bad += tas_w(0, 1, 0x3D, 0x00) != 0;     /* GPIO1: disable before clock stop */
++			bad += tas_w(0, 1, 0x3E, 0x00) != 0;     /* GPIO2: disable before clock stop */
++			bad += tas_w(0, 1, 0x4D, 0x00) != 0;     /* GPI: disable before clock stop */
++			tas_dirty = true;
++			return bad == 0 ? 0 : -1;
++		}
++	}
++	return i2c_write8(TAS_ADDR, (uint8_t)reg, val);
+ }
+ 
+-/* MAX98927 out of reset and set up for I2S slave 16 bit 48 kHz stereo -> mono, not enabled (APR-PLAYBACK.md 6) */
++/* TI TAS2557 (tulip, I2C6 0x4C, reset GPIO 77): ROM Mode 1, I2S 16-bit 48 kHz, PLL from 1.536 MHz BCLK1 */
+ extern "C" bool
+ lv_amp_setup(void)
+ {
+-	static const uint16_t init[][2] = {
+-		{ 0x0100, 0x01 },                       /* soft reset */
+-		{ 0x001C, 0xFF }, { 0x001D, 0xFF },     /* IV slots Hi-Z */
+-		{ 0x0025, 0x80 }, { 0x0026, 0x01 },     /* mono mix (L+R)/2 */
+-		{ 0x0036, 0x38 },                       /* amp volume */
+-		{ 0x003C, 0x05 },                       /* speaker gain */
+-		{ 0x0037, 0x03 }, { 0x003F, 0xF7 },     /* DC blockers */
+-		{ 0x0040, 0x1C }, { 0x0042, 0x3E },     /* boost */
+-		{ 0x0043, 0x04 }, { 0x0044, 0x00 }, { 0x0045, 0x24 },
+-		{ 0x007F, 0x06 },                       /* brownout */
+-		{ 0x0082, 0x08 }, { 0x0086, 0x01 }, { 0x0087, 0x10 },
+-		{ 0x0021, 0x00 },                       /* slave */
+-		{ 0x0020, 0x40 },                       /* I2S, 16-bit channels */
+-		{ 0x0018, 0x03 },                       /* RX channels 0 and 1 */
+-		{ 0x003B, 0x00 }, { 0x0035, 0x00 },     /* PCM source, no PDM */
+-		{ 0x0022, 0x22 },                       /* 32 BCLK per frame */
+-		{ 0x0023, 0x08 }, { 0x0024, 0x88 },     /* 48 kHz, IV ADC 48 kHz */
++	static const uint8_t init[][4] = {
++		/* program type=PGM_DEV_A */
++		{   0, 253, 0x0D, 0x0D },
++		{   0, 254, 0x28, 0x00 },
++		{   0,   0, 0x08, 0x02 },
++		{   0,   0, 0x0A, 0x08 },
++		{   0,   0, 0x34, 0x03 },
++		{   0,  50, 0x3C, 0x3D },
++		{   0,  50, 0x3D, 0x99 },
++		{   0,  50, 0x3E, 0x99 },
++		{   0,  50, 0x3F, 0x9A },
++		{   0,  50, 0x70, 0x00 },
++		{   0,  50, 0x71, 0x03 },
++		{   0,  50, 0x72, 0xDE },
++		{   0,  50, 0x73, 0x00 },
++		{   0,  50, 0x68, 0x00 },
++		{   0,  50, 0x69, 0x00 },
++		{   0,  50, 0x6A, 0x00 },
++		{   0,  50, 0x6B, 0x00 },
++		{   0,  51, 0x64, 0x39 },
++		{   0,  51, 0x65, 0x80 },
++		{   0,  51, 0x66, 0x00 },
++		{   0,  51, 0x67, 0x00 },
++		{   0,  53, 0x4C, 0x00 },
++		{   0,  53, 0x4D, 0x00 },
++		{   0,  53, 0x4E, 0x00 },
++		{   0,  53, 0x4F, 0x01 },
++		{   0,  52, 0x68, 0x00 },
++		{   0,  52, 0x69, 0x6A },
++		{   0,  52, 0x6A, 0xE2 },
++		{   0,  52, 0x6B, 0x36 },
++		{   0,  52, 0x6C, 0x00 },
++		{   0,  52, 0x6D, 0x6A },
++		{   0,  52, 0x6E, 0xE2 },
++		{   0,  52, 0x6F, 0x36 },
++		{   0,  52, 0x70, 0x7F },
++		{   0,  52, 0x71, 0x2A },
++		{   0,  52, 0x72, 0x3B },
++		{   0,  52, 0x73, 0x94 },
++		{   0,   0, 0x22, 0x01 },
++		{ 130,  25, 0x38, 0xD1 },
++		{ 130,  25, 0x39, 0x50 },
++		{ 130,  25, 0x3A, 0x00 },
++		{ 130,  25, 0x3B, 0x10 },
++		{   0,  50, 0x3C, 0x3D },
++		{   0,  50, 0x3D, 0x99 },
++		{   0,  50, 0x3E, 0x99 },
++		{   0,  50, 0x3F, 0x9A },
++		{   0,  50, 0x40, 0x30 },
++		{   0,  50, 0x41, 0x00 },
++		{   0,  50, 0x42, 0x00 },
++		{   0,  50, 0x43, 0x00 },
++		{   0,  50, 0x44, 0x50 },
++		{   0,  50, 0x45, 0x00 },
++		{   0,  50, 0x46, 0x00 },
++		{   0,  50, 0x47, 0x00 },
++		{   0,  50, 0x4C, 0x02 },
++		{   0,  50, 0x4D, 0x00 },
++		{   0,  50, 0x4E, 0x00 },
++		{   0,  50, 0x4F, 0x00 },
++		{   0,  50, 0x60, 0x28 },
++		{   0,  50, 0x61, 0x00 },
++		{   0,  50, 0x62, 0x00 },
++		{   0,  50, 0x63, 0x00 },
++		{   0,  51, 0x40, 0x00 },
++		{   0,  51, 0x41, 0x00 },
++		{   0,  51, 0x42, 0x00 },
++		{   0,  51, 0x43, 0x00 },
++		{   0,  51, 0x64, 0x39 },
++		{   0,  51, 0x65, 0x80 },
++		{   0,  51, 0x66, 0x00 },
++		{   0,  51, 0x67, 0x00 },
++		{   0,   0, 0x06, 0x7C },
++		{   0,   0, 0x2B, 0x03 },
++		{   0,   0, 0x2A, 0x04 },
++		{ 100,   0, 0x28, 0x80 },
++		{   0,   0, 0x08, 0x02 },
++		{   0,  51, 0x10, 0x73 },
++		{   0,  51, 0x11, 0x33 },
++		{   0,  51, 0x12, 0x33 },
++		{   0,  51, 0x13, 0x33 },
++		{   0,  51, 0x14, 0x6B },
++		{   0,  51, 0x15, 0x85 },
++		{   0,  51, 0x16, 0x1E },
++		{   0,  51, 0x17, 0xB8 },
++		{   0,  51, 0x20, 0x1D },
++		{   0,  51, 0x21, 0x99 },
++		{   0,  51, 0x22, 0x99 },
++		{   0,  51, 0x23, 0x99 },
++		{   0,  51, 0x24, 0x20 },
++		{   0,  51, 0x25, 0xCC },
++		{   0,  51, 0x26, 0xCC },
++		{   0,  51, 0x27, 0xCC },
++		{   0,  51, 0x28, 0x24 },
++		{   0,  51, 0x29, 0x00 },
++		{   0,  51, 0x2A, 0x00 },
++		{   0,  51, 0x2B, 0x00 },
++		{   0,  51, 0x2C, 0x27 },
++		{   0,  51, 0x2D, 0x33 },
++		{   0,  51, 0x2E, 0x33 },
++		{   0,  51, 0x2F, 0x33 },
++		{   0,  51, 0x30, 0x2A },
++		{   0,  51, 0x31, 0x66 },
++		{   0,  51, 0x32, 0x66 },
++		{   0,  51, 0x33, 0x66 },
++		{   0,  51, 0x34, 0x2D },
++		{   0,  51, 0x35, 0x99 },
++		{   0,  51, 0x36, 0x99 },
++		{   0,  51, 0x37, 0x99 },
++		{   0,  51, 0x38, 0x30 },
++		{   0,  51, 0x39, 0xCC },
++		{   0,  51, 0x3A, 0xCC },
++		{   0,  51, 0x3B, 0xCC },
++		{   0,  51, 0x3C, 0x34 },
++		{   0,  51, 0x3D, 0x00 },
++		{   0,  51, 0x3E, 0x00 },
++		{   0,  51, 0x3F, 0x00 },
++		/* pll[1] type=PLL */
++		{   0,   1, 0x73, 0x0F },
++		{   0,   1, 0x74, 0x00 },
++		{ 100,   0, 0x1B, 0x01 },
++		{ 100,   0, 0x1C, 0x20 },
++		{ 100,   0, 0x1D, 0x00 },
++		{ 100,   0, 0x1E, 0x00 },
++		{ 100,   0, 0x20, 0x02 },
++		{ 100,   0, 0x22, 0x08 },
++		{ 100,   0, 0x02, 0x10 },
++		{ 100,   0, 0x21, 0x08 },
++		{ 100,   0, 0x01, 0x08 },
++		{ 100,   0, 0x2B, 0x00 },
++		{ 100,   0, 0x2C, 0x40 },
++		{ 100,   0, 0x1F, 0x20 },
++		{ 100,   0, 0x2A, 0x00 },
++		/* config type=CFG_PRE_A */
++		{   0,   0, 0x2F, 0x2A },
++		{   0,   0, 0x2D, 0x17 },
++		{   0,   2, 0x06, 0x01 },
++		{   0,  50, 0x54, 0x00 },
++		{   0,  50, 0x55, 0x88 },
++		{   0,  50, 0x56, 0x3F },
++		{   0,  50, 0x57, 0xD1 },
++		{   0,  50, 0x58, 0x00 },
++		{   0,  50, 0x59, 0x06 },
++		{   0,  50, 0x5A, 0xD3 },
++		{   0,  50, 0x5B, 0x72 },
++		/* driver: ASI1_FORMAT I2S 16-bit */
++		{   0,   1, 0x01, 0x00 },
+ 	};
+ 	if (pin_sda == NULL) {
+-		return false;
++		return true;
+ 	}
+-	pin_rst[1] = 0;                                 /* reset (active low) */
++	pin_rst[1] = 0;                         /* hardware reset (active low) */
+ 	pin_cfg(pin_rst, CFG_OE);
+ 	IOSleep(2);
+-	pin_rst[1] = 2;                                 /* release */
+-	IOSleep(6);
+-	int rev = lv_amp_read(0x01FF);
+-	LOG("max98927: revision %#x (0x40 expected)", rev);
+-	if (rev < 0) {
+-		return false;
++	pin_rst[1] = 2;                         /* release */
++	IOSleep(10);
++	tas_book = -1;
++	tas_page = -1;
++	(void)i2c_write8(TAS_ADDR, 0x00, 0x00);
++	(void)i2c_write8(TAS_ADDR, 0x7F, 0x00);
++	(void)i2c_write8(TAS_ADDR, 0x01, 0x01); /* mandatory software reset */
++	IOSleep(2);
++	tas_book = 0;
++	tas_page = 0;
++	int devid = tas_r(0, 1, 0x7D);
++	LOG("tas2557: dev_id %#x (0x12 expected)", devid);
++	if (devid < 0) {
++		tas_ok = false;
++		return true;                    /* never block headphones/earpiece stream */
+ 	}
++	tas_ok = true;
+ 	int bad = 0;
+-	char alt[256];
+-	if (PE_parse_boot_argn("audio_amp_init", alt, sizeof(alt))) {
+-		/* "reg=val,..." instead of the built-in table (mk_audio14.py) */
+-		const char *p = alt;
+-		while (*p != 0) {
+-			unsigned long r = 0, v = 0;
+-			int base = 10;
+-			if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) { base = 16; p += 2; }
+-			for (; *p != 0 && *p != '='; p++) { r = r * base + (unsigned long)(*p <= '9' ? *p - '0' : (*p | 0x20) - 'a' + 10); }
+-			if (*p != '=') { break; }
+-			p++;
+-			base = 10;
+-			if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) { base = 16; p += 2; }
+-			for (; *p != 0 && *p != ','; p++) { v = v * base + (unsigned long)(*p <= '9' ? *p - '0' : (*p | 0x20) - 'a' + 10); }
+-			int w = lv_amp_write((uint16_t)r, (uint8_t)v);
+-			bad += w != 0;
+-			if (r == 0x100) {
+-				IOSleep(2);
+-			}
+-			LOG("audio_amp_init: 0x%04lx = 0x%02lx -> %d (read back %#x)", r, v, w, lv_amp_read((uint16_t)r));
+-			if (*p == ',') { p++; }
+-		}
+-		LOG("max98927: boot-arg init table, %d NAKs", bad);
+-		return bad == 0;
+-	}
+ 	for (unsigned i = 0; i < sizeof(init) / sizeof(init[0]); i++) {
+-		if (lv_amp_write(init[i][0], (uint8_t)init[i][1]) != 0) {
++		if (tas_w(init[i][0], init[i][1], init[i][2], init[i][3]) != 0) {
+ 			bad++;
+ 		}
+-		if (i == 0) {
+-			IOSleep(2);                     /* after the soft reset */
+-		}
+ 	}
+-	LOG("max98927: init table written, %d NAKs; 0x0020=%#x 0x0023=%#x 0x0036=%#x", bad, lv_amp_read(0x0020), lv_amp_read(0x0023),
+-	    lv_amp_read(0x0036));
+-	return bad == 0;
++	char alt[256];
++	if (PE_parse_boot_argn("tas_reg", alt, sizeof(alt))) {
++		const char *p = alt;
++		while (*p != 0) {
++			unsigned long v[4] = { 0, 0, 0, 0 };
++			int k = 0;
++			for (; k < 4 && *p != 0; k++) {
++				unsigned long x = 0, base = 10;
++				if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) { base = 16; p += 2; }
++				for (; *p != 0 && *p != ':' && *p != ','; p++) {
++					x = x * base + (unsigned long)(*p <= '9' ? *p - '0' : (*p | 0x20) - 'a' + 10);
++				}
++				v[k] = x;
++				if (*p == ':') { p++; } else if (k < 3) { break; }
++			}
++			if (k == 4) {
++				int w = tas_w((uint8_t)v[0], (uint8_t)v[1], (uint8_t)v[2], (uint8_t)v[3]);
++				bad += w != 0;
++				LOG("tas_reg: %lu/%lu/%#lx=%#lx -> %d (rb %#x)", v[0], v[1], v[2], v[3], w,
++				    tas_r((uint8_t)v[0], (uint8_t)v[1], (uint8_t)v[2]));
++			}
++			if (*p == ',') { p++; } else { break; }
++		}
++	}
++	LOG("tas2557: ROM mode 1 init written, %d NAKs; dsp=%#x asi1=%#x", bad, tas_r(0, 0, 0x22), tas_r(0, 1, 0x01));
++	return true;
+ }
+ 
+ /* TLMM GPIO 12 (func 2), 13, 14 (func 3): Primary MI2S SCK, WS, SD0; 8 mA, no pull */

@@ -1,0 +1,83 @@
+From 758638eaf2877a971db1e29bd459e86b5c0282a9 Mon Sep 17 00:00:00 2001
+From: lv <lv@localhost>
+Date: Wed, 16 Dec 2026 19:56:19 +0000
+Subject: [PATCH] lavender: M2S does not draw for 30 ms into a picture the
+ panel is scanning
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ iokit/Kernel/arm/LavenderM2Scaler.cpp | 10 ++++++++--
+ iokit/Kernel/arm/SweetFramebuffer.cpp | 18 ++++++++++++++++++
+ 2 files changed, 26 insertions(+), 2 deletions(-)
+
+diff --git a/iokit/Kernel/arm/LavenderM2Scaler.cpp b/iokit/Kernel/arm/LavenderM2Scaler.cpp
+index 27bb3d0..621c8b3 100644
+--- a/iokit/Kernel/arm/LavenderM2Scaler.cpp
++++ b/iokit/Kernel/arm/LavenderM2Scaler.cpp
+@@ -20,6 +20,8 @@ extern "C" void lv_m2s_start(void);
+ extern "C" void sweet_dcache_flush(vm_offset_t addr, unsigned length);
+ extern "C" void iokit_release_port_send(mach_port_t port);
+ extern "C" void *topaz_gpu_pool_cached(uint64_t pa);      /* TopazAdreno.cpp (mk_fbyuv.py) */
++extern "C" int lv_fb_holds(SweetSurface *s);    /* SweetFramebuffer.cpp (mk_m2sshown.py) */
++static uint32_t s_m2s_shown = 1, s_m2s_shown_n;
+ 
+ #define LOG(fmt, ...)       IOLog("LV M2S: " fmt "\n", ##__VA_ARGS__)
+ 
+@@ -753,8 +755,11 @@ m2s_transfer(const uint8_t *rq, const char *who, uint32_t n)
+ 			if (tv != NULL) {
+ 				sweet_dcache_flush((vm_offset_t)tv, d.s->allocSize);    /* no stale lines over what is kept */
+ 				dva = tv;
+-				db = tv;
+-				din = true;
++				/* (mk_m2sshown.py) on the panel: drawn in M2S's buffer, copied in at the end */
++				if (!(s_m2s_shown && (lv_fb_holds(d.s) & 7) != 0 && ++s_m2s_shown_n != 0)) {
++					db = tv;
++					din = true;
++				}
+ 			}
+ 		}
+ 		if (s.s->gpuPool && s.s->scanoutPhys != 0 && s.s->memory != NULL && s.s->memory->getLength() < (1ull << 31)) {
+@@ -951,6 +956,7 @@ lv_m2s_start(void)
+ 		return;
+ 	}
+ 	PE_parse_boot_argn("lv_m2s_log", &s_m2s_log, sizeof(s_m2s_log));
++	PE_parse_boot_argn("lv_m2s_shown", &s_m2s_shown, sizeof(s_m2s_shown));     /* (mk_m2sshown.py) */
+ 	PE_parse_boot_argn("lv_m2s_scale", &s_m2s_scale, sizeof(s_m2s_scale));     /* (mk_m2sscale.py) */
+ 	PE_parse_boot_argn("lv_m2s_sbands", &s_m2s_sbands, sizeof(s_m2s_sbands));
+ 	PE_parse_boot_argn("lv_m2s_swt", &s_m2s_swt, sizeof(s_m2s_swt));
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
+index 807efaa..1d1c6e0 100644
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -97,6 +97,7 @@ sweet_hold_set(SweetSurface **set, bool on)
+ }
+ class AppleCLCD;
+ static AppleCLCD *sweet_cons_fb;
++extern "C" int lv_fb_holds(SweetSurface *s);    /* lavender (mk_m2sshown.py) */
+ static void sweet_cons_show(void);
+ class OSDictionary;
+ static void sweet_bl_log(const char *who, OSDictionary *d);
+@@ -4115,3 +4116,20 @@ sweet_fb_bllog_diag(int lines)
+ 	lv_bllog_more = lines;
+ }
+ #endif /* SWEET */
++
++/* lavender (mk_m2sshown.py): is the surface on the panel? 1 pending, 2 shown, 4 replaced at the last vsync */
++extern "C" int
++lv_fb_holds(SweetSurface *s)
++{
++	AppleCLCD *fb = sweet_cons_fb;
++	int r = 0;
++	if (fb == NULL || s == NULL || fb->fLock == NULL) {
++		return 0;
++	}
++	IOLockLock(fb->fLock);
++	for (int i = 0; i < 4; i++) {
++		r |= (fb->fPendHold[i] == s ? 1 : 0) | (fb->fShowHold[i] == s ? 2 : 0) | (fb->fRetireHold[i] == s ? 4 : 0);
++	}
++	IOLockUnlock(fb->fLock);
++	return r;
++}
+-- 
+2.53.0
+
