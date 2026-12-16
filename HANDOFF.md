@@ -14,7 +14,7 @@ Redmi Note 6 Pro (`tulip`, SDM636, Adreno 509) üzerinde gerçek **iOS 16.7.16 (
 ## Mevcut Durum (`tulip-16k-mixed`)
 
 ### Çalışıyor
-- **Boot zinciri:** ABL → `shim-tulip` (`TULIP_KA=0x48000000`, Gold0 `0x100` 16K + 1747 MHz) → XNU (`xnu-8796.141.3`) → eMMC HFS+ root → `launchd` → SpringBoard
+- **Boot zinciri:** ABL → `shim-tulip` (`TULIP_KA=0x48000000`, Gold0 `0x100` 16K açılış 1747 MHz → XNU DVFS 2.2 GHz Gold / 1.84 GHz Silver) → XNU (`xnu-8796.141.3`) → eMMC HFS+ root → `launchd` → SpringBoard
 - **SMP (8 çekirdek, `TOPAZ_MIXED`):** 4× Gold (`0x100..0x103`, 16K) + 4× Silver (`0x000..0x003`, 4K, `lv_mix_e=1 lv_mix_auto=1 lv_silver_dvfs=1 lv_silver_lmax=96`)
 - **Wide RAM:** `dram-base=0x40000000`, `dram-size=0xbeac0000`, `tulip-ram-holes=(0x85600000, 0xb1000000)` (`2002-tulip-wide-ram`, `2003-tulip-wide-ram-gpu-pool`)
 - **GPU (Adreno 509):** `gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35` + `userland/lavender-gpu` ve `userland/lavender-mesa`
