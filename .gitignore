@@ -1,45 +1,37 @@
-# Build and local test artifacts
-artifacts/
-build/
-out/
+# Build outputs & local images
 *.img
-*.payload
-*.adt
-*.o
-*.a
-*.dSYM
-*.log
-.DS_Store
-
-# local artifacts / dumps (never commit)
-out/
-shim-tulip/out/
-panic-out/
-pram-out/
-full-out/
-qemu-out/
-qemu-test/
-qemu-gic3/
-qemu-max/
-qemu-fix/
-gdb-out/
-gdb2/
-gdb3/
-*.bin
-!xnu/patches/*.bin
-tc.bin
-kernel/
-kernel.*/
+*.simg
+*.raw
+*.ipsw
+*.tar.gz
 *.zip
-*:Zone.Identifier
+payload*.bin
+shim-tulip/out/
+shim-tulip/*.o
+shim-tulip/*.elf
+shim-tulip/*.bin
 
-# qemu runs & local scripts
-qemu-*/
-fb-from-dump.png
-.fbpath
+# Local CI artifact downloads & scratch directories
+kernel-out*/
+userland-out*/
+lv-work/
+lav-kern-test/
+work/
+
+# Local ADT / config backups
+*.bak
+*.prewide
+*.tmp
+
+# Diagnostics & logs
+*.log
+*.logarchive/
+*.csv
+kmsg*.txt
+log*.txt
+
+# Python & OS
 __pycache__/
-upstream/
-q/
-cmake*
-tmp-*.patch
-qemu-*2/
+*.py[cod]
+.DS_Store
+Thumbs.db

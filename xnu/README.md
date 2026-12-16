@@ -1,122 +1,57 @@
-# xnu/patches — the patch series
+# xnu/patches-tulip-adapted — the patch series (`tulip-16k-mixed`)
 
-Everything the port changes in Apple's kernel lives here as ordered `git`-style patches.
-CI (`.github/workflows/xnu-tulip.yml`) checks out `apple-oss-distributions/xnu` at
-`xnu-8796.141.3`, applies `xnu/patches/NNNN-*.patch` **in filename order**, builds the
-`RELEASE ARM64 VINCE` kernel and packs the payloads. Nothing else is needed to reproduce a build.
+Everything the active `tulip-16k-mixed` port changes in Apple's kernel lives in
+`xnu/patches-tulip-adapted/` as ordered `git`-style patches. CI
+(`.github/workflows/xnu-tulip-mixed.yml`) checks out `apple-oss-distributions/xnu` at
+`xnu-8796.141.3`, applies the patches **in filename order**, and builds the
+`DEVELOPMENT ARM64 SWEET` kernel with `TOPAZ_MIXED=1` (`kernel.development.sweet`).
 
-```
-xnu/
-  patches/   ~410 files: 0001 ... 0459 (some numbers unused, some .sh stage scripts)
-  unused/    patches kept for reference, not applied
-```
+> The legacy 4K `VINCE` patch series (`xnu/patches/`, `0001..0459`) remains untouched on the `main`
+> branch for historical reference.
 
 ## How the series is organised
 
-| Range | Origin | What it does |
+| Range / Patch | Origin | What it does |
 |---|---|---|
-| 0001-0005 | base | new-clang fixes, non-PAC arm64 build, `VINCE` machine config, 4K-page tweaks |
-| 0006-0081 | `ios-sweet` (SM7150) | the original port: mock filesystems, AMFI/sandbox/AKS stubs, HFS+ root, console, crash/exec fixes, HID, touch, SMP, first USB gadget and net |
-| 0090-0184 | vince (Redmi 5 Plus, SDM625) | 16K VM pages on a 4K-page SoC, eMMC, framebuffer, SMP/cluster bring-up, input, a full WLAN/BT stack experiment, exit/exec fixes |
-| 0185-0224 | tulip bring-up | tulip machine, ADT + boot_args (`deviceTreeP` physical, patch 0191), SDHCI v5 driver, first `launchd` |
-| 0230-0260 | tulip userland | HFS+ rootfs details, `exec`/`wait4`/reap fixes, memorystatus, quiet logging, HID |
-| 0261-0310 | tulip storage | eMMC identify/PIO, then ADMA2 (0299-0310), DDR52 (0344), clocks |
-| 0277-0340 | tulip interrupts | GICv3 redistributors, SGI/IPI, timers, per-core state, idle |
-| 0345-0381 | tulip gold cluster | the four Kryo 260 cores, 1593 MHz, no-LSE atomics (0357), PPI 30 fix |
-| 0324-0431 | tulip display + input | 1080x2280 panel, notch, logical sizes, `fb_threads`, `tulipfb_top`, NVT touch poll thread (0422/0423), keys over PM660 |
-| 0410-0415 | tulip RAM | "wide" 2518 MiB layout, ADT holes, loader moves the payload |
-| 0413-0426 | tulip battery | synthetic battery, SPMI read (`sweetbattery=0` skips it) |
-| 0432-0435 | tulip USB | probe, DWC3 gadget (CDC-ECM + UDP log), QUSB2 PHY power-up, UTMI PIPE clock |
-| 0436-0445 | tulip USB diagnostics + touch logs | bus-reset status, PM660L LDO probe (SPMI: absent), SMEM/SMD and GLINK-RPM probes, NVT log/timestamp/stat lines |
-| 0442 | tulip touch priority | `touchprio=N` raises the poll thread |
-| 0446-0459 | tulip touch speed + log hygiene | `touchi2c`, `touchfingers`, `touchspin`, `touchcpu`, kernel defaults, and the log gate fixes |
+| `0001..1454` | `ios-lavender` upstream sync | `MACHINE_CONFIG=SWEET`, `TOPAZ_MIXED` (16K Gold + 4K Silver), Adreno 5xx GPU + SweetSurface, Wi-Fi (WCN3990), ADSP/Audio, Modem, SPMI, display/backlight/keys, DVFS |
+| `1500-tulip-tas2557` | `tulip` | TAS2557 speaker amplifier support for Redmi Note 6 Pro |
+| `1501-tulip-mgreset` | `tulip` | MobileGestalt cache reset helper |
+| `1502-tulip-usb-susphy` | `tulip` | USB SUSPHY handling for SDM636 / `tulip` |
+| `2000-tulip-silver-sdm636` | `tulip` | SDM636 Silver cluster (4× Kryo 260 Silver) support |
+| `2001-tulip-mix-kernel-threads-only` | `tulip` | `TOPAZ_MIXED` thread placement constraint |
+| `2002-tulip-wide-ram` | `tulip` | Wide RAM layout (`0x40000000`, `0xbeac0000`, `tulip-ram-holes`) |
+| `2003-tulip-wide-ram-gpu-pool` | `tulip` | Wide RAM GPU memory pool placement |
 
-Two or more patches can share a number (parallel work from two sessions); the full name sorts them
-deterministically.
-
-## Current work: touch speed (0446-0459) and GPU (gpu-test branch)
-
-### Touch: 10 Hz -> 65..129 Hz
-
-The lag was never `fb_threads`: the touch I2C is bit-banged in software and a 50 us half bit made
-one 65-byte read take ~90 ms, so the release was seen only every ~83 ms and a tap became a long
-press. The series that fixed it:
-
-| Patch | Adds |
-|---|---|
-| 0443 | `tulipnvtlog=1`: bring the `TULIP NVT` lines back, poll counters |
-| 0444 | timestamps on down/up, raw `st` byte |
-| 0445 | `TULIP NVT STAT` (polls / failed / gapmax / over50) and `UPRAW` |
-| 0446 | the log gate test was inverted; `tt_nvt_on()` says what was meant |
-| 0447 | `TULIP NVT RATE`: real change rate in ms/Hz |
-| 0448 | `touchi2c=us` half-bit delay (50 -> 6 us: read 2.6 ms) |
-| 0449 | `touchfingers=N`: read only the first N slots (26 -> 13 bytes) |
-| 0450 | `TULIP NVT TIME` (read duration) and `touchspin=1` (spin while a finger is down) |
-| 0451 | `touchcpu=N`: pin the poll thread to a core once all cores are up |
-| 0452 | (number used by another session) |
-| 0453 | (GPU session) |
-| 0454 | the measured values become the kernel defaults |
-| 0455 | no `tulipnvtlog=1` -> no `TULIP NVT` lines (the counter started at 0 against a 0x40000000 limit) |
-| 0456 | `tt_nvt_on()` becomes `limit != 0` (STAT/TIME kept printing) |
-| 0457 | `tulipfbtime=1`: `TULIP FB TIME: ticks N shown M -> F fps` |
-| 0458 | NVT printf's no longer force `sweet_console_muted = 0` over the UI |
-| 0459 | no `sweetlog=1` -> `tulip_log_append()` returns at once (no 4 MiB ring, no eMMC flush) |
-
-Measured (log449-451 + on-screen log): read 791 us, 65..82 Hz at a 30 Hz screen, `failed 0` everywhere.
-
-**Do not pin the poll thread.** 0451's `touchcpu=N` calls `thread_bind()` + `thread_block()`; when
-the target core is not up the thread stays blocked and the touch screen dies. That race is why 49/50 Hz
-looked broken - the same image worked on one boot and not the next. `touchspin=1` is similar: it holds
-a core busy and races the renderer. The working profile is `sweetfb_hz=60 fb_threads=6` with neither.
-
-### GPU
-
-The Adreno 509 bring-up lives on the **`gpu-test` branch only** (`tulipgpu=1..6`, patches there),
-driven from Gemini's session. `main` stays CPU-rendered.
-
-## USB (0432-0459, still open)
-
-| Patch | Adds |
-|---|---|
-| 0432 | read-only probe (`tulipusb=1\|2`) of controller, GCC clocks and PHY; non-VINCE stub |
-| 0433 | `tulip_usbd.c`: DWC3 device-mode gadget, CDC-ECM `ue0` (192.168.7.2), kernel log over UDP to 192.168.7.1:5140; off unless `tulipusbd=1\|2` |
-| 0434 | `tulip_qusb2_up()`: ABL leaves the HS PHY powered down (`POWERDOWN 0x23`); clearing it makes the PLL lock |
-| 0435 | `tulip_usb_utmi_clk()`: select UTMI as PIPE clock via QSCRATCH `GENERAL_CFG`, as `dwc3-qcom` does |
-| 0439 | re-arm ep0 SETUP after a bus reset |
-| 0440 | `tulipusbpmic=1`: PM660L LDO probe. The LDOs are **not** in the SPMI arbiter table (`no APID`) - they are RPM-owned |
-| 0441/0443(usb) | `tulipusbrpm=1\|2`: SMEM / SMD / GLINK-RPM message-RAM probes; SDM660 has no SMD `rpm_requests`, GLINK table is found |
-
-State: PHY locks, DWC3 answers, ep0 SETUP is armed, host bus reset arrives and `conn` becomes 1,
-but no CONNECTDONE and Windows never enumerates the device. Suspicion: the D+/D- supply
-(PM660L L7, ~3.1 V) is off and only reachable through RPM. Untested.
-
-Test: boot with `tulipusbd=2 tulipusbq=1`, look for `TULIP USB: running` and `conn 1`.
+Upstream `1xxx-lavender-*.patch` filenames are intentionally preserved so future syncs from
+`ios-lavender` stay clean and traceable.
 
 ## Writing a patch (rules learned the hard way)
 
-1. Generate it against the tree *after* all earlier patches, with `diff -U3` / `git diff` and at least
-   **3 lines of exact context** on each side. `git apply` is strict.
-2. **Never use `diff -U0`.** Without context a hunk only matches line numbers; a patch that applies
-   cleanly in CI can land inside another function (0257 broke exactly like that). If several patches
-   touch one file, generate each against the tree with the previous ones already applied.
-3. Avoid editing `bsd/conf/files` and similar shared lists: their context differs between trees.
-   New `.c` files are `#include`d from `tulip_sdhci.c` instead (as 0432/0433 do).
-4. Symbol visibility: the BSD layer cannot see some `kern/sched.h` constants (`BASEPRI_*` are behind
-   `MACH_KERNEL_PRIVATE`). 0442 failed a full CI build for exactly this - use literals or check the
-   header on the real tree first.
-5. Test locally with `patch -p1 --forward --dry-run`, then the real apply, then `git apply --check` on
-   a clean xnu checkout, then push; CI is the real test. Grep the result - exit code 0 alone is not
-   proof the hunk landed where you meant.
-6. Number new patches above the current highest. Never renumber merged ones.
-7. Two runs per push (push + manual dispatch) can cancel each other; a GitHub 502 can fail a build
-   without any code problem. Re-run before debugging.
-8. Check `git branch --show-current` before every push. A local checkout has drifted to `gpu-test`
-   twice and pushed touch work to the wrong branch.
+1. Generate every patch against the tree *after* all earlier patches are applied, using `diff -U3`
+   or `git diff` with at least **3 lines of exact context** on each side. `git apply` is strict.
+2. **Never use `diff -U0`.** Without context a hunk only matches line numbers and can land inside
+   the wrong function.
+3. Keep tulip-specific patches numbered in the `15xx` / `2xxx` ranges (above upstream `0001..1454`)
+   so upstream syncs do not collide with local patches. Never renumber merged patches.
+4. Test locally with `patch -p1 --forward --dry-run` and `git apply --check` on a clean `xnu`
+   checkout before pushing; CI is the final verification.
+5. Check `git branch --show-current` before every push — always work on `tulip-16k-mixed` and leave
+   `main` untouched.
 
-## Boot-args added by the series
+## Key boot-args (`tulip-16k-mixed`)
 
-`cpus`, `tulipcpu`, `sweetbattery`, `fb_threads`, `sweetfb_hz`, `touchpoll`, `touchi2c`, `touchfingers`,
-`touchprio`, `touchcpu`, `touchspin`, `tulipnvtlog`, `tulipfbtime`, `sweetfb_noconsole`, `tulipfb_top`,
-`tulipfb_scale`, `tulipfb_xr`, `tulipfb_w/h`, `vincefb_fill`, `emmcprobe`, `sdcclk`, `noreset`,
-`sweetlog`, `sweetvolhome`, `tulipusb`, `tulipusbd`, `tulipusbq`, `tulipusbpmic`, `tulipusbrpm`,
-`tulipgpu` (gpu-test). See the top-level README for what each does.
+| Argument | Effect |
+|---|---|
+| `cpus=8` | Enable all 8 cores (4× Gold 16K + 4× Silver 4K) |
+| `lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536` | Enable `TOPAZ_MIXED` Silver 4K scheduling |
+| `lv_silver_dvfs=1 lv_silver_lmax=96` | Silver cluster DVFS & max PLL multiplier |
+| `lv_cpu_mv_2208=1000` | Gold cluster voltage ceiling |
+| `gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35` | Adreno 509 GPU + DVFS tuning |
+| `sweetfb_hz=60 sweetbl=1 sweetkeys=1` | 60 Hz display, backlight, hardware keys |
+| `wifi=1 modem=1 adsp=1 audio=1 audio_ios=1` | Wireless, modem, and audio stack |
+| `lv_stall=8` | Stall threshold tuning |
+| `lv_isp=0 lv_ave=0` | Disable camera ISP and AVE |
+| `rd=ufsroot0 ufsrw=1 rootrw=1` | Mount HFS+ rootfs read-write |
+
+> Keep total `CMDLINE` **≤ 484 bytes** (`mkpayload_tulip.py` appends ` lv_fwpa=0x42840000`, 19 bytes;
+> hard limit is 503 bytes).
