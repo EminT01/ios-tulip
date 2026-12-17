@@ -274,27 +274,15 @@
  		if (cam_lib != NULL) {
  			kfree_data(cam_lib, (vm_size_t)cam_lib_size);
  			cam_lib = NULL;                 /* (the tables again, for the other mode) */
-@@ -1796,15 +1790,15 @@
+@@ -1757,7 +1751,7 @@
+ 	(void)PE_parse_boot_argn("lv_cam_startwait_ms", &waitms, sizeof(waitms));
  	/* (mk_camlinger.py) the sensor waiting in standby: the same camera and mode resumes, another ends the wait */
  	if (cam_lingering == 1) {
 -		unsigned lres = front ? 1 : cam_live_fps_next > 90 ? 5 : cam_live_fps_next > 60 ? 4 : cam_live_fps_next > 30 ? 3 : 2;
 +		unsigned lres = front ? 0 : cam_live_fps_next > 90 ? 5 : cam_live_fps_next > 30 ? 4 : 3;
--		uint32_t remode = 1;            /* (mk_camremode.py) */
-+		uint32_t remode = 0;            /* (mk_camremode.py) */
- 		(void)PE_parse_boot_argn("lv_cam_remode", &remode, sizeof(remode));
--		if (front == cam_front && (lres == cam_res || (remode && !front && cam_res >= 2)) &&
-+		if (front == cam_front && (lres == cam_res || (remode && !front && cam_res >= 3)) &&
- 		    OSCompareAndSwap(1, 2, &cam_lingering)) {
+ 		if (lres == cam_res && front == cam_front && OSCompareAndSwap(1, 2, &cam_lingering)) {
  			cam_live_seq = 0;
- 			cam_res = lres;
--			cam_live_fps = front ? 30 : 30 * (lres - 1);
-+			cam_live_fps = front ? 30 : lres == 5 ? 120 : lres == 4 ? 60 : 30;
  			OSMemoryBarrier();
- 			cam_live_on = 1;
- 			printf("LV CAM: live: the %s camera resumes from standby
-", front ? "front" : "main");
- 2.53.0
- 
 @@ -1779,13 +1773,13 @@
  	if (waited != 0) {
  		printf("LV CAM: live: waited %u ms for the last session to stop\n", waited);
