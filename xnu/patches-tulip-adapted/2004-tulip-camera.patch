@@ -47,11 +47,12 @@
  	const char **names = cam_front ? front : rear;
  	const uint8_t *d = NULL;
  	uint32_t dsize = 0;
-@@ -519,17 +519,17 @@
+@@ -519,17 +519,19 @@
  			dsize = sz;
  		}
  	}
 -	if (d == NULL || dsize < 0xb0000 || strncmp((const char *)d + 8, cam_front ? "lavender_ov13855" : "lavender_s5kgm1", cam_front ? 16 : 15) != 0) {
++	printf("LV CAM: diag magic=%#x d=%d dsize=%#x tag=%.16s res=%u front=%u\n", le32(cam_lib), d != NULL, dsize, d ? (const char *)d + 8 : "", cam_res, cam_front);
 +	if (d == NULL || dsize < 0xb0000 || strncmp((const char *)d + 8, cam_front ? "tulip_s5k3T1" : "tulip_s5k2l7", 12) != 0) {
  		goto bad;
  	}
@@ -63,6 +64,7 @@
 +	    !cam_table_at(d, dsize, 0x5c0bc + 24016 * cam_res, 3000, &cam_mode_tab) ||
 +	    !cam_table_at(d, dsize, 0x6294, 100, &cam_start) || !cam_table_at(d, dsize, 0x65c4, 100, &cam_stop) ||
 +	    cam_init.n < 10 || cam_mode_tab.n < 10 || cam_start.n == 0 || cam_stop.n == 0) {
++		printf("LV CAM: diag tables init=%u(%u) mode=%u(%u) st=%u(%u) sp=%u(%u)\n", cam_init.n, cam_init.data_type, cam_mode_tab.n, cam_mode_tab.data_type, cam_start.n, cam_start.data_type, cam_stop.n, cam_stop.data_type);
  		goto bad;
  	}
  	{
