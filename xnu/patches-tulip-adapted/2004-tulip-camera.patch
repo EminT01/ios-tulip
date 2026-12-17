@@ -59,7 +59,7 @@
 -	    !cam_table_at(d, dsize, 0x5c0d4 + 24016 * cam_res, 3000, &cam_mode_tab) ||
 -	    !cam_table_at(d, dsize, 0x62ac, 100, &cam_start) || !cam_table_at(d, dsize, 0x65dc, 100, &cam_stop) ||
 -	    cam_init.n < 50 || cam_mode_tab.n < 20 || cam_start.n == 0 || cam_stop.n == 0) {
-+	if (cam_res > (cam_front ? 0u : 5u) || !cam_table_at(d, dsize, 0x9f58, 3000, &cam_init) ||
++	if (cam_res > (cam_front ? 0u : 5u) || !cam_table_at(d, dsize, 0xfd28, 3000, &cam_init) ||
 +	    !cam_table_at(d, dsize, 0x5c0bc + 24016 * cam_res, 3000, &cam_mode_tab) ||
 +	    !cam_table_at(d, dsize, 0x6294, 100, &cam_start) || !cam_table_at(d, dsize, 0x65c4, 100, &cam_stop) ||
 +	    cam_init.n < 10 || cam_mode_tab.n < 10 || cam_start.n == 0 || cam_stop.n == 0) {
