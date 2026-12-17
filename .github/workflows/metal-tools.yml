@@ -14,7 +14,7 @@ jobs:
       - name: Build spv2ir3
         run: |
           git clone --depth 1 https://github.com/zaken9090/ios-lavender.git lv
-          git clone --depth 1 --branch mesa-25.0.7 https://github.com/mesa3d/mesa.git mesa-25.0.7
+          git clone --depth 1 --branch mesa-25.0.7 https://gitlab.freedesktop.org/mesa/mesa.git mesa-25.0.7
           meson setup bm mesa-25.0.7 -Dgallium-drivers=freedreno -Dvulkan-drivers= -Dplatforms= -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dllvm=disabled -Dtools=freedreno
           ninja -C bm src/freedreno/ir3/libfreedreno_ir3.a src/compiler/spirv/libvtn.a
           MESA_SRC=$PWD/mesa-25.0.7 MESA_BUILD=$PWD/bm sh lv/userland/metal/spv2ir3/build.sh
