@@ -55,9 +55,9 @@ diff --git a/bsd/dev/sweet_cam.c b/bsd/dev/sweet_cam.c
  	if (r == 0) {
  		cam_live_af = code;
  	}
-@@ -1140,8 +1140,8 @@
+@@ -1250,8 +1250,8 @@
+ 		(void)cam_act_move(0);
  	}
- 	(void)cam_act_move(0);
  	IOSleep(4);
 -	uint8_t b[2] = { (uint8_t)cam_act.init[0][0], (uint8_t)cam_act.init[0][1] };
 +	uint8_t b[2] = { (uint8_t)cam_act.init[0][0], cam_act.reg == 0x00 ? (uint8_t)0x40 : (uint8_t)cam_act.init[0][1] };
@@ -77,7 +77,7 @@ diff --git a/iokit/Kernel/arm/LavenderIsp.cpp b/iokit/Kernel/arm/LavenderIsp.cpp
  
  class AppleH10CamIn : public IOService {
  	OSDeclareDefaultStructors(AppleH10CamIn);
-@@ -240,7 +240,7 @@
+@@ -623,7 +623,7 @@
  static uint32_t s_colb[4096];
  
  /* lavender (mk_frontrot.py): the front camera's rows written turned by 180 degrees (lv_cam_front_rot) */
@@ -86,7 +86,7 @@ diff --git a/iokit/Kernel/arm/LavenderIsp.cpp b/iokit/Kernel/arm/LavenderIsp.cpp
  
  static void
  isp_row_out(uint8_t *va, const struct sweet_surface_plane *yp, const struct sweet_surface_plane *cp, uint32_t y,
-@@ -550,7 +550,7 @@
+@@ -690,7 +690,7 @@
  			int p10 = r1[b] << 2 | ((r1[l] >> (2 * kk)) & 3), p11 = r1[b + 1] << 2 | ((r1[l] >> (2 * kk + 2)) & 3);
  			int R, G, B;
  			if (front) {
