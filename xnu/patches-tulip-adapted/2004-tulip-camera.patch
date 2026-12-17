@@ -47,7 +47,7 @@
  	const char **names = cam_front ? front : rear;
  	const uint8_t *d = NULL;
  	uint32_t dsize = 0;
-@@ -519,17 +519,19 @@
+@@ -531,19 +531,21 @@
  			dsize = sz;
  		}
  	}
@@ -67,6 +67,8 @@
 +		printf("LV CAM: diag tables init=%u(%u) mode=%u(%u) st=%u(%u) sp=%u(%u)\n", cam_init.n, cam_init.data_type, cam_mode_tab.n, cam_mode_tab.data_type, cam_start.n, cam_start.data_type, cam_stop.n, cam_stop.data_type);
  		goto bad;
  	}
+ 	cam_data = d;                           /* (mk_camremode.py) */
+ 	cam_data_size = dsize;
  	{
 -		const uint8_t *o = d + 0xae238 + 0x60 * cam_res;      /* out info: width, height, line length, frame length */
 +		const uint8_t *o = d + 0xae220 + 0x60 * cam_res;      /* out info: width, height, line length, frame length */
