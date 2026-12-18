@@ -1,10 +1,7 @@
 --- a/iokit/Kernel/arm/LavenderIsp.cpp
 +++ b/iokit/Kernel/arm/LavenderIsp.cpp
-@@ -1576,8 +1576,16 @@ isp_command(const char *who, uint64_t uaddr, uint64_t ulen)
- 	case 0x21c:
- 		/* lavender (mk_ispstillreq.py): StillImageCaptureNow's capture command: one still may go out */
- 		s_isp_still_req++;
- 		what = "still capture: one still";
+@@ -1575,5 +1575,13 @@ isp_command(const char *who, uint64_t uaddr, uint64_t ulen)
+ 		what = "return all unused buffers";
  		break;
 +	case 0x222:
 +		/* tulip: bracket/NRF multi-still capture command (args: ch, count) */
@@ -14,6 +11,6 @@
 +			what = "still capture: bracket";
 +		}
 +		break;
- 	case 0x003:
- 		{
- 			/* lavender (mk_ispfast.py): the rate of the clock the frames are stamped with (19.2 MHz here) */
+ 	case 0x21c:
+ 		/* lavender (mk_ispstillreq.py): StillImageCaptureNow's capture command: one still may go out */
+ 		s_isp_still_req++;
