@@ -25,7 +25,14 @@ diff --git a/bsd/dev/sweet_cam.c b/bsd/dev/sweet_cam.c
 +	                               "libactuator_tulip_s5k2l7_qtech_ii_ak7374.so" };
 -		                       "libactuator_lavender_s5kgm1_ofilm_iii_dw9800.so" };
  	uint8_t *lib = NULL;
-@@ -1078,14 +1078,15 @@
+@@ -1072,20 +1072,21 @@
+ 	 * register +0, value +8, delay +20) */
+-	if (d == NULL || dsize < 0x300 || strnstr((const char *)d + 0x4a, "dw9800", 40) == NULL || le32(d + 0x90) == 0 ||
++	if (d == NULL || dsize < 0x300 || strnstr((const char *)d + 0x4a, "ak7374", 40) == NULL || le32(d + 0x90) == 0 ||
+ 	    le32(d + 0x90) > 0xfe || le16(d + 0xa4) < 8 || le16(d + 0xa4) > 12 || le32(d + 0xa8) < 1 || le32(d + 0xac) != 1 ||
+ 	    le32(d + 0x16c) == 0 || le32(d + 0x16c) > 16) {
+ 		goto bad;
+ 	}
  	cam_act.addr = le32(d + 0x90) >> 1;
  	cam_act.bits = le16(d + 0xa4);
 -	cam_act.reg = le16(d + 0xb4);
