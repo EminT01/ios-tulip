@@ -95,6 +95,11 @@ assert "wr(cr_vfe, 0x050, 1);" in cam, "1512/1536 GRBG missing!"
 assert "cpp_firmware_v1_12_0" in cam, "1514 CPP missing!"
 assert "s5k2l7" in cam, "2004 missing!"
 assert "gfirst = !odd" in Path("iokit/Kernel/arm/LavenderIspNeon.h").read_text(), "2005 missing!"
+p_n=Path("iokit/Kernel/arm/LavenderIspNeon.h"); t_n=p_n.read_text()
+old_a="\t\tif (j->front) {\n\t\t\tB = p00; G = (p01 + p10) >> 1; R = p11;"
+assert old_a in t_n, "ispn_awb missing!"
+p_n.write_text(t_n.replace(old_a, old_a.replace("if (j->front)","if (0 && j->front)",1), 1))
+assert "libchromatix_tulip_s5k2l7_ofilm_global_i_default_preview_3a.so" in Path("bsd/dev/sweet_cam.c").read_text()
 assert "lv_vfe_tint" in cam, "1542 vfetint missing!"
 assert "tulip_fs_blocks" in Path("bsd/dev/sweet_ufs.c").read_text(), "2007 HFS missing!"
 print("[+] PATCH CHECK OK: 1512-1543 + 2004-2007")
