@@ -93,6 +93,8 @@ cam = Path("bsd/dev/sweet_cam.c").read_text()
 assert "case 0x222:" in isp, "1517 HDR missing!"
 assert "wr(cr_vfe, 0x050, 1);" in cam, "1512/1536 GRBG missing!"
 assert "cpp_firmware_v1_12_0" in cam, "1514 CPP missing!"
+assert "s5k2l7" in cam, "2004 missing!"
+assert "gfirst = !odd" in Path("iokit/Kernel/arm/LavenderIspNeon.h").read_text(), "2005 missing!"
 assert "lv_vfe_tint" in cam, "1542 vfetint missing!"
 assert "tulip_fs_blocks" in Path("bsd/dev/sweet_ufs.c").read_text(), "2007 HFS missing!"
 print("[+] PATCH CHECK OK: 1512-1543 + 2004-2007")

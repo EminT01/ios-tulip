@@ -102,13 +102,13 @@ diff --git a/iokit/Kernel/arm/LavenderIspNeon.h b/iokit/Kernel/arm/LavenderIspNe
 -			G = (p00 + p11) >> 1; R = p01; B = p10;
 +			G = (p00 + p11) >> 1; R = p01; B = p10;
  		}
-@@ -359,5 +359,5 @@
+@@ -397,6 +397,6 @@
  	const uint32_t k = (uint32_t)r % 3;
  	if (t->ur[k] != (uint32_t)r) {
 -		const bool odd = (r & 1) != 0, gfirst = j->front ? odd : !odd, stat = (r & 3) == 0;
 +		const bool odd = (r & 1) != 0, gfirst = !odd, stat = (r & 3) == 0;
--		ispn_code(j, t->u[k] + ISPN_PAD, j->raw + (uint64_t)(uint32_t)r * j->rs, gfirst, gfirst ? 0 : 2, stat ? &st->gsum : NULL);
-+		ispn_code(j, t->u[k] + ISPN_PAD, j->raw + (uint64_t)(uint32_t)r * j->rs, gfirst, gfirst ? 0 : 2, stat ? &st->gsum : NULL);
+ 		ispn_code(j, t->u[k] + ISPN_PAD, j->raw + (uint64_t)(uint32_t)r * j->rs, (uint32_t)r, gfirst,
+ 		    gfirst ? 0 : 2, stat ? &st->gsum : NULL);
  		st->gn += stat ? j->rw / 2 : 0;
 @@ -395,5 +395,5 @@
  	const bool odd = (r & 1) != 0;
