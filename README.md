@@ -9,7 +9,7 @@ The phone boots Android again on the next reboot; nothing is flashed permanently
 image you choose to flash.
 
 > Research project, not a daily driver. See [ABOUT.md](ABOUT.md) for the why and
-> [HANDOFF.md](HANDOFF.md) for the detailed engineering notes (Turkish).
+> [HANDOFF.md](HANDOFF.md) for the detailed engineering notes 🇹🇷 (Turkish).
 
 ## Where we are
 
