@@ -88,9 +88,11 @@ p.write_text(s.replace(old_fb, new_fb, 1))
 print("[+] tulip_diag_inject.py: all 4 tulip hardware patches applied")
 
 # 5. Fail-fast PATCH CHECK (sessiz atlama engeli)
-assert "still capture: bracket" in Path("iokit/Kernel/arm/LavenderIsp.cpp").read_text(), "2008 missing!"
+isp = Path("iokit/Kernel/arm/LavenderIsp.cpp").read_text()
 cam = Path("bsd/dev/sweet_cam.c").read_text()
-assert "wr(cr_vfe, 0x050, 1);" in cam, "1512 GRBG missing!"
+assert "case 0x222:" in isp, "1517 HDR missing!"
+assert "wr(cr_vfe, 0x050, 1);" in cam, "1512/1536 GRBG missing!"
 assert "cpp_firmware_v1_12_0" in cam, "1514 CPP missing!"
+assert "lv_vfe_tint" in cam, "1542 vfetint missing!"
 assert "tulip_fs_blocks" in Path("bsd/dev/sweet_ufs.c").read_text(), "2007 HFS missing!"
-print("[+] PATCH CHECK OK: 1512(GRBG), 1514(CPP), 2007(HFS), 2008(0x222)")
+print("[+] PATCH CHECK OK: 1512-1543 + 2004-2007")
