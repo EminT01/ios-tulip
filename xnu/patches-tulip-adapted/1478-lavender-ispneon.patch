@@ -427,7 +427,7 @@ index 0000000..6518a1b
 +	for (uint32_t x = 0; x + 1 < j->rw; x += 4) {
 +		const int p00 = e[x], p01 = e[x + 1], p10 = o[x], p11 = o[x + 1];
 +		int R, G, B;
-+		if (j->front) {
++		if (0 && j->front) {
 +			B = p00; G = (p01 + p10) >> 1; R = p11;
 +		} else {
 +			G = (p00 + p11) >> 1; R = p01; B = p10;
