@@ -87,7 +87,7 @@ flowchart LR
 | [`tools/`](tools/) | ADT generation, payload packing, rootfs and debug tools |
 | [`userland/`](userland/) | GPU stack (EAGL/Mesa) and LVMetal |
 | [`docs/`](docs/) | Hardware notes, plans and write-ups |
-| `tools/mkadt_tulip_mixed.py` | Generates the device tree (`tulip-mixed-gpu-cam.adt`) from the stock tulip ADT |
+| `tools/mkadt_tulip_mixed.py` | Generates the device tree (`tulip-mixed-gpu-cam.adt`). The binary ADT is not tracked; build it locally, see [REHBER.md](docs/REHBER.md) |
 
 The `old-main` branch keeps the original 4K, CPU-rendered port for reference.
 

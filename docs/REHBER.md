@@ -25,6 +25,12 @@ CMDLINE="debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 unentitled_i
 # Uzunluk kontrolü (<= 588 bayt olmalı)
 echo -n "$CMDLINE" | wc -c
 
+# ADT (device tree) üret: ikili dosya olduğu için git'te tutulmaz, yerelde üretilir.
+# tools/d22ap.adt tabanından tulip ADT'si, sonra TOPAZ_MIXED/SWEET uyumlu ADT.
+# (--xr = 828x1792 @2x tuval; kendi kullandığın bayrakları ver)
+python3 tools/mkadt_tulip.py tulip.adt --xr
+python3 tools/mkadt_tulip_mixed.py tulip.adt tulip-mixed-gpu-cam.adt
+
 # Payload + boot.img üret
 python3 tools/mkpayload_tulip.py "$K" tulip-mixed-gpu-cam.adt payload.bin \
   --fw /mnt/c/vendor-fw --userland "$UDIR" --cmdline "$CMDLINE"
