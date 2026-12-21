@@ -1,7 +1,7 @@
-static BOOL regApp(NSString *path, NSString *ty);
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/message.h>
+static BOOL regApp(NSString *path, NSString *ty);
 #import <sys/stat.h>
 #import <zlib.h>
 
@@ -99,7 +99,7 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
     for (NSString *d in dirs) for (NSString *f in [fm contentsOfDirectoryAtPath:d error:nil])
         if ([f.pathExtension.lowercaseString isEqualToString:@"ipa"]) [found addObject:[NSURL fileURLWithPath:[d stringByAppendingPathComponent:f]]];
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Select .ipa" message:found.count?nil:@"No .ipa in Downloads" preferredStyle:0];
-    for (NSURL *u in found) [ac addAction:[UIAlertAction actionWithTitle:u.lastPathComponent style:0 handler:^(UIAlertAction *a){ [self documentPicker:nil didPickDocumentsAtURLs:@[u]]; }]];
+    for (NSURL *u in found) [ac addAction:[UIAlertAction actionWithTitle:u.lastPathComponent style:0 handler:^(UIAlertAction *a){ [self documentPicker:(id)nil didPickDocumentsAtURLs:@[u]]; }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"Browse Files..." style:0 handler:^(UIAlertAction *a){ UIDocumentPickerViewController *dp=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData,UTTypeItem] asCopy:YES]; dp.delegate=self; [self presentViewController:dp animated:YES completion:nil]; }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"Cancel" style:1 handler:nil]];
     [self presentViewController:ac animated:YES completion:nil];
