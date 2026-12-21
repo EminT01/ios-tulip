@@ -1,0 +1,21 @@
+name: tulip-ipa
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["userland/tulip-ipa/**", ".github/workflows/tulip-ipa.yml"]
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          mkdir -p out
+          xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -isysroot "$SDK" \
+            -fobjc-arc -Os -Wall userland/tulip-ipa/main.m \
+            -framework UIKit -framework Foundation -framework UniformTypeIdentifiers -lz -o out/TulipIPA
+          codesign -f -s - --entitlements userland/tulip-ipa/entitlements.plist out/TulipIPA
+          cp userland/tulip-ipa/Info.plist out/TulipIPA.plist
+      - uses: actions/upload-artifact@v4
+        with: { name: tulip-ipa, path: out/ }

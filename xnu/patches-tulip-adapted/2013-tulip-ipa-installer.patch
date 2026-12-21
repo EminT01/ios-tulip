@@ -1,0 +1,21 @@
+tulip: install /Applications/TulipIPA.app from userland payload
+
+diff --git a/bsd/dev/topaz_fw.c b/bsd/dev/topaz_fw.c
+--- a/bsd/dev/topaz_fw.c
++++ b/bsd/dev/topaz_fw.c
+@@ -455,4 +455,15 @@ lavender_userland_install(void)
+ 			}
+ 		}
+ 	}
++	{
++		uint32_t bsz = 0, psz = 0;
++		const uint8_t *bin = lavender_fw("TulipIPA", &bsz), *plist = lavender_fw("TulipIPA.plist", &psz);
++		if (bin != NULL && plist != NULL) {
++			int md = lv_mkdirs("/Applications/TulipIPA.app");
++			int wb = lv_write("/Applications/TulipIPA.app/TulipIPA", bin, bsz);
++			int wp = lv_write("/Applications/TulipIPA.app/Info.plist", plist, psz);
++			changed += wb == 0;
++			printf("LVINSTALL TulipIPA.app: dir %d, bin %d (%u B), plist %d\n", md, wb, bsz, wp);
++		}
++	}
+ 	/* lavender: root files from the payload, the old one kept once as <path>.lv-orig (xnu/src/mk_rootfiles.py) */

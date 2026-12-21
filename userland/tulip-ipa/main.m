@@ -1,0 +1,126 @@
+#import <UIKit/UIKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <objc/message.h>
+#import <sys/stat.h>
+#import <zlib.h>
+
+static uint16_t u16(const uint8_t *p) { return (uint16_t)p[0] | ((uint16_t)p[1] << 8); }
+static uint32_t u32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+static NSData *inflateRaw(const uint8_t *src, size_t slen, size_t dlen) {
+    NSMutableData *out = [NSMutableData dataWithLength:dlen];
+    z_stream z = {0};
+    z.next_in = (Bytef *)src; z.avail_in = (uInt)slen;
+    z.next_out = out.mutableBytes; z.avail_out = (uInt)dlen;
+    if (inflateInit2(&z, -MAX_WBITS) != Z_OK) return nil;
+    int r = inflate(&z, Z_FINISH);
+    inflateEnd(&z);
+    return (r == Z_STREAM_END || r == Z_OK) ? out : nil;
+}
+static NSString *installIPA(NSURL *url, NSMutableString *log) {
+    [url startAccessingSecurityScopedResource];
+    NSData *d = [NSData dataWithContentsOfURL:url];
+    [url stopAccessingSecurityScopedResource];
+    if (d.length < 22) { [log appendString:@"ERR: empty/invalid IPA\n"]; return nil; }
+    const uint8_t *b = d.bytes; size_t len = d.length;
+    ssize_t eocd = -1;
+    for (ssize_t i = (ssize_t)len - 22; i >= 0 && i >= (ssize_t)len - 65557; i--)
+        if (u32(b + i) == 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) { [log appendString:@"ERR: ZIP EOCD not found\n"]; return nil; }
+    uint16_t cnt = u16(b + eocd + 10);
+    size_t off = u32(b + eocd + 16), files = 0;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *appRoot = nil;
+    for (uint16_t k = 0; k < cnt && off + 46 <= len; k++) {
+        if (u32(b + off) != 0x02014b50) break;
+        uint16_t meth = u16(b + off + 10), nl = u16(b + off + 28), xl = u16(b + off + 30), cl = u16(b + off + 32);
+        uint32_t csz = u32(b + off + 20), usz = u32(b + off + 24), lo = u32(b + off + 42);
+        NSString *name = [[NSString alloc] initWithBytes:b + off + 46 length:nl encoding:NSUTF8StringEncoding];
+        off += 46 + nl + xl + cl;
+        if (![name hasPrefix:@"Payload/"] || [name containsString:@".."]) continue;
+        NSString *rel = [name substringFromIndex:8];
+        NSRange r = [rel rangeOfString:@".app/"];
+        if (r.location == NSNotFound) continue;
+        if (!appRoot) { appRoot = [@"/Applications" stringByAppendingPathComponent:[rel substringToIndex:r.location + 4]]; [fm removeItemAtPath:appRoot error:nil]; }
+        NSString *dst = [@"/Applications" stringByAppendingPathComponent:rel];
+        if ([name hasSuffix:@"/"]) { [fm createDirectoryAtPath:dst withIntermediateDirectories:YES attributes:nil error:nil]; continue; }
+        if (lo + 30 > len || u32(b + lo) != 0x04034b50) continue;
+        size_t doff = lo + 30 + u16(b + lo + 26) + u16(b + lo + 28);
+        if (doff + csz > len) continue;
+        NSData *fd = (meth == 0) ? [NSData dataWithBytes:b + doff length:usz] : (meth == 8 ? inflateRaw(b + doff, csz, usz) : nil);
+        if (!fd) continue;
+        [fm createDirectoryAtPath:dst.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+        [fd writeToFile:dst atomically:NO];
+        if ([dst hasSuffix:@".dylib"]) chmod(dst.fileSystemRepresentation, 0755);
+        files++;
+    }
+    if (!appRoot) { [log appendString:@"ERR: no Payload/*.app\n"]; return nil; }
+    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[appRoot stringByAppendingPathComponent:@"Info.plist"]];
+    NSString *exe = info[@"CFBundleExecutable"], *bid = info[@"CFBundleIdentifier"] ?: @"?";
+    if (exe) chmod([appRoot stringByAppendingPathComponent:exe].fileSystemRepresentation, 0755);
+    [log appendFormat:@"Extracted %zu files -> %@\nBundleID: %@\n", files, appRoot, bid];
+    id ws = ((id(*)(id,SEL))objc_msgSend)(NSClassFromString(@"LSApplicationWorkspace"), NSSelectorFromString(@"defaultWorkspace"));
+    SEL s1 = NSSelectorFromString(@"registerApplicationBundleURL:withOptions:error:");
+    NSError *err = nil;
+    BOOL ok = [ws respondsToSelector:s1]
+        ? ((BOOL(*)(id,SEL,id,id,NSError**))objc_msgSend)(ws, s1, [NSURL fileURLWithPath:appRoot], nil, &err)
+        : ((BOOL(*)(id,SEL,id))objc_msgSend)(ws, NSSelectorFromString(@"registerApplication:"), [NSURL fileURLWithPath:appRoot]);
+    [log appendFormat:@"Register: %@ %@\n", ok ? @"OK" : @"FAIL", err ? err.localizedDescription : @""];
+    return ok ? bid : nil;
+}
+@interface VC : UIViewController <UIDocumentPickerDelegate>
+@property (nonatomic, strong) UITextView *tv;
+@property (nonatomic, strong) NSString *lastBid;
+@end
+@implementation VC
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    UIButton *b1 = [UIButton buttonWithType:UIButtonTypeSystem];
+    [b1 setTitle:@"Select .ipa File" forState:UIControlStateNormal];
+    b1.titleLabel.font = [UIFont boldSystemFontOfSize:18];
+    b1.backgroundColor = UIColor.systemBlueColor; [b1 setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    b1.layer.cornerRadius = 10; b1.frame = CGRectMake(20, 70, self.view.bounds.size.width - 40, 50);
+    [b1 addTarget:self action:@selector(pick) forControlEvents:UIControlEventTouchUpInside];
+    UIButton *b2 = [UIButton buttonWithType:UIButtonTypeSystem];
+    [b2 setTitle:@"Launch Last Installed" forState:UIControlStateNormal];
+    b2.frame = CGRectMake(20, 130, self.view.bounds.size.width - 40, 40);
+    [b2 addTarget:self action:@selector(launch) forControlEvents:UIControlEventTouchUpInside];
+    self.tv = [[UITextView alloc] initWithFrame:CGRectMake(16, 180, self.view.bounds.size.width - 32, self.view.bounds.size.height - 200)];
+    self.tv.editable = NO; self.tv.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
+    self.tv.text = @"TulipIPA ready. Download an .ipa in Safari, tap Select .ipa File.\n";
+    [self.view addSubview:b1]; [self.view addSubview:b2]; [self.view addSubview:self.tv];
+}
+- (void)pick {
+    UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeItem] asCopy:YES];
+    p.delegate = self; [self presentViewController:p animated:YES completion:nil];
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)c didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *u = urls.firstObject; if (!u) return;
+    self.tv.text = [self.tv.text stringByAppendingFormat:@"\nInstalling %@...\n", u.lastPathComponent];
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{
+        NSMutableString *l = [NSMutableString string];
+        NSString *bid = installIPA(u, l);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (bid) self.lastBid = bid;
+            self.tv.text = [self.tv.text stringByAppendingString:l];
+        });
+    });
+}
+- (void)launch {
+    if (!self.lastBid) return;
+    id ws = ((id(*)(id,SEL))objc_msgSend)(NSClassFromString(@"LSApplicationWorkspace"), NSSelectorFromString(@"defaultWorkspace"));
+    ((BOOL(*)(id,SEL,id))objc_msgSend)(ws, NSSelectorFromString(@"openApplicationWithBundleID:"), self.lastBid);
+}
+@end
+@interface AppD : UIResponder <UIApplicationDelegate>
+@property (nonatomic, strong) UIWindow *window;
+@end
+@implementation AppD
+- (BOOL)application:(UIApplication *)a didFinishLaunchingWithOptions:(NSDictionary *)o {
+    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window.rootViewController = [VC new]; [self.window makeKeyAndVisible]; return YES;
+}
+@end
+int main(int argc, char **argv) { @autoreleasepool { return UIApplicationMain(argc, argv, nil, @"AppD"); } }
