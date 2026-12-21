@@ -12,7 +12,7 @@ Xiaomi Redmi Note 6 Pro (`tulip`) · Snapdragon 636 · Adreno 509
 ![Status](https://img.shields.io/badge/status-research_project-orange)
 [![Kernel CI](https://github.com/EminT01/ios-tulip/actions/workflows/xnu-tulip-mixed.yml/badge.svg?branch=main)](https://github.com/EminT01/ios-tulip/actions/workflows/xnu-tulip-mixed.yml)
 
-[Build & flash guide (TR)](REHBER.md) · [Engineering notes (TR)](HANDOFF.md) · [About](ABOUT.md) · [Boot-args](docs/BOOT-ARGS.md)
+[Build & flash guide (TR)](docs/REHBER.md) · [Engineering notes (TR)](docs/HANDOFF.md) · [About](docs/ABOUT.md) · [Boot-args](docs/BOOT-ARGS.md)
 
 </div>
 
@@ -71,7 +71,7 @@ flowchart LR
    ```
 2. **Prepare the root filesystem** once, with `tools/mkiosroot.sh`. The `ios-root.yml` workflow does
    not upload the finished image, and the extra `sweet-root-fixes.py` script is not in the repository yet.
-3. **Pack, build and flash** `boot.img`: follow [REHBER.md](REHBER.md), which has the reference
+3. **Pack, build and flash** `boot.img`: follow [REHBER.md](docs/REHBER.md), which has the reference
    boot-args and recovery steps.
 
 ## Repository layout

@@ -1,10 +1,10 @@
 # REHBER — `tulip-16k-mixed` Günlük Derleme, Paketleme ve Flash Rehberi
 
-> Güncel proje durumu: [README → Status](README.md#status)
+> Güncel proje durumu: [README → Status](../README.md#status)
 
 > Bu rehber aktif **`tulip-16k-mixed`** dalı (16K Gold + 4K Silver, Adreno 509 GPU, Wi-Fi, Ses,
 > Safari çalışan sürüm) içindir. Teknik arka plan için [HANDOFF.md](HANDOFF.md), Safari düzeltmesi
-> için [docs/SAFARI-BLACK-SCREEN-FIX.md](docs/SAFARI-BLACK-SCREEN-FIX.md), yama kuralları için
+> için [docs/SAFARI-BLACK-SCREEN-FIX.md](SAFARI-BLACK-SCREEN-FIX.md), yama kuralları için
 > [xnu/README.md](xnu/README.md) dosyalarına bak.
 >
 > Eski 4K `VINCE` dalı (`main`) referans olarak dokunulmadan saklanmaktadır.

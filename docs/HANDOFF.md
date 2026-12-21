@@ -1,6 +1,6 @@
 # ios-tulip — Devir Teslim Notu
 
-> Güncel proje durumu: [README → Status](README.md#status)
+> Güncel proje durumu: [README → Status](../README.md#status)
 
 Son güncelleme: 2026-12-21
 
@@ -32,7 +32,7 @@ Redmi Note 6 Pro (`tulip`, SDM636, Adreno 509) üzerinde gerçek **iOS 16.7.16 (
 
 ## Safari Siyah Ekran Kök Nedeni ve Çözümü (2026-12-16)
 
-Tam analiz: [docs/SAFARI-BLACK-SCREEN-FIX.md](docs/SAFARI-BLACK-SCREEN-FIX.md).
+Tam analiz: [docs/SAFARI-BLACK-SCREEN-FIX.md](SAFARI-BLACK-SCREEN-FIX.md).
 
 - **Belirti:** SpringBoard ve diğer uygulamalar normalken Safari sayfa alanı (`com.apple.WebKit.GPU`) tamamen siyahtı (`IOSurface` tile'ları `uppn=0, nz=0`).
 - **Elenenler:** 4 çekirdek / Silver / 4K shadow (`4cpu-nomix`), tüm tulip çekirdek yamaları (ham `ios-lavender` çekirdeğiyle de siyahtı) ve `EAGLContext` / `libtopaz-gl.dylib` yüklemesi.

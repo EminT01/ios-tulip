@@ -1,6 +1,6 @@
 # About this project
 
-> Güncel proje durumu: [README → Status](README.md#status)
+> Güncel proje durumu: [README → Status](../README.md#status)
 
 ## What is it, really
 
@@ -60,4 +60,4 @@ That last part is the whole trick.
 ## What this is not
 
 It is not a way to run iOS apps on Android. It is not a daily driver, and it is not
-finished: the [README status table](README.md#status) says what works today.
+finished: the [README status table](../README.md#status) says what works today.
