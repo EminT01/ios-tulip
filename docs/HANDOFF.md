@@ -65,7 +65,7 @@ K=kernel-out-sync1454/xnu-tulip-mixed-kernel/kernel.development.sweet
 UDIR=userland-out-sync1454/topaz-userland
 CMDLINE="debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 wdt_test=no_user_checkin launchd_unsecure_cache=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_cpu_max_l=128 lv_silver_dvfs=1 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=8 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_cpu_mv_2208=1000 lv_isp=0 lv_ave=0"
 
-python3 tools/mkpayload_tulip.py "$K" tulip-mixed-gpu-cam.adt payload.bin \
+python3 tools/mkpayload_tulip.py "$K" tools/tulip-mixed-gpu-cam.adt payload.bin \
   --fw /mnt/c/vendor-fw --userland "$UDIR" --cmdline "$CMDLINE"
 TULIP_KA=0x48000000 python3 shim-tulip/build.py \
   '/mnt/c/Users/emint/Desktop/boot.img' shim-tulip/tools payload.bin
