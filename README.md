@@ -40,7 +40,7 @@ _Last updated: 2026-12-21_
 | ✅ | Wi-Fi, audio, modem | TAS2557 speaker amplifier |
 | ✅ | Storage | eMMC, journaled HFS+ |
 | ✅ | Kernel-side default boot-args, 12 MP stills | patches `2011`, `2012` (NEON; VFE1 off on SDM636) |
-| 🟡 | Camera NRF / HDR | Metal shader cache needs rebuilding |
+| 🟡 | Camera NRF / HDR | Disabled (empty `LVMC0003` cache; NRF shaders clip luma on Adreno 509) |
 | ❌ | Bluetooth | [Plan](docs/lavender/BT-PLAN.md) |
 | ❌ | On-device IPA installer, Portrait mode | Planned / low priority |
 
