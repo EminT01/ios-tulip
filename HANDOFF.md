@@ -1,14 +1,6 @@
 # ios-tulip — Devir Teslim Notu
 
-<!-- STATUS-2026-12-21-START -->
-> **Güncel Proje Durumu (2026-12-21 — Aktif dal: `tulip-16k-mixed`)**
-> - **Çalışanlar (Canlı Doğrulandı):** iOS 16.7.16 (`20H392`, D22AP) 16K Gold + 4K Silver (`TOPAZ_MIXED`); XTRM CPU OC Gold **2.457 GHz** (`2008`, `L=128`) + Silver **2.016 GHz** (`2009`, `L=96/105`); Adreno 509 GPU + A509 ECO fix (`c440c7f`, `430 MHz`, `2dba212` `LVMetal`/Mesa); **Arka (`S5K2L7`) + Ön (`S5K3T1`) Kamera video & fotoğraf çekim/kayıt** (`LVMC0003` boş cache ile beyaz-negatif çözüldü); WCN3990 Wi-Fi; TAS2557 Ses (`audio_ios=1`); Ekran 60Hz + Backlight; Safari; Haptics; Temiz journaled HFS+ (`2007`, `22747 MiB`); Saat UTC+3 `Europe/Istanbul` (`2010` v2).
-> - **Derleme / Test Aşamasında:** Temiz `1544`–`1562` (`1545-mixslots` unnest donması yüzünden çıkarıldı, `1551` `mediaserverd` RAM limiti dahil, CI `50786459519` yeşil); `2011-tulip-defaults` (36 altın ayar kernel varsayılanı, `CMDLINE` 552 B → 124 B); `2012-tulip-shot12-vfe1` (gerçek 12 MP `4032x3024` + `0xB0000000` tampon + VFE1 ön/arka GRBG `0x9c`/`0xca`).
-> - **Çalışmayan / Eksik / Bilinen Sınırlar:** Bluetooth (`bt=0`, sıradaki hedef `BT-PLAN.md` / `reason=1201`); Kamera NRF/HDR (`LVMetal.cache` yeni `2dba212` `spv2ir3` ile yeniden derlenecek); VFE1 donanım still (`lv_vfe_still=1`, `2012` ile canlı test bekliyor); Portre modu (`1549`–`1560`, öncelik dışı); On-device IPA yükleyici (`/Applications/`, planlandı); ABL 35 MB boot sınırı (`ul-part1` `libOSMesa` 35M + `ul-part2` 20M) ve `CMDLINE <= 589 B`.
-<!-- STATUS-2026-12-21-END -->
-> - **Derleme / Test Aşamasında:** Temiz `1544`–`1562` (`1545-mixslots` unnest donması yüzünden çıkarıldı, `1551` `mediaserverd` RAM limiti dahil, CI `50786459519` yeşil); `2011-tulip-defaults` (36 altın ayar kernel varsayılanı, `CMDLINE` 552 B → 124 B); `2012-tulip-shot12-vfe1` (gerçek 12 MP `4032x3024` + `0xB0000000` tampon + VFE1 ön/arka GRBG `0x9c`/`0xca`).
-> - **Çalışmayan / Eksik / Bilinen Sınırlar:** Bluetooth (`bt=0`, sıradaki hedef `BT-PLAN.md` / `reason=1201`); Kamera NRF/HDR (`LVMetal.cache` yeni `2dba212` `spv2ir3` ile yeniden derlenecek); VFE1 donanım still (`lv_vfe_still=1`, `2012` ile canlı test bekliyor); Portre modu (`1549`–`1560`, öncelik dışı); On-device IPA yükleyici (`/Applications/`, planlandı); ABL 35 MB boot sınırı (`ul-part1` `libOSMesa` 35M + `ul-part2` 20M) ve `CMDLINE <= 589 B`.
-<!-- STATUS-2026-12-21-END -->
+> Güncel proje durumu: [README → Status](README.md#status)
 
 Son güncelleme: 2026-12-21
 
@@ -44,9 +36,9 @@ Tam analiz: [docs/SAFARI-BLACK-SCREEN-FIX.md](docs/SAFARI-BLACK-SCREEN-FIX.md).
 
 - **Belirti:** SpringBoard ve diğer uygulamalar normalken Safari sayfa alanı (`com.apple.WebKit.GPU`) tamamen siyahtı (`IOSurface` tile'ları `uppn=0, nz=0`).
 - **Elenenler:** 4 çekirdek / Silver / 4K shadow (`4cpu-nomix`), tüm tulip çekirdek yamaları (ham `ios-lavender` çekirdeğiyle de siyahtı) ve `EAGLContext` / `libtopaz-gl.dylib` yüklemesi.
-- **Kök neden:** `tulip-mixed-gpu.adt` içinde `/product:artwork-display-gamut = b'P3\x00'` (iPhone X `D22AP.adt` mirası) kalmıştı. iOS/QuartzCore bu yüzden `WebKit.GPU` yüzeylerinde 2-plane 10-bit geniş renk formatı (`35` / `0x23`, 4+1=5 bayt) istiyordu; `SweetSurface` ise tek plane `BGRA` sunduğu için doğrulama `-1` dönüyordu. `ios-lavender/tools/mkadt.py` satır 162'de bu alan bilerek `"sRGB"` yapılmıştı.
+- **Kök neden:** `tulip-mixed-gpu-cam.adt` içinde `/product:artwork-display-gamut = b'P3\x00'` (iPhone X `D22AP.adt` mirası) kalmıştı. iOS/QuartzCore bu yüzden `WebKit.GPU` yüzeylerinde 2-plane 10-bit geniş renk formatı (`35` / `0x23`, 4+1=5 bayt) istiyordu; `SweetSurface` ise tek plane `BGRA` sunduğu için doğrulama `-1` dönüyordu. `ios-lavender/tools/mkadt.py` satır 162'de bu alan bilerek `"sRGB"` yapılmıştı.
 - **Kalıcı düzeltme:**
-  1. `tools/mkadt_tulip_mixed.py` içine `artwork-display-gamut = "sRGB"` eklendi ve `tulip-mixed-gpu.adt` yeniden üretildi.
+  1. `tools/mkadt_tulip_mixed.py` içine `artwork-display-gamut = "sRGB"` eklendi ve `tulip-mixed-gpu-cam.adt` yeniden üretildi.
   2. **Kritik not (MobileGestalt önbelleği):** iOS ilk açılışta `ArtworkDisplayGamut` değerini `/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist` dosyasına önbellekliyor. Yalnızca `sRGB` ADT'li boot imajı atmak, önceden `P3` ile açılmış rootfs'te siyah ekranı tek başına çözmedi. Temiz `ios16-root-fixed.simg` flaşlayıp (veya o `.plist` dosyasını silip) `sRGB` ADT ile boot edilince Safari anında düzeldi.
 
 ## Çekirdek ve Userland Yapısı
@@ -66,14 +58,14 @@ Tam analiz: [docs/SAFARI-BLACK-SCREEN-FIX.md](docs/SAFARI-BLACK-SCREEN-FIX.md).
 
 ## Altın `CMDLINE` ve Repack Komutları
 
-`CMDLINE` sınırı **≤ 484 bayt** (`mkpayload_tulip.py` sonuna ` lv_fwpa=0x42840000` = 19 bayt ekler; toplam sınır 503 bayt). Aşağıdaki referans `CMDLINE` **425 bayt**:
+`CMDLINE` sınırı **≤ 588 bayt** (`mkpayload_tulip.py` sonuna ` lv_fwpa=0x42840000` = 19 bayt ekler; toplam sınır 607 bayt). Aşağıdaki referans `CMDLINE` **425 bayt**:
 
 ```bash
 K=kernel-out-sync1454/xnu-tulip-mixed-kernel/kernel.development.sweet
 UDIR=userland-out-sync1454/topaz-userland
 CMDLINE="debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 wdt_test=no_user_checkin launchd_unsecure_cache=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_cpu_max_l=128 lv_silver_dvfs=1 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=8 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_cpu_mv_2208=1000 lv_isp=0 lv_ave=0"
 
-python3 tools/mkpayload_tulip.py "$K" tulip-mixed-gpu.adt payload.bin \
+python3 tools/mkpayload_tulip.py "$K" tulip-mixed-gpu-cam.adt payload.bin \
   --fw /mnt/c/vendor-fw --userland "$UDIR" --cmdline "$CMDLINE"
 TULIP_KA=0x48000000 python3 shim-tulip/build.py \
   '/mnt/c/Users/emint/Desktop/boot.img' shim-tulip/tools payload.bin
@@ -93,7 +85,7 @@ adb shell "dd if=/dev/block/bootdevice/by-name/userdata bs=4096 skip=5830650 cou
 
 - `artwork-display-gamut` gibi ADT özellikleri iOS'ta `MobileGestalt` tarafından ilk açılışta önbelleklenir; ADT değiştirdikten sonra mevcut rootfs'te değişiklik görünmüyorsa `com.apple.MobileGestalt.plist` temizlenmelidir.
 - `DYLD_INTERPOSE`, `dyld_shared_cache` içi çağrıları (`QuartzCore → IOSurfaceLock`) yakalamaz.
-- `CMDLINE` 484 baytı geçerse `mkpayload_tulip.py` `lv_fwpa` eklediğinde sınır aşılır; yeni boot-arg eklerken `echo -n "$CMDLINE" | wc -c` ile kontrol et.
+- `CMDLINE` 588 baytı geçerse `mkpayload_tulip.py` `lv_fwpa` eklediğinde sınır aşılır; yeni boot-arg eklerken `echo -n "$CMDLINE" | wc -c` ile kontrol et.
 - `git apply` için her zaman `-U3` bağlam kullan; push öncesi `git branch --show-current` ile `tulip-16k-mixed` dalında olduğunu doğrula (`main`'e dokunma).
 
 ## 2026-12-19 — Userdata/HFS+ Cozuldu & 1514-1543 Sync

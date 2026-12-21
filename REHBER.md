@@ -1,14 +1,6 @@
 # REHBER — `tulip-16k-mixed` Günlük Derleme, Paketleme ve Flash Rehberi
 
-<!-- STATUS-2026-12-21-START -->
-> **Güncel Proje Durumu (2026-12-21 — Aktif dal: `tulip-16k-mixed`)**
-> - **Çalışanlar (Canlı Doğrulandı):** iOS 16.7.16 (`20H392`, D22AP) 16K Gold + 4K Silver (`TOPAZ_MIXED`); XTRM CPU OC Gold **2.457 GHz** (`2008`, `L=128`) + Silver **2.016 GHz** (`2009`, `L=96/105`); Adreno 509 GPU + A509 ECO fix (`c440c7f`, `430 MHz`, `2dba212` `LVMetal`/Mesa); **Arka (`S5K2L7`) + Ön (`S5K3T1`) Kamera video & fotoğraf çekim/kayıt** (`LVMC0003` boş cache ile beyaz-negatif çözüldü); WCN3990 Wi-Fi; TAS2557 Ses (`audio_ios=1`); Ekran 60Hz + Backlight; Safari; Haptics; Temiz journaled HFS+ (`2007`, `22747 MiB`); Saat UTC+3 `Europe/Istanbul` (`2010` v2).
-> - **Derleme / Test Aşamasında:** Temiz `1544`–`1562` (`1545-mixslots` unnest donması yüzünden çıkarıldı, `1551` `mediaserverd` RAM limiti dahil, CI `50786459519` yeşil); `2011-tulip-defaults` (36 altın ayar kernel varsayılanı, `CMDLINE` 552 B → 124 B); `2012-tulip-shot12-vfe1` (gerçek 12 MP `4032x3024` + `0xB0000000` tampon + VFE1 ön/arka GRBG `0x9c`/`0xca`).
-> - **Çalışmayan / Eksik / Bilinen Sınırlar:** Bluetooth (`bt=0`, sıradaki hedef `BT-PLAN.md` / `reason=1201`); Kamera NRF/HDR (`LVMetal.cache` yeni `2dba212` `spv2ir3` ile yeniden derlenecek); VFE1 donanım still (`lv_vfe_still=1`, `2012` ile canlı test bekliyor); Portre modu (`1549`–`1560`, öncelik dışı); On-device IPA yükleyici (`/Applications/`, planlandı); ABL 35 MB boot sınırı (`ul-part1` `libOSMesa` 35M + `ul-part2` 20M) ve `CMDLINE <= 589 B`.
-<!-- STATUS-2026-12-21-END -->
-> - **Derleme / Test Aşamasında:** Temiz `1544`–`1562` (`1545-mixslots` unnest donması yüzünden çıkarıldı, `1551` `mediaserverd` RAM limiti dahil, CI `50786459519` yeşil); `2011-tulip-defaults` (36 altın ayar kernel varsayılanı, `CMDLINE` 552 B → 124 B); `2012-tulip-shot12-vfe1` (gerçek 12 MP `4032x3024` + `0xB0000000` tampon + VFE1 ön/arka GRBG `0x9c`/`0xca`).
-> - **Çalışmayan / Eksik / Bilinen Sınırlar:** Bluetooth (`bt=0`, sıradaki hedef `BT-PLAN.md` / `reason=1201`); Kamera NRF/HDR (`LVMetal.cache` yeni `2dba212` `spv2ir3` ile yeniden derlenecek); VFE1 donanım still (`lv_vfe_still=1`, `2012` ile canlı test bekliyor); Portre modu (`1549`–`1560`, öncelik dışı); On-device IPA yükleyici (`/Applications/`, planlandı); ABL 35 MB boot sınırı (`ul-part1` `libOSMesa` 35M + `ul-part2` 20M) ve `CMDLINE <= 589 B`.
-<!-- STATUS-2026-12-21-END -->
+> Güncel proje durumu: [README → Status](README.md#status)
 
 > Bu rehber aktif **`tulip-16k-mixed`** dalı (16K Gold + 4K Silver, Adreno 509 GPU, Wi-Fi, Ses,
 > Safari çalışan sürüm) içindir. Teknik arka plan için [HANDOFF.md](HANDOFF.md), Safari düzeltmesi
@@ -30,11 +22,11 @@ UDIR=userland-out-sync1454/topaz-userland
 
 CMDLINE="debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 wdt_test=no_user_checkin launchd_unsecure_cache=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=96 lv_silver_dvfs=1 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=8 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_cpu_mv_2208=1000 lv_isp=0 lv_ave=0"
 
-# Uzunluk kontrolü (<= 484 bayt olmalı)
+# Uzunluk kontrolü (<= 588 bayt olmalı)
 echo -n "$CMDLINE" | wc -c
 
 # Payload + boot.img üret
-python3 tools/mkpayload_tulip.py "$K" tulip-mixed-gpu.adt payload.bin \
+python3 tools/mkpayload_tulip.py "$K" tulip-mixed-gpu-cam.adt payload.bin \
   --fw /mnt/c/vendor-fw --userland "$UDIR" --cmdline "$CMDLINE"
 
 TULIP_KA=0x48000000 python3 shim-tulip/build.py \
@@ -44,7 +36,7 @@ cp shim-tulip/out/tulip-boot-16k.img /mnt/c/Users/emint/tulip.img
 ```
 
 > **Notlar:**
-> - `CMDLINE` **≤ 484 bayt** olmalıdır (`mkpayload_tulip.py` sonuna ` lv_fwpa=0x42840000` ekler, toplam sınır 503 bayt).
+> - `CMDLINE` **≤ 588 bayt** olmalıdır (`mkpayload_tulip.py` sonuna ` lv_fwpa=0x42840000` ekler, toplam sınır 607 bayt).
 > - `--userland "$UDIR"` parametresini mutlaka ver; verilmezse `libOSMesa.8.dylib` eksikliğinden açılışta dyld çöker.
 
 ## 2. Flash Etme (Windows CMD)
@@ -85,7 +77,7 @@ Rootfs hazırlama özeti (WSL):
 2. `~/sweet-root-fixes.py` ile `dyld_shared_cache_arm64.07` (`0xa1640`) yamasını ve `com.apple.remotemanagementd` kaydını uygula.
 3. `img2simg ios16-root-fixed.img ios16-root-fixed.simg` ile sparse imaja çevir.
 
-> **Safari / MobileGestalt uyarısı:** Eski `P3` ADT ile açılmış bir rootfs'te `com.apple.MobileGestalt.plist` içinde `P3` önbelleklenir ve Safari siyah kalır. `tulip-mixed-gpu.adt` (`sRGB`) ile temiz `ios16-root-fixed.simg` flaşladığında sorunsuz çalışır.
+> **Safari / MobileGestalt uyarısı:** Eski `P3` ADT ile açılmış bir rootfs'te `com.apple.MobileGestalt.plist` içinde `P3` önbelleklenir ve Safari siyah kalır. `tulip-mixed-gpu-cam.adt` (`sRGB`) ile temiz `ios16-root-fixed.simg` flaşladığında sorunsuz çalışır.
 
 ## 4. Çekirdek Logu (`kmsg`) Çekme (Windows CMD)
 
@@ -112,9 +104,9 @@ gh run list -R EminT01/ios-tulip -L 5
 
 | Belirti | Sebep | Çözüm |
 |---|---|---|
-| Safari sayfa alanı tamamen siyah | ADT `artwork-display-gamut=P3` veya eski `MobileGestalt` önbelleği | Güncel `tulip-mixed-gpu.adt` (`sRGB`) kullan + temiz `ios16-root-fixed.simg` flaşla (veya `com.apple.MobileGestalt.plist` sil) |
+| Safari sayfa alanı tamamen siyah | ADT `artwork-display-gamut=P3` veya eski `MobileGestalt` önbelleği | Güncel `tulip-mixed-gpu-cam.adt` (`sRGB`) kullan + temiz `ios16-root-fixed.simg` flaşla (veya `com.apple.MobileGestalt.plist` sil) |
 | Açılışta `libOSMesa.8.dylib` dyld hatası | Payload `--userland` olmadan paketlenmiş | `mkpayload_tulip.py` komutuna `--userland "$UDIR"` ekle |
-| `mkpayload_tulip.py` cmdline hatası / boot-arg kesilmesi | `CMDLINE > 484` bayt | `echo -n "$CMDLINE" \| wc -c` ile 484 bayt altında tut |
+| `mkpayload_tulip.py` cmdline hatası / boot-arg kesilmesi | `CMDLINE > 588` bayt | `echo -n "$CMDLINE" \| wc -c` ile 588 bayt altında tut |
 | `adb offline` veya `adb devices` boş | iOS açıkken USB takılı kalmış | Kapat → USB çıkar → Recovery aç → **sonra** USB tak |
 | `AdbWriteEndpointSync failed` | Fastboot oturumu takıldı | `fastboot reboot-bootloader` veya Recovery + `dd` |
 | Recovery'de HFS+ mount hatası | Recovery'de HFS+ sürücüsü yok | İmajı WSL'de `mount -t hfsplus -o loop,rw,force` ile düzenle |

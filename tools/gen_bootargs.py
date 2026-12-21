@@ -32,5 +32,5 @@ rem = [k for k in sorted(A) if k not in used]
 if rem:
     out += [f"## Diger ({len(rem)})\n", "| Boot-Arg | Patch | Aciklama / Kaynak |", "|---|---|---|"]
     out += [f"| `{k}` | {','.join(dict.fromkeys(x[0] for x in A[k]))} | {A[k][-1][1]} |" for k in rem]
-P.Path("BOOT-ARGS.md").write_text("\n".join(out)+"\n")
+P.Path("docs/BOOT-ARGS.md").write_text("\n".join(out)+"\n")
 print("BOOT-ARGS.md OK:", len(A), "args, other:", len(rem))

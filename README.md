@@ -1,135 +1,105 @@
+<div align="center">
+
 # ios-tulip
 
-<!-- STATUS-2026-12-21-START -->
-> **Güncel Proje Durumu (2026-12-21 — Aktif dal: `tulip-16k-mixed`)**
-> - **Çalışanlar (Canlı Doğrulandı):** iOS 16.7.16 (`20H392`, D22AP) 16K Gold + 4K Silver (`TOPAZ_MIXED`); XTRM CPU OC Gold **2.457 GHz** (`2008`, `L=128`) + Silver **2.016 GHz** (`2009`, `L=96/105`); Adreno 509 GPU + A509 ECO fix (`c440c7f`, `430 MHz`, `2dba212` `LVMetal`/Mesa); **Arka (`S5K2L7`) + Ön (`S5K3T1`) Kamera video & fotoğraf çekim/kayıt** (`LVMC0003` boş cache ile beyaz-negatif çözüldü); WCN3990 Wi-Fi; TAS2557 Ses (`audio_ios=1`); Ekran 60Hz + Backlight; Safari; Haptics; Temiz journaled HFS+ (`2007`, `22747 MiB`); Saat UTC+3 `Europe/Istanbul` (`2010` v2).
-> - **Derleme / Test Aşamasında:** Temiz `1544`–`1562` (`1545-mixslots` unnest donması yüzünden çıkarıldı, `1551` `mediaserverd` RAM limiti dahil, CI `50786459519` yeşil); `2011-tulip-defaults` (36 altın ayar kernel varsayılanı, `CMDLINE` 552 B → 124 B); `2012-tulip-shot12-vfe1` (gerçek 12 MP `4032x3024` + `0xB0000000` tampon + VFE1 ön/arka GRBG `0x9c`/`0xca`).
-> - **Çalışmayan / Eksik / Bilinen Sınırlar:** Bluetooth (`bt=0`, sıradaki hedef `BT-PLAN.md` / `reason=1201`); Kamera NRF/HDR (`LVMetal.cache` yeni `2dba212` `spv2ir3` ile yeniden derlenecek); VFE1 donanım still (`lv_vfe_still=1`, `2012` ile canlı test bekliyor); Portre modu (`1549`–`1560`, öncelik dışı); On-device IPA yükleyici (`/Applications/`, planlandı); ABL 35 MB boot sınırı (`ul-part1` `libOSMesa` 35M + `ul-part2` 20M) ve `CMDLINE <= 589 B`.
-<!-- STATUS-2026-12-21-END -->
-> - **Derleme / Test Aşamasında:** Temiz `1544`–`1562` (`1545-mixslots` unnest donması yüzünden çıkarıldı, `1551` `mediaserverd` RAM limiti dahil, CI `50786459519` yeşil); `2011-tulip-defaults` (36 altın ayar kernel varsayılanı, `CMDLINE` 552 B → 124 B); `2012-tulip-shot12-vfe1` (gerçek 12 MP `4032x3024` + `0xB0000000` tampon + VFE1 ön/arka GRBG `0x9c`/`0xca`).
-> - **Çalışmayan / Eksik / Bilinen Sınırlar:** Bluetooth (`bt=0`, sıradaki hedef `BT-PLAN.md` / `reason=1201`); Kamera NRF/HDR (`LVMetal.cache` yeni `2dba212` `spv2ir3` ile yeniden derlenecek); VFE1 donanım still (`lv_vfe_still=1`, `2012` ile canlı test bekliyor); Portre modu (`1549`–`1560`, öncelik dışı); On-device IPA yükleyici (`/Applications/`, planlandı); ABL 35 MB boot sınırı (`ul-part1` `libOSMesa` 35M + `ul-part2` 20M) ve `CMDLINE <= 589 B`.
-<!-- STATUS-2026-12-21-END -->
+**iOS 16.7.16 running natively on a 2018 Android phone**
 
-**Real iOS 16.7.16 on a 2018 Android phone: Xiaomi Redmi Note 6 Pro (`tulip`, Snapdragon 636).**
+Xiaomi Redmi Note 6 Pro (`tulip`) · Snapdragon 636 · Adreno 509
 
-Apple's open-source XNU kernel (`xnu-8796.141.3`, the iOS 16 generation), built from source with our
-patch series, boots an iPhone X (`D22AP`, `20H392`) userland (`launchd`, `backboardd`, SpringBoard,
-Safari, system apps) directly on the phone's own CPU, GPU, memory, interrupt controller, and eMMC.
-No emulation, no virtual machine.
+![iOS](https://img.shields.io/badge/iOS-16.7.16_(20H392)-black?logo=apple)
+![XNU](https://img.shields.io/badge/XNU-8796.141.3-blue)
+![SoC](https://img.shields.io/badge/SoC-SDM636-red?logo=qualcomm&logoColor=white)
+![Status](https://img.shields.io/badge/status-research_project-orange)
+[![Kernel CI](https://github.com/EminT01/ios-tulip/actions/workflows/xnu-tulip-mixed.yml/badge.svg?branch=tulip-16k-mixed)](https://github.com/EminT01/ios-tulip/actions/workflows/xnu-tulip-mixed.yml)
 
-> Research project, not a daily driver. See [ABOUT.md](ABOUT.md) for the why,
-> [HANDOFF.md](HANDOFF.md) for detailed engineering notes (Turkish), [REHBER.md](REHBER.md) for the
-> daily build/flash guide (Turkish), and [docs/SAFARI-BLACK-SCREEN-FIX.md](docs/SAFARI-BLACK-SCREEN-FIX.md)
-> for the WebKit/Safari wide-color root-cause write-up.
+[Build & flash guide (TR)](REHBER.md) · [Engineering notes (TR)](HANDOFF.md) · [About](ABOUT.md) · [Boot-args](docs/BOOT-ARGS.md)
 
-## Branches
+</div>
 
-| Branch | Architecture | Status |
-|---|---|---|
-| **`tulip-16k-mixed`** *(active)* | 16K Gold + 4K Silver (`TOPAZ_MIXED=1`, `MACHINE_CONFIG=SWEET`), Adreno 509 GPU, Wi-Fi, Audio, Modem, Safari fixed | Active development |
-| **`main`** *(legacy, untouched)* | Original 4K `VINCE` CPU-rendered port (`xnu/patches/`) | Preserved as-is for history/reference |
+---
 
-## Where we are (`tulip-16k-mixed`)
+Apple's open-source XNU kernel, built from source with a patch series, boots the iPhone X
+(`D22AP`) userland (`launchd`, `backboardd`, SpringBoard, Safari and system apps) directly on the
+phone's own hardware. No emulation, no virtual machine.
 
-SpringBoard, apps, keyboard, and **Safari web rendering** all work with Adreno 509 GPU acceleration,
-all 8 CPU cores (4× Kryo 260 Gold @ 16K granule + 4× Kryo 260 Silver @ 4K granule), wide RAM,
-Wi-Fi, audio, and modem enabled.
+> [!WARNING]
+> Research project, not a daily driver. Installing the iOS root filesystem **erases Android's
+> `userdata` partition**. Kernels in this port can overclock the CPU. Use at your own risk.
 
-| Area | State | Notes |
-|---|---|---|
-| Kernel build (CI) | works | `xnu-8796.141.3`, `MACHINE_CONFIG=SWEET`, `TOPAZ_MIXED=1` (`.github/workflows/xnu-tulip-mixed.yml`), patches in `xnu/patches-tulip-adapted/` (`0001..1562` synced from `ios-lavender` + `1500..2010` tulip patches) |
-| Boot chain (ABL → shim → XNU) | works | `shim-tulip/` boots Gold0 (`0x100`) in 16K granule at 1747 MHz; XNU DVFS up to 2.457 GHz Gold / 2.016 GHz Silver (XTRM OC) (`TULIP_KA=0x48000000`), relocates payload, jumps to XNU |
-| Device tree (ADT) | works | `tulip-mixed-gpu-cam.adt` generated by `tools/mkadt_tulip_mixed.py` (`iPhone10,3` / `D22AP`, `@2x` 828×1792 canvas, `artwork-display-gamut=sRGB`) |
-| SMP (`TOPAZ_MIXED`) | works | 8 cores (`cpus=8`): 4× Gold (`0x100..0x103`, 16K) + 4× Silver (`0x000..0x003`, 4K, `lv_mix_e=1 lv_mix_auto=1 lv_silver_dvfs=1`) |
-| RAM | works | Wide layout (`dram-base=0x40000000`, `dram-size=0xbeac0000`, `tulip-ram-holes=(0x85600000, 0xb1000000)`), patches `2002`/`2003` |
-| GPU (Adreno 509) | works | `gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35` + `userland/lavender-gpu` & `userland/lavender-mesa` (keyboard `imageindex` + `gltcflush=1` fixes included) |
-| Safari / WebKit.GPU | **works** | Fixed by forcing `/product:artwork-display-gamut = "sRGB"` in `tools/mkadt_tulip_mixed.py` + clean `MobileGestalt` cache (see `docs/SAFARI-BLACK-SCREEN-FIX.md`) |
-| LVMetal | partial | `userland/lavender-metal` built; `shaders.lvmc` not yet bundled |
-| Storage | works | eMMC 5.1, HFS+ root on `userdata` (`rd=ufsroot0 ufsrw=1 rootrw=1`) |
-| Display & Touch | works | 1080×2280 panel, `@2x` iPhone XR/11 canvas (828×1792, no notch corner radius), `sweetfb_hz=60`, `sweetbl=1`, `sweetkeys=1` |
-| Wi-Fi / Audio / Modem | works | `wifi=1 adsp=1 audio=1 audio_ios=1 modem=1` (`1500-tulip-tas2557` for TAS2557 amp) |
-| Camera / Video ISP | off | `lv_isp=0 lv_ave=0` |
+## Status
 
-## Hardware (`tulip` / SDM636)
+_Last updated: 2026-12-21_
 
-| Block | Value |
-|---|---|
-| SoC | Qualcomm SDM636: 4× Kryo 260 Gold (A73-class, 16K) + 4× Kryo 260 Silver (A53-class, 4K), ARMv8.0-A |
-| GPU | Adreno 509 (`lv_gpu_hi=430`) |
-| RAM | 3 GB (`dram-base=0x40000000`, `dram-size=0xbeac0000`, carveout holes `0x85600000`, `0xb1000000`) |
-| GIC | GICv3, distributor `0x17a00000`, redistributors `0x17b00000` |
-| Display | 1080×2280 panel, `@2x` 828×1792 logical canvas, `sRGB` gamut |
-| Storage | eMMC 5.1 (`userdata` = `/dev/block/mmcblk0p64`, `boot` = `/dev/block/mmcblk0p58`) |
-| Audio | Qualcomm ADSP + TAS2557 (`1500-tulip-tas2557`) |
-| Identity presented to iOS | `iPhone10,3` / `D22AP` (iOS 16.7.16 `20H392`), `artwork-display-gamut=sRGB` |
+| | Feature | Notes |
+|:-:|---|---|
+| ✅ | SpringBoard, apps, keyboard, Safari | [Safari black-screen write-up](docs/SAFARI-BLACK-SCREEN-FIX.md) |
+| ✅ | 8 cores | 4× Gold (16K pages) up to 2.457 GHz + 4× Silver (4K pages) up to 2.016 GHz |
+| ✅ | GPU | Adreno 509 at 430 MHz, Mesa |
+| ✅ | Display, touch, haptics | 1080×2280, 60 Hz, `@2x` 828×1792 canvas |
+| ✅ | Camera | Rear and front, photo and video |
+| ✅ | Wi-Fi, audio, modem | TAS2557 speaker amplifier |
+| ✅ | Storage | eMMC, journaled HFS+ |
+| 🧪 | Kernel-side default boot-args, 12 MP stills | patches `2011`, `2012`, being tested |
+| 🟡 | Camera NRF / HDR | Metal shader cache needs rebuilding |
+| ❌ | Bluetooth | [Plan](docs/lavender/BT-PLAN.md) |
+| ❌ | On-device IPA installer, Portrait mode | Planned / low priority |
 
-## Building & Running (`tulip-16k-mixed`)
+✅ works · 🧪 in testing · 🟡 partial · ❌ not working
 
-### 1. Build kernel and userland (GitHub Actions)
+## How it boots
 
-- **Kernel:** `.github/workflows/xnu-tulip-mixed.yml` → artifact `xnu-tulip-mixed-kernel` (`kernel.development.sweet`)
-- **Userland:** `.github/workflows/userland-lavender.yml` → artifact `topaz-userland`
-
-### 2. Prepare the iOS rootfs (once, or after changing `artwork-display-gamut`)
-
-Build the iPhone X 16.7.16 (`20H392`) HFS+ rootfs via `.github/workflows/ios-root.yml`, apply
-`~/sweet-root-fixes.py` (patches `dyld_shared_cache_arm64.07` offset `0xa1640` and adds
-`com.apple.remotemanagementd`), convert with `img2simg`, and flash to `userdata`:
-
-```bash
-fastboot flash userdata ios16-root-fixed.simg
+```mermaid
+flowchart LR
+    A[Android bootloader<br/>ABL] --> B[shim-tulip<br/>16K MMU, Gold clock]
+    B --> C[XNU 8796<br/>+ patch series]
+    C --> D[HFS+ root<br/>on eMMC]
+    D --> E[launchd]
+    E --> F[backboardd<br/>SpringBoard]
+    T[Device tree<br/>ADT] -.-> B
+    U[GPU userland<br/>Mesa] -.-> F
 ```
 
-> **Important (Safari fix):** On first boot, iOS caches `ArtworkDisplayGamut` into
-> `/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist`.
-> If you upgrade from an older `P3` ADT, either flash a clean `ios16-root-fixed.simg` or delete that
-> plist before booting the `sRGB` ADT.
+## Quick start
 
-### 3. Pack payload & build `boot.img` (WSL)
+**You need:** an unlocked `tulip`, WSL or Linux with `clang`, `lld`, `llvm` and Python 3,
+`fastboot`, your phone's stock `boot.img` and vendor firmware.
 
-```bash
-K=kernel-out-sync1454/xnu-tulip-mixed-kernel/kernel.development.sweet
-UDIR=userland-out-sync1454/topaz-userland
-CMDLINE="debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 wdt_test=no_user_checkin launchd_unsecure_cache=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=96 lv_silver_dvfs=1 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=8 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_cpu_mv_2208=1000 lv_isp=0 lv_ave=0"
-
-python3 tools/mkpayload_tulip.py "$K" tulip-mixed-gpu-cam.adt payload.bin \
-  --fw /mnt/c/vendor-fw --userland "$UDIR" --cmdline "$CMDLINE"
-TULIP_KA=0x48000000 python3 shim-tulip/build.py \
-  '/mnt/c/Users/emint/Desktop/boot.img' shim-tulip/tools payload.bin
-```
-
-> **CMDLINE limit:** Keep `$CMDLINE` at **≤ 484 bytes** (`mkpayload_tulip.py` appends
-> ` lv_fwpa=0x42840000` = 19 bytes; total limit is 503 bytes). The reference `CMDLINE` above is 425 bytes.
-
-Flash from Windows CMD:
-
-```cmd
-fastboot flash boot shim-tulip\out\tulip-boot-16k.img
-fastboot reboot
-```
+1. **Build** the kernel and userland with GitHub Actions:
+   ```bash
+   gh workflow run xnu-tulip-mixed.yml   --ref tulip-16k-mixed
+   gh workflow run userland-lavender.yml --ref tulip-16k-mixed
+   ```
+2. **Prepare the root filesystem** once, with `tools/mkiosroot.sh`. The `ios-root.yml` workflow does
+   not upload the finished image, and the extra `sweet-root-fixes.py` script is not in the repository yet.
+3. **Pack, build and flash** `boot.img`: follow [REHBER.md](REHBER.md), which has the reference
+   boot-args and recovery steps.
 
 ## Repository layout
 
-```
-xnu/patches-tulip-adapted/  active patch series (0001..1562 from ios-lavender + 1500..2010 tulip)
-xnu/README.md               patch series documentation & authoring rules
-shim-tulip/                 16K Gold0 bare-metal loader (C + AArch64 asm) & boot.img packer
-tools/                      mkadt_tulip_mixed.py, mkpayload_tulip.py, mkiosroot.sh
-userland/lavender-gpu/      Adreno / SweetSurface GL userland shim (keyboard & flush fixes)
-userland/lavender-mesa/     Mesa build for iOS userspace
-userland/lavender-metal/    LVMetal implementation
-docs/                       hardware notes, Safari black-screen root cause, upstream notes
-.github/workflows/          xnu-tulip-mixed.yml, userland-lavender.yml, ios-root.yml
-```
+| Path | Contents |
+|---|---|
+| [`xnu/patches-tulip-adapted/`](xnu/) | Active kernel patch series |
+| [`shim-tulip/`](shim-tulip/) | Bare-metal loader and `boot.img` packer |
+| [`tools/`](tools/) | ADT generation, payload packing, rootfs and debug tools |
+| [`userland/`](userland/) | GPU stack (EAGL/Mesa) and LVMetal |
+| [`docs/`](docs/) | Hardware notes, plans and write-ups |
+| `tulip-mixed-gpu-cam.adt` | Current device tree |
 
-> **Upstream naming note:** ADT `compatible` keeps `xiaomi,lavender` (kernel drivers match it) and
-> upstream patches/directories (`1xxx-lavender-*.patch`, `userland/lavender-*`) keep their names so
-> syncing with `ios-lavender` stays clean.
+The `main` branch keeps the original 4K, CPU-rendered port for reference.
+
+## Hardware
+
+| Block | Value |
+|---|---|
+| SoC | SDM636: 4× Kryo 260 Gold + 4× Kryo 260 Silver |
+| RAM | 3 GB |
+| Storage | eMMC 5.1 |
+| Identity presented to iOS | `iPhone10,3` / `D22AP` |
 
 ## Credits and licence
 
-The kernel is Apple's (APSL). The `tulip-16k-mixed` architecture builds on `zaken9090/ios-lavender`
-(SDM660) and `ios-sweet` (SM7150); the legacy `main` branch builds on `ios-sweet` and `vince`
-(SDM625). Tulip-specific work includes the 16K Gold0 shim, SDM636 Silver/wide-RAM/TAS2557/USB
-kernel patches, ADT generation (including the `sRGB` Safari fix), and payload tooling. Our own files
-are released for research and education; Apple's sources keep their own licence.
+Built on [`zaken9090/ios-lavender`](https://github.com/zaken9090/ios-lavender) (SDM660),
+[`MakrSas/ios-topaz`](https://github.com/MakrSas/ios-topaz) and `ios-sweet`;
+build tooling from [`blacktop/darwin-xnu-build`](https://github.com/blacktop/darwin-xnu-build).
+The kernel is Apple's (APSL). This repository's own files are shared for research and education.
+Not affiliated with or endorsed by Apple or Xiaomi.
