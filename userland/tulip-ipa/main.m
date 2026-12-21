@@ -61,7 +61,7 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
     NSString *exe = info[@"CFBundleExecutable"], *bid = info[@"CFBundleIdentifier"] ?: @"?";
     if (exe) chmod([appRoot stringByAppendingPathComponent:exe].fileSystemRepresentation, 0755);
     [log appendFormat:@"Extracted %zu files -> %@\nBundleID: %@\n", files, appRoot, bid];
-    NSError *err = nil; BOOL ok = (regApp(appRoot, @"User") || regApp(appRoot, @"System"));
+    NSError *err = nil; BOOL ok = ([NSFileManager.defaultManager removeItemAtPath:[appRoot stringByAppendingPathComponent:@"embedded.mobileprovision"] error:nil], regApp(appRoot, @"System"));
     [log appendFormat:@"Register: %@ %@\n", ok ? @"OK" : @"FAIL", err ? err.localizedDescription : @""];
     return ok ? bid : nil;
 }
@@ -153,7 +153,7 @@ static BOOL regApp(NSString *path, NSString *ty) {
     if (!d) return NO;
     d[@"ApplicationType"] = ty; d[@"Path"] = path; d[@"BundleName"] = path.lastPathComponent;
     d[@"CodeInfoIdentifier"] = d[@"CFBundleIdentifier"] ?: @"com.tulip.app";
-    d[@"SignerIdentity"] = @"Apple iPhone OS Application Signing";
+    d[@"IsDemotedApp"] = @NO; d[@"IsUpgradeable"] = @NO;
     id ws = ((id(*)(id,SEL))objc_msgSend)(NSClassFromString(@"LSApplicationWorkspace"), NSSelectorFromString(@"defaultWorkspace"));
     return ((BOOL(*)(id,SEL,id))objc_msgSend)(ws, NSSelectorFromString(@"registerApplicationDictionary:"), d);
 }
