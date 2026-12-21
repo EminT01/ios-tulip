@@ -1,3 +1,4 @@
+static BOOL regApp(NSString *path, NSString *ty);
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/message.h>
@@ -60,12 +61,7 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
     NSString *exe = info[@"CFBundleExecutable"], *bid = info[@"CFBundleIdentifier"] ?: @"?";
     if (exe) chmod([appRoot stringByAppendingPathComponent:exe].fileSystemRepresentation, 0755);
     [log appendFormat:@"Extracted %zu files -> %@\nBundleID: %@\n", files, appRoot, bid];
-    id ws = ((id(*)(id,SEL))objc_msgSend)(NSClassFromString(@"LSApplicationWorkspace"), NSSelectorFromString(@"defaultWorkspace"));
-    SEL s1 = NSSelectorFromString(@"registerApplicationBundleURL:withOptions:error:");
-    NSError *err = nil;
-    BOOL ok = [ws respondsToSelector:s1]
-        ? ((BOOL(*)(id,SEL,id,id,NSError**))objc_msgSend)(ws, s1, [NSURL fileURLWithPath:appRoot], nil, &err)
-        : ((BOOL(*)(id,SEL,id))objc_msgSend)(ws, NSSelectorFromString(@"registerApplication:"), [NSURL fileURLWithPath:appRoot]);
+    NSError *err = nil; BOOL ok = regApp(appRoot, @"System");
     [log appendFormat:@"Register: %@ %@\n", ok ? @"OK" : @"FAIL", err ? err.localizedDescription : @""];
     return ok ? bid : nil;
 }
@@ -93,8 +89,20 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
     [self.view addSubview:b1]; [self.view addSubview:b2]; [self.view addSubview:self.tv];
 }
 - (void)pick {
-    UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeItem] asCopy:YES];
-    p.delegate = self; [self presentViewController:p animated:YES completion:nil];
+    NSMutableArray<NSURL *> *found = [NSMutableArray array]; NSFileManager *fm = NSFileManager.defaultManager;
+    NSMutableArray *dirs = [NSMutableArray arrayWithArray:@[@"/private/var/mobile/Downloads", @"/private/var/mobile/Documents", @"/private/var/mobile/Media/Downloads", @"/private/var/tmp"]];
+    NSString *ag = @"/private/var/mobile/Containers/Shared/AppGroup";
+    for (NSString *g in [fm contentsOfDirectoryAtPath:ag error:nil]) {
+        NSString *fp = [[ag stringByAppendingPathComponent:g] stringByAppendingPathComponent:@"File Provider Storage"];
+        [dirs addObject:fp]; [dirs addObject:[fp stringByAppendingPathComponent:@"Downloads"]];
+    }
+    for (NSString *d in dirs) for (NSString *f in [fm contentsOfDirectoryAtPath:d error:nil])
+        if ([f.pathExtension.lowercaseString isEqualToString:@"ipa"]) [found addObject:[NSURL fileURLWithPath:[d stringByAppendingPathComponent:f]]];
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Select .ipa" message:found.count?nil:@"No .ipa in Downloads" preferredStyle:0];
+    for (NSURL *u in found) [ac addAction:[UIAlertAction actionWithTitle:u.lastPathComponent style:0 handler:^(UIAlertAction *a){ [self documentPicker:nil didPickDocumentsAtURLs:@[u]]; }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"Browse Files..." style:0 handler:^(UIAlertAction *a){ UIDocumentPickerViewController *dp=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData,UTTypeItem] asCopy:YES]; dp.delegate=self; [self presentViewController:dp animated:YES completion:nil]; }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"Cancel" style:1 handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)c didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSURL *u = urls.firstObject; if (!u) return;
