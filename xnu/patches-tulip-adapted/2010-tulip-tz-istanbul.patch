@@ -13,7 +13,7 @@ index 3a1c001..7c2e109 100644
  int tulip_mgreset_try(void);
  int
  tulip_mgreset_try(void)
-@@ -136,12 +138,20 @@ tulip_mgreset_try(void)
+@@ -136,12 +138,22 @@ tulip_mgreset_try(void)
  	static const char mg_new[] = "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist.lv-new";
  	uint32_t mgreset = 0;
  
@@ -23,13 +23,15 @@ index 3a1c001..7c2e109 100644
  	if (!lv_exists("/private/var")) {
  		return 0;
  	}
++	extern int sweet_unlink(const char *path);
++	extern int sweet_symlink(const char *target, const char *link);
 +	static const char tz[] = "/private/var/db/timezone/localtime";
-+	static const char tz_orig[] = "/private/var/db/timezone/localtime.lv-orig";
-+	if (lv_exists("/private/var/db/timezone") && !lv_exists(tz_orig)) {
-+		static const uint8_t tr_tzif[121] = { 0x54, 0x5a, 0x69, 0x66, 0x32, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x2a, 0x30, 0x00, 0x00, 0x2b, 0x30, 0x33, 0x00, 0x00, 0x00, 0x54, 0x5a, 0x69, 0x66, 0x32, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x2a, 0x30, 0x00, 0x00, 0x2b, 0x30, 0x33, 0x00, 0x00, 0x00, 0x0a, 0x3c, 0x2b, 0x30, 0x33, 0x3e, 0x2d, 0x33, 0x0a };
-+		int r = lv_exists(tz) ? sweet_rename(tz, tz_orig) : 0;
-+		int w = lv_write(tz, tr_tzif, sizeof(tr_tzif));
-+		printf("LVINSTALL tulip timezone -> Europe/Istanbul (UTC+3): mv=%d wr=%d\n", r, w);
++	static const char tz_v2[] = "/private/var/db/timezone/localtime.lv-tr3-v2";
++	if (lv_exists("/private/var/db/timezone") && !lv_exists(tz_v2)) {
++		int u = lv_exists(tz) ? sweet_unlink(tz) : 0;
++		int s = sweet_symlink("/var/db/timezone/zoneinfo/Europe/Istanbul", tz);
++		if (s == 0) { static const uint8_t ok[1] = {49}; lv_write(tz_v2, ok, 1); }
++		printf("LVINSTALL tulip tz symlink Istanbul: ul=%d sym=%d\n", u, s);
 +	}
 +	if (!PE_parse_boot_argn("lv_mgreset", &mgreset, sizeof(mgreset)) || mgreset == 0) {
 +		return 1;
@@ -37,3 +39,20 @@ index 3a1c001..7c2e109 100644
  	if (mgreset == 1 && lv_exists(mg)) {
  		printf("LVINSTALL tulip MobileGestalt cache -> .lv-old: %d\n", sweet_rename(mg, mg_old));
  	} else if (mgreset == 2 && lv_exists(mg_old)) {
+diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -14670,9 +14670,13 @@
+ int
+ sweet_rename(const char *from, const char *to)
+ {
+ 	return renameat_internal(vfs_context_kernel(), AT_FDCWD, CAST_USER_ADDR_T(from), AT_FDCWD, CAST_USER_ADDR_T(to),
+ 	           UIO_SYSSPACE, 0);
+ }
++int sweet_unlink(const char *p);
++int sweet_unlink(const char *p) { return unlinkat_internal(vfs_context_kernel(), AT_FDCWD, NULLVP, CAST_USER_ADDR_T(p), UIO_SYSSPACE, 0); }
++int sweet_symlink(const char *t, const char *l);
++int sweet_symlink(const char *t, const char *l) { return symlinkat_internal(vfs_context_kernel(), CAST_USER_ADDR_T(t), AT_FDCWD, CAST_USER_ADDR_T(l), UIO_SYSSPACE); }
+ 
+ /* lavender (xnu/src/mk_bbfw.py): mkdir of a kernel path, for the installer in bsd/dev/topaz_fw.c */
+ int sweet_mkdir(const char *path, int mode);
