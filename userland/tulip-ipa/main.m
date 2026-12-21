@@ -104,6 +104,7 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
     [ac addAction:[UIAlertAction actionWithTitle:@"Cancel" style:1 handler:nil]];
     [self presentViewController:ac animated:YES completion:nil];
 }
+
 - (void)documentPicker:(UIDocumentPickerViewController *)c didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSURL *u = urls.firstObject; if (!u) return;
     self.tv.text = [self.tv.text stringByAppendingFormat:@"\nInstalling %@...\n", u.lastPathComponent];
