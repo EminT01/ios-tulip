@@ -102,3 +102,5 @@ adb shell "dd if=/dev/block/bootdevice/by-name/userdata bs=4096 skip=5830650 cou
 - **Userland (`aa64242`/`c440c7f`, CI `50777572066`):** `ios-lavender` `2dba212` `LVMetal` + `Mesa a5xx` + `freedreno-a5xx-eco.patch` Adreno 509 fix (`ul-part1` `libOSMesa` 35M + `ul-part2` `LVMetal` 21M).
 - **XNU (`50778348727`):** `1544`-`1548`, `1551` (`mediaserverd` RAM limiti), `1556`, `1558`, `1561`, `1562`.
 - **BOOT-ARGS.md:** `515` arg. **SWEETLOG:** aktif veri `d[4096:4096+hdr[4]]`.
+- **Kamera Fotoğraf Çözüldü (2026-12-21):** Eski `spv2ir3` NRF `LVMetal.cache` luma'yı beyaz-negatif yapıyordu; 24 B boş `LVMC0003` cache ile ön+arka fotoğraf ve video normal renkte çekip Galeriye kaydediyor (`lv_vfe_still=0`).
+- **XNU Notu:** `1545-lavender-mixslots.patch` (`lv_mix_slots=65536` ile `unnest` donması) çıkarıldı; `1544`, `1546`–`1548`, `1551`, `1556`, `1558`, `1561`, `1562` aktif.
