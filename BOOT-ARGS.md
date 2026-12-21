@@ -170,7 +170,7 @@ Toplam **515** benzersiz boot-arg.
 | `lv_gpu_keptage` | 1505 | [PATCH] lavender: kept GPU buffers go after 60 s also in a program |
 | `lv_gpu_memacc` | 2006 | 2006-tulip-gpu-memacc.patch |
 | `lv_gpu_mhz` | 1026,1171,1177 | 1177-lavender-gpu-pll.patch |
-| `lv_gpu_pool_mb` | 1189,2003 | 2003-tulip-wide-ram-gpu-pool.patch |
+| `lv_gpu_pool_mb` | 1189,2003,2012 | 2012-tulip-shot12-vfe1.patch |
 | `lv_gpu_safe` | 1182 | 1182-lavender-gpu-safe.patch |
 | `lv_gpu_wd_ms` | 1184 | 1184-lavender-gpu-watchdog.patch |
 | `lv_gpumem` | 1013 | 1013-lavender-gpu-cp.patch |
@@ -568,6 +568,6 @@ Toplam **515** benzersiz boot-arg.
 | `lv_sharp` | 1527 | [PATCH] lavender: sharpness from the CPP |
 | `lv_shot` | 1516 | [PATCH] lavender: photos at the back sensor's 12 megapixels |
 | `lv_shot_c` | 1516,1544 | [PATCH] lavender: photos developed by the second VFE out of memory |
-| `lv_shot_gain` | 1516 | [PATCH] lavender: photos at the back sensor's 12 megapixels |
+| `lv_shot_gain` | 1516,2012 | 2012-tulip-shot12-vfe1.patch |
 | `lv_shot_skip` | 1516,1531 | [PATCH] lavender: a shorter pause around a 12 megapixel photo |
 | `lv_shot_y` | 1516,1544 | [PATCH] lavender: photos developed by the second VFE out of memory |
