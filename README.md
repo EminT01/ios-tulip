@@ -40,7 +40,6 @@ _Last updated: 2026-12-21_
 | ✅ | Wi-Fi, audio, modem | TAS2557 speaker amplifier |
 | ✅ | Storage | eMMC, journaled HFS+ |
 | ✅ | Kernel-side default boot-args, 12 MP stills | patches `2011`, `2012` (NEON; VFE1 off on SDM636) |
-| ❌ | Camera NRF / HDR | Dropped: it broke the picture, the camera stays as it is |
 | ❌ | Bluetooth | [Plan](docs/lavender/BT-PLAN.md) |
 | ❌ | On-device IPA installer, Portrait mode | Planned / low priority |
 
