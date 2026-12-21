@@ -111,3 +111,8 @@ adb shell "dd if=/dev/block/bootdevice/by-name/userdata bs=4096 skip=5830650 cou
 - **TulipIPA (`2013` + `userland/tulip-ipa/`):** `/Applications/TulipIPA.app` eklendi; `bbd_wrap.c` + `LSApplicationWorkspace registerApplicationDictionary:` ile Ana Ekranda dogrulandi.
 - **Lavender Sync:** `1563-vbatguard`, `1566-ispblack`, `1571-rdiscan` eklendi; `2011`'e `lv_shot=0` ve `Camera` Metal eklendi.
 - **UI & Guc:** `images[2048]` + `patch_tcflush.py` geri yuklendi. Titresim `lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500`, standby `lv_sleep=1 lv_sns_lphz=1` (`lv_panel_sleep=3`, `lv_ddr_off_khz=200000`, `lv_gpu_off=3` varsayilan acik).
+
+## 2026-12-22 — TulipIPA, Lavender 1563-1571 Sync & UI/Pil Duzeltmeleri
+- **TulipIPA (`2013` + `userland/tulip-ipa/`):** `/Applications/TulipIPA.app` eklendi; `bbd_wrap.c` + `LSApplicationWorkspace registerApplicationDictionary:` ile Ana Ekranda dogrulandi.
+- **Lavender Sync:** `1563-vbatguard`, `1566-ispblack`, `1571-rdiscan` eklendi; `2011`'e `lv_shot=0` ve `Camera` Metal eklendi.
+- **UI & Guc:** `images[2048]` + `patch_tcflush.py` geri yuklendi. Titresim `lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500`, standby `lv_sleep=1 lv_sns_lphz=1` (`lv_panel_sleep=3`, `lv_ddr_off_khz=200000`, `lv_gpu_off=3` varsayilan acik).
