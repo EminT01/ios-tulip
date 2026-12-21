@@ -1,13 +1,10 @@
 # Tulip Camera Bring-up (S5K2L7 + S5K3T1)
 
-## Fixes
-1. boot-arg lv_isp_platform=0xc0 (1442 switched default to 0xa0, blocking mediaserverd sel 58).
-2. Commented out adapt_lavender_for_tulip.py in .github/workflows/xnu-tulip-mixed.yml (was wiping 1455..1476 and 2004-tulip-camera.patch).
-3. Updated init table offset in 2004-tulip-camera.patch from 0x9f58 (init[0] sw-reset) to 0xfd28 (init[1]: 94 entries S5K2L7, 581 entries S5K3T1).
+## Verified (2026-12-21)
+- **Rear S5K2L7** (`2004`/`2005`, AK7374 AF, GBRG chromatix CCM/AWB) + **Front S5K3T1** (GRBG): live preview & video working; Camera icon & Settings restored (`tulip-mixed-gpu-cam.adt`).
+- **XNU `1544`–`1562`** (`1551` `mediaserverd` limit) + **Userland `2dba212`** (`LVMetal` + `Mesa a5xx` + Adreno 509 ECO).
+- `lv_vfe_still=0` prevents shutter freeze.
 
-## Verified
-- S5K2L7 streaming 2016x1512 -> 1504x1128 420f in 14 ms, 0 table errors, 0 overflow, live preview in Camera.app.
-
-## Next
-- Adapt 1421 autofocus for AK7374 (libactuator_tulip_s5k2l7_ofilm_i_ak7374.so) instead of lavender DW9800.
-- Verify S5K2L7 Bayer order/AWB and S5K3T1 front camera.
+## Open
+- Fix blown-out white-negative still photo luma (`tulip-mixed-gpu-cam-min.adt` test).
+- Adapt `1516-lavender-shot12.patch` for true 12 MP `S5K2L7` (`4032x3024`).

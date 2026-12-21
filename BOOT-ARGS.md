@@ -1,6 +1,6 @@
 # Tulip (`tulip-16k-mixed`) Boot-Args Referansi
 
-Toplam **486** benzersiz boot-arg.
+Toplam **515** benzersiz boot-arg.
 
 ## Guc, Uyku & Pil (43)
 
@@ -11,11 +11,11 @@ Toplam **486** benzersiz boot-arg.
 | `lv_battery` | 1168 | 1168-lavender-battery-gauge.patch |
 | `lv_bootlogo_wake` | 1339 | [PATCH] lavender 1339 logo wake |
 | `lv_bt_idle_ms` | 1282 | [PATCH] lavender 1282 bt idle |
-| `lv_ddr_off_khz` | 1269,1347 | [PATCH] lavender 1347 gpu rail |
+| `lv_ddr_off_khz` | 1269,1347,1540 | [PATCH] lavender: the DRAM clock stays up while the camera runs |
 | `lv_gpu_off` | 1347 | [PATCH] lavender 1347 gpu rail |
 | `lv_gpu_off_lvl` | 1347 | [PATCH] lavender 1347 gpu rail |
 | `lv_gpu_wake_hi` | 1350 | [PATCH] lavender 1350 blank swap |
-| `lv_panel_sleep` | 1267 | [PATCH] lavender 1267 panelsleep |
+| `lv_panel_sleep` | 1267,1547 | [PATCH] lavender: the backlight is iOS's own, and the panel sleeps, |
 | `lv_rpm_scale` | 1141 | 1141-lavender-rpm-clock-scaling.patch |
 | `lv_sleep` | 1042,1319 | lavender: 1 = really off |
 | `lv_sleepramp_ms` | 1327 | [PATCH] lavender 1327 sleep ramp |
@@ -50,7 +50,7 @@ Toplam **486** benzersiz boot-arg.
 | `sweetfb_latch_sleep` | 1143 | 1143-lavender-latch-sleep.patch |
 | `sweettouch_idle_ms` | 1262 | [PATCH] lavender 1262 touchirq |
 
-## CPU, DVFS & Mixed 16K+4K (87)
+## CPU, DVFS & Mixed 16K+4K (91)
 
 | Boot-Arg | Patch | Aciklama / Kaynak |
 |---|---|---|
@@ -69,9 +69,10 @@ Toplam **486** benzersiz boot-arg.
 | `lv_cpu_dvfs_up` | 1174 | 1174-lavender-cpu-dvfs.patch |
 | `lv_cpu_max_l` | 1174,1508 | [PATCH] lavender: the Gold cores at most 1747 MHz while the camera |
 | `lv_cpu_min_l` | 1174,1508 | [PATCH] lavender: the Gold cores at most 1747 MHz while the camera |
-| `lv_cpu_mv_1958` | 1176 | 1176-lavender-cpu-volt-hi.patch |
-| `lv_cpu_mv_2150` | 1176 | 1176-lavender-cpu-volt-hi.patch |
-| `lv_cpu_mv_2208` | 1176 | 1176-lavender-cpu-volt-hi.patch |
+| `lv_cpu_mv_1958` | 1176,2008 | 2008-tulip-gold-oc-2457.patch |
+| `lv_cpu_mv_2150` | 1176,2008 | 2008-tulip-gold-oc-2457.patch |
+| `lv_cpu_mv_2208` | 1176,2008 | 2008-tulip-gold-oc-2457.patch |
+| `lv_cpu_mv_2457` | 2008 | 2008-tulip-gold-oc-2457.patch |
 | `lv_cpu_mv_lo` | 1175 | 1175-lavender-cpu-volt.patch |
 | `lv_cpu_mv_mid` | 1175 | 1175-lavender-cpu-volt.patch |
 | `lv_cpu_touch_ms` | 1174,1508 | [PATCH] lavender: the Gold cores at most 1747 MHz while the camera |
@@ -80,7 +81,7 @@ Toplam **486** benzersiz boot-arg.
 | `lv_cpuinfo` | 1160,1165 | 1165-lavender-thermal-guard.patch |
 | `lv_cx_sets` | 1177,1347 | [PATCH] lavender 1347 gpu rail |
 | `lv_ddr_bench` | 1138,1141 | 1141-lavender-rpm-clock-scaling.patch |
-| `lv_ddr_khz` | 1008,1138,1141,1269,1347 | [PATCH] lavender 1347 gpu rail |
+| `lv_ddr_khz` | 1008,1138,1141,1269,1347,1540 | [PATCH] lavender: the DRAM clock stays up while the camera runs |
 | `lv_em` | 1255 | [PATCH] lavender 1255 energy |
 | `lv_em_eload` | 1255 | [PATCH] lavender 1255 energy |
 | `lv_em_fit` | 1255 | [PATCH] lavender 1255 energy |
@@ -119,10 +120,13 @@ Toplam **486** benzersiz boot-arg.
 | `lv_ramp_step_ms` | 1327 | [PATCH] lavender 1327 sleep ramp |
 | `lv_silver_dvfs` | 1345,2000 | 2000-tulip-silver-sdm636.patch |
 | `lv_silver_l` | 1202,1210,2000 | 2000-tulip-silver-sdm636.patch |
-| `lv_silver_lmax` | 2000 | 2000-tulip-silver-sdm636.patch |
-| `lv_silver_min_l` | 1345 | [PATCH] lavender 1345 silver dvfs |
-| `lv_silver_mv_lo` | 1345,2000 | 2000-tulip-silver-sdm636.patch |
-| `lv_silver_mv_mid` | 1345 | [PATCH] lavender 1345 silver dvfs |
+| `lv_silver_lmax` | 2000,2009 | 2009-tulip-silver-oc-2016.patch |
+| `lv_silver_max_l` | 2009 | 2009-tulip-silver-oc-2016.patch |
+| `lv_silver_min_l` | 1345,2009 | 2009-tulip-silver-oc-2016.patch |
+| `lv_silver_mv_1843` | 2009 | 2009-tulip-silver-oc-2016.patch |
+| `lv_silver_mv_2016` | 2009 | 2009-tulip-silver-oc-2016.patch |
+| `lv_silver_mv_lo` | 1345,2000,2009 | 2009-tulip-silver-oc-2016.patch |
+| `lv_silver_mv_mid` | 1345,2009 | 2009-tulip-silver-oc-2016.patch |
 | `lv_silver_volt` | 1345,2000 | 2000-tulip-silver-sdm636.patch |
 | `lv_tlbstat` | 1204,1343 | [PATCH] lavender 1343 idle defaults |
 | `modem_diag` | 1075 | 1075-lavender-modem-diag-servers.patch |
@@ -142,7 +146,7 @@ Toplam **486** benzersiz boot-arg.
 | `modem_wlrails` | 1138 | 1138-lavender-cleanup-wifi-logs.patch |
 | `sweetcpufreq` | 1000 | 1000-lavender-console-display.patch |
 
-## GPU & Metal (43)
+## GPU & Metal (44)
 
 | Boot-Arg | Patch | Aciklama / Kaynak |
 |---|---|---|
@@ -179,6 +183,7 @@ Toplam **486** benzersiz boot-arg.
 | `lv_surf_bpe` | 1229 | lavender (mk_surfbpe.py) |
 | `lv_surf_inval` | 1209 | 1209-lavender-gpu-written-surfaces.patch |
 | `lv_surf_inval_log` | 1209 | 1209-lavender-gpu-written-surfaces.patch |
+| `lv_surf_planes` | 1537 | [PATCH] lavender: the GPU takes mediaserverd's two-plane surfaces as |
 | `lv_surf_usecount` | 1308 | [PATCH] lavender 1308 iosurface use counts |
 | `lv_surf_wclean` | 1225 | [PATCH] lavender 1225 unlockclean |
 | `lv_surf_zflush` | 1224 | [PATCH] lavender 1224 zeroflush |
@@ -190,7 +195,7 @@ Toplam **486** benzersiz boot-arg.
 | `sweetsurf_arena` | 1029 | 1029-lavender-surface-arena.patch |
 | `sweetsurf_contig` | 1172 | 1172-lavender-contig-backoff.patch |
 
-## Ekran & Dokunmatik (46)
+## Ekran & Dokunmatik (47)
 
 | Boot-Arg | Patch | Aciklama / Kaynak |
 |---|---|---|
@@ -217,6 +222,7 @@ Toplam **486** benzersiz boot-arg.
 | `lv_orient_n` | 1352 | [PATCH] lavender 1352 orient time |
 | `lv_shot_freeze` | 1156 | 1156-lavender-shot-freeze.patch |
 | `lv_swipe_ms` | 1151 | 1151-lavender-swipe-8ms.patch |
+| `sweetbl` | 1547 | [PATCH] lavender: the backlight is iOS's own, and the panel sleeps, |
 | `sweetfb_fit` | 1004 | 1004-lavender-fit.patch |
 | `sweetfb_hz` | 1028,1173 | 1173-lavender-vlock-60hz.patch |
 | `sweetfb_lock` | 1028,1173 | 1173-lavender-vlock-60hz.patch |
@@ -241,7 +247,7 @@ Toplam **486** benzersiz boot-arg.
 | `sweetvolhome` | tulip_diag_inject.py | tulip_diag_inject.py |
 | `tulipfb_top` | tulip_diag_inject.py | tulip_diag_inject.py |
 
-## Kamera, ISP, AF, JPEG & CPP (94)
+## Kamera, ISP, AF, JPEG & CPP (105)
 
 | Boot-Arg | Patch | Aciklama / Kaynak |
 |---|---|---|
@@ -259,7 +265,7 @@ Toplam **486** benzersiz boot-arg.
 | `lv_af_settle` | 1421,1462,1463,1499 | [PATCH] lavender: the AF finds the peak from three positions |
 | `lv_af_step` | 1421,1423,1499 | [PATCH] lavender: the AF finds the peak from three positions |
 | `lv_af_zoomkeep` | 1482 | (mk_afzoom.py) |
-| `lv_cam_ae` | 1400,2004 | 2004-tulip-camera.patch |
+| `lv_cam_ae` | 1400,1522,1523,2004 | 2004-tulip-camera.patch |
 | `lv_cam_aetarget` | 1422,1451 | [PATCH] lavender: high frame rates - the sensor mode follows the |
 | `lv_cam_afcap` | 1450 | [PATCH] lavender: the back camera reports its autofocus to H10ISP |
 | `lv_cam_awb` | 1443,1451,1452 | [PATCH] lavender: one conversion for both outputs of a frame |
@@ -291,6 +297,10 @@ Toplam **486** benzersiz boot-arg.
 | `lv_cpp_c` | 1514 | [PATCH] lavender: the camera post processor (CPP): power, firmware, |
 | `lv_cpp_clk` | 1514 | [PATCH] lavender: the camera post processor (CPP): power, firmware, |
 | `lv_cpp_fw` | 1514 | [PATCH] lavender: the camera post processor (CPP): power, firmware, |
+| `lv_cpp_stb` | 1515 | [PATCH] lavender: photos through the CPP's noise reduction |
+| `lv_cpp_still` | 1515 | [PATCH] lavender: photos through the CPP's noise reduction |
+| `lv_cpp_str` | 1515 | [PATCH] lavender: photos through the CPP's noise reduction |
+| `lv_cpp_sty` | 1515 | [PATCH] lavender: photos through the CPP's noise reduction |
 | `lv_cpp_wc` | 1514 | [PATCH] lavender: the camera post processor (CPP): power, firmware, |
 | `lv_cpp_wy` | 1514 | [PATCH] lavender: the camera post processor (CPP): power, firmware, |
 | `lv_cpp_y` | 1514 | [PATCH] lavender: the camera post processor (CPP): power, firmware, |
@@ -307,6 +317,7 @@ Toplam **486** benzersiz boot-arg.
 | `lv_isp_fps` | 1398,1400,1443,1451,1452 | [PATCH] lavender: one conversion for both outputs of a frame |
 | `lv_isp_frames` | 1398,1400,1443,1451,1452 | [PATCH] lavender: one conversion for both outputs of a frame |
 | `lv_isp_gyro_hz` | 1410,1415,1421 | [PATCH] lavender: autofocus of the main camera - DW9800 actuator and |
+| `lv_isp_hdr` | 1517 | [PATCH] lavender: the HDR photo's series of frames |
 | `lv_isp_log` | 1377,1384,1385,1386,1389,1402,1410,1415 | [PATCH 1/2] lavender 1415 isp frame metadata sections |
 | `lv_isp_meta` | 1415,1421,1423 | (mk_ispmeta.py) |
 | `lv_isp_motion` | 1410,1415,1421 | (mk_ispmotion.py) |
@@ -329,15 +340,21 @@ Toplam **486** benzersiz boot-arg.
 | `lv_m2s` | 1403 | [PATCH] lavender 1403 m2 scaler |
 | `lv_m2s_cw` | 1403,1472 | [PATCH] lavender: M2S 4:2:0 scaling (zoom) without a call per pixel |
 | `lv_m2s_fast` | 1461 | [PATCH] lavender: M2S writes a GPU-pool destination through the |
+| `lv_m2s_inplace` | 1538 | [PATCH] lavender: the scaler writes nothing outside its rectangle |
+| `lv_m2s_lazy` | 1520 | [PATCH] lavender: the video preview without the trip to P3 and the |
 | `lv_m2s_log` | 1403,1472,1474,1477 | [PATCH] lavender: M2S's P3 conversion and 10-bit packing with NEON |
 | `lv_m2s_neon` | 1477 | (mk_m2sneon.py) |
-| `lv_m2s_p3` | 1458 | [PATCH] lavender: the M2S scaler writes 10-bit packed 4:2:0 with the |
+| `lv_m2s_p3` | 1458,1520 | [PATCH] lavender: the video preview without the trip to P3 and the |
 | `lv_m2s_p420` | 1458 | [PATCH] lavender: the M2S scaler writes 10-bit packed 4:2:0 with the |
 | `lv_m2s_sbands` | 1472,1474,1477 | [PATCH] lavender: M2S's P3 conversion and 10-bit packing with NEON |
 | `lv_m2s_scale` | 1472,1474,1477 | (mk_m2sscale.py) |
 | `lv_m2s_shown` | 1474,1477 | (mk_m2sshown.py) |
 | `lv_m2s_swt` | 1472,1474 | [PATCH] lavender: M2S does not draw for 30 ms into a picture the |
-| `lv_vfe_pix` | 1512 | lavender (mk_vfepix.py) |
+| `lv_vfe_fade` | 1543 | [PATCH] lavender: no purple in the dark tones of dim previews and |
+| `lv_vfe_gap` | 1539 | [PATCH] lavender: space between the planes the hardware ISP writes |
+| `lv_vfe_pix` | 1512,1516 | lavender (mk_vfepix.py) |
+| `lv_vfe_still` | 1544 | [PATCH] lavender: photos developed by the second VFE out of memory |
+| `lv_vfe_tint` | 1542,1544 | [PATCH] lavender: photos developed by the second VFE out of memory |
 | `lv_vfe_video` | 1512 | [PATCH] lavender: the hardware ISP - VFE0 pixel path makes the camera |
 
 ## Video Codec (Venus & AVE) (43)
@@ -436,7 +453,7 @@ Toplam **486** benzersiz boot-arg.
 | `lv_jack_fake` | 1278,1280 | [PATCH] lavender 1280 jack hal |
 | `lv_jack_sim` | 1280 | [PATCH] lavender 1280 jack hal |
 | `lv_lpass_wait` | 1342 | [PATCH] lavender 1342 lpass clk |
-| `lv_mgreset` | 1105,1118,1501 | 1501-tulip-mgreset.patch |
+| `lv_mgreset` | 1105,1118,1501,2010 | 2010-tulip-tz-istanbul.patch |
 | `lv_mic` | 1274,1281 | [PATCH] lavender 1281 audio idle |
 | `lv_mic_ch` | 1274 | [PATCH] lavender 1274 mic |
 | `lv_mic_gain` | 1274 | [PATCH] lavender 1274 mic |
@@ -534,11 +551,23 @@ Toplam **486** benzersiz boot-arg.
 | `sweetsample_s` | 1032 | 1032-lavender-sampler-timing.patch |
 | `sweetstderr` | 1058,1061,1387 | [PATCH] lavender 1387 stderr list |
 
-## Diger (4)
+## Diger (16)
 
 | Boot-Arg | Patch | Aciklama / Kaynak |
 |---|---|---|
+| `lv_aematrix` | 1535 | [PATCH] lavender: iOS gets the AE matrix and stops summing pixels |
+| `lv_hotpix` | 1530 | [PATCH] lavender: hot pixels |
+| `lv_lsc` | 1522,1528 | [PATCH] lavender: local tones by the shading mesh |
+| `lv_lsc_dim` | 1522,1528 | [PATCH] lavender: local tones by the shading mesh |
+| `lv_ltm` | 1528 | [PATCH] lavender: local tones by the shading mesh |
 | `lv_metrics` | 1160,1165,1170 | 1170-lavender-gpu-vbif.patch |
 | `lv_metrics_khz` | 1160,1165,1170 | 1170-lavender-gpu-vbif.patch |
 | `lv_metrics_self` | 1343 | [PATCH] lavender 1343 idle defaults |
 | `lv_metrics_top` | 1160,1165,1170 | 1170-lavender-gpu-vbif.patch |
+| `lv_msd_extra` | 1551 | [PATCH] lavender: mediaserverd has room for the GPU driver that lives |
+| `lv_sharp` | 1527 | [PATCH] lavender: sharpness from the CPP |
+| `lv_shot` | 1516 | [PATCH] lavender: photos at the back sensor's 12 megapixels |
+| `lv_shot_c` | 1516,1544 | [PATCH] lavender: photos developed by the second VFE out of memory |
+| `lv_shot_gain` | 1516 | [PATCH] lavender: photos at the back sensor's 12 megapixels |
+| `lv_shot_skip` | 1516,1531 | [PATCH] lavender: a shorter pause around a 12 megapixel photo |
+| `lv_shot_y` | 1516,1544 | [PATCH] lavender: photos developed by the second VFE out of memory |

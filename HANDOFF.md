@@ -1,6 +1,6 @@
 # ios-tulip — Devir Teslim Notu
 
-Son güncelleme: 2026-12-16
+Son güncelleme: 2026-12-21
 
 ## Proje ve Dallar
 
@@ -14,8 +14,8 @@ Redmi Note 6 Pro (`tulip`, SDM636, Adreno 509) üzerinde gerçek **iOS 16.7.16 (
 ## Mevcut Durum (`tulip-16k-mixed`)
 
 ### Çalışıyor
-- **Boot zinciri:** ABL → `shim-tulip` (`TULIP_KA=0x48000000`, Gold0 `0x100` 16K açılış 1747 MHz → XNU DVFS 2.2 GHz Gold / 1.84 GHz Silver) → XNU (`xnu-8796.141.3`) → eMMC HFS+ root → `launchd` → SpringBoard
-- **SMP (8 çekirdek, `TOPAZ_MIXED`):** 4× Gold (`0x100..0x103`, 16K) + 4× Silver (`0x000..0x003`, 4K, `lv_mix_e=1 lv_mix_auto=1 lv_silver_dvfs=1 lv_silver_lmax=96`)
+- **Boot zinciri:** ABL → `shim-tulip` (`TULIP_KA=0x48000000`, Gold0 `0x100` 16K açılış 1747 MHz → XTRM OC 2.457 GHz Gold / 2.016 GHz Silver) → XNU (`xnu-8796.141.3`) → eMMC HFS+ root → `launchd` → SpringBoard
+- **SMP (8 çekirdek, `TOPAZ_MIXED`):** 4× Gold (`0x100..0x103`, 16K) + 4× Silver (`0x000..0x003`, 4K, `lv_mix_e=1 lv_mix_auto=1 lv_silver_dvfs=1 lv_silver_lmax=105 lv_cpu_max_l=128`)
 - **Wide RAM:** `dram-base=0x40000000`, `dram-size=0xbeac0000`, `tulip-ram-holes=(0x85600000, 0xb1000000)` (`2002-tulip-wide-ram`, `2003-tulip-wide-ram-gpu-pool`)
 - **GPU (Adreno 509):** `gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35` + `userland/lavender-gpu` ve `userland/lavender-mesa`
 - **Klavye:** `userland/lavender-gpu` içindeki `patch_imageindex.py` (`256→2048`, `1024→4096`) ve `patch_tcflush.py` (`gltcflush=1`) düzeltmeleriyle çalışıyor
@@ -61,7 +61,7 @@ Tam analiz: [docs/SAFARI-BLACK-SCREEN-FIX.md](docs/SAFARI-BLACK-SCREEN-FIX.md).
 ```bash
 K=kernel-out-sync1454/xnu-tulip-mixed-kernel/kernel.development.sweet
 UDIR=userland-out-sync1454/topaz-userland
-CMDLINE="debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 wdt_test=no_user_checkin launchd_unsecure_cache=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=96 lv_silver_dvfs=1 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=8 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_cpu_mv_2208=1000 lv_isp=0 lv_ave=0"
+CMDLINE="debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 wdt_test=no_user_checkin launchd_unsecure_cache=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_cpu_max_l=128 lv_silver_dvfs=1 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=8 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_cpu_mv_2208=1000 lv_isp=0 lv_ave=0"
 
 python3 tools/mkpayload_tulip.py "$K" tulip-mixed-gpu.adt payload.bin \
   --fw /mnt/c/vendor-fw --userland "$UDIR" --cmdline "$CMDLINE"
@@ -96,3 +96,9 @@ adb shell "dd if=/dev/block/bootdevice/by-name/userdata bs=4096 skip=5830650 cou
 - **Silver 2.016 GHz (`2009`, CI `50667997451`)**: `L=96/105` (`1843/2016 MHz`), `960/1028 mV`, APM (`+0x04/+0x0c`) + `pwrcl` mem-acc (`0x179d1360/1364`). Live verified: `430 s` @ `2016 MHz 100%`, `1028 mV apc acc 3`, 0 crashes (`LVS downs: 73`).
 - **Stability**: `lv_stall=0`, `lv_therm_ios=0`, GPU `lv_gpu_hi=430` (`rec 0/0`), HFS+ clean (`22.7 GB`, 0 corrupt).
 - **Camera**: `lv_vfe_still=0` (no shutter freeze), `tulip-mixed-gpu-cam.adt` (`/arm-io/isp` + `/product/camera`) restores Camera icon & Settings; rear+front video OK.
+
+## 2026-12-21 — Timezone (UTC+3), Userland 2dba212 + A509 ECO & XNU 1544-1562
+- **Timezone (`2010`, CI `50765149966`):** `sweet_unlink` + `sweet_symlink` ile `/private/var/db/timezone/localtime` -> `/var/db/timezone/zoneinfo/Europe/Istanbul` symlink (UTC+3 canli dogrulandi).
+- **Userland (`aa64242`/`c440c7f`, CI `50777572066`):** `ios-lavender` `2dba212` `LVMetal` + `Mesa a5xx` + `freedreno-a5xx-eco.patch` Adreno 509 fix (`ul-part1` `libOSMesa` 35M + `ul-part2` `LVMetal` 21M).
+- **XNU (`50778348727`):** `1544`-`1548`, `1551` (`mediaserverd` RAM limiti), `1556`, `1558`, `1561`, `1562`.
+- **BOOT-ARGS.md:** `515` arg. **SWEETLOG:** aktif veri `d[4096:4096+hdr[4]]`.
