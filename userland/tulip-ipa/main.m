@@ -43,8 +43,8 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
         NSString *rel = [name substringFromIndex:8];
         NSRange r = [rel rangeOfString:@".app/"];
         if (r.location == NSNotFound) continue;
-        if (!appRoot) { appRoot = [@"/Applications" stringByAppendingPathComponent:[rel substringToIndex:r.location + 4]]; [fm removeItemAtPath:appRoot error:nil]; }
-        NSString *dst = [@"/Applications" stringByAppendingPathComponent:rel];
+        if (!appRoot) { appRoot = [@"/private/var/mobile/Applications" stringByAppendingPathComponent:[rel substringToIndex:r.location + 4]]; [fm removeItemAtPath:appRoot error:nil]; }
+        NSString *dst = [@"/private/var/mobile/Applications" stringByAppendingPathComponent:rel];
         if ([name hasSuffix:@"/"]) { [fm createDirectoryAtPath:dst withIntermediateDirectories:YES attributes:nil error:nil]; continue; }
         if (lo + 30 > len || u32(b + lo) != 0x04034b50) continue;
         size_t doff = lo + 30 + u16(b + lo + 26) + u16(b + lo + 28);
@@ -61,7 +61,7 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
     NSString *exe = info[@"CFBundleExecutable"], *bid = info[@"CFBundleIdentifier"] ?: @"?";
     if (exe) chmod([appRoot stringByAppendingPathComponent:exe].fileSystemRepresentation, 0755);
     [log appendFormat:@"Extracted %zu files -> %@\nBundleID: %@\n", files, appRoot, bid];
-    NSError *err = nil; BOOL ok = regApp(appRoot, @"System");
+    NSError *err = nil; BOOL ok = (regApp(appRoot, @"User") || regApp(appRoot, @"System"));
     [log appendFormat:@"Register: %@ %@\n", ok ? @"OK" : @"FAIL", err ? err.localizedDescription : @""];
     return ok ? bid : nil;
 }
