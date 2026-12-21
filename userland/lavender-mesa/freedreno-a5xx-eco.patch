@@ -19,7 +19,7 @@
 +      const char *e = getenv("FD_A5XX_ECO");
 +      on = !(e && e[0] == '0');
 +   }
-+   return on && ctx->screen->gpu_id == 512;
++   return on && (ctx->screen->gpu_id == 512 || ctx->screen->gpu_id == 509);
 +}
 +
  void
