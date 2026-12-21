@@ -91,16 +91,32 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
 - (void)pick {
     NSMutableArray<NSURL *> *found = [NSMutableArray array]; NSFileManager *fm = NSFileManager.defaultManager;
     NSMutableArray *dirs = [NSMutableArray arrayWithArray:@[@"/private/var/mobile/Downloads", @"/private/var/mobile/Documents", @"/private/var/mobile/Media/Downloads", @"/private/var/tmp"]];
-    NSString *ag = @"/private/var/mobile/Containers/Shared/AppGroup";
-    for (NSString *g in [fm contentsOfDirectoryAtPath:ag error:nil]) {
-        NSString *fp = [[ag stringByAppendingPathComponent:g] stringByAppendingPathComponent:@"File Provider Storage"];
-        [dirs addObject:fp]; [dirs addObject:[fp stringByAppendingPathComponent:@"Downloads"]];
+    for (NSString *base in @[@"/private/var/mobile/Containers/Shared/AppGroup", @"/private/var/mobile/Containers/Data/Application"]) {
+        for (NSString *g in [fm contentsOfDirectoryAtPath:base error:nil]) {
+            NSString *b = [base stringByAppendingPathComponent:g];
+            for (NSString *sub in @[@"File Provider Storage", @"File Provider Storage/Downloads", @"Documents", @"Documents/Downloads"])
+                [dirs addObject:[b stringByAppendingPathComponent:sub]];
+        }
     }
     for (NSString *d in dirs) for (NSString *f in [fm contentsOfDirectoryAtPath:d error:nil])
         if ([f.pathExtension.lowercaseString isEqualToString:@"ipa"]) [found addObject:[NSURL fileURLWithPath:[d stringByAppendingPathComponent:f]]];
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Select .ipa" message:found.count?nil:@"No .ipa in Downloads" preferredStyle:0];
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Select .ipa" message:[NSString stringWithFormat:@"Found %lu .ipa(s)", (unsigned long)found.count] preferredStyle:0];
     for (NSURL *u in found) [ac addAction:[UIAlertAction actionWithTitle:u.lastPathComponent style:0 handler:^(UIAlertAction *a){ [self documentPicker:(id)nil didPickDocumentsAtURLs:@[u]]; }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"Browse Files..." style:0 handler:^(UIAlertAction *a){ UIDocumentPickerViewController *dp=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData,UTTypeItem] asCopy:YES]; dp.delegate=self; [self presentViewController:dp animated:YES completion:nil]; }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"Download from URL..." style:0 handler:^(UIAlertAction *a){
+        UIAlertController *ua = [UIAlertController alertControllerWithTitle:@"IPA URL" message:nil preferredStyle:1];
+        [ua addTextFieldWithConfigurationHandler:^(UITextField *tf){ tf.placeholder = @"https://.../app.ipa"; }];
+        [ua addAction:[UIAlertAction actionWithTitle:@"Install" style:0 handler:^(UIAlertAction *x){
+            NSURL *u = [NSURL URLWithString:ua.textFields.firstObject.text]; if (!u) return;
+            self.tv.text = [self.tv.text stringByAppendingFormat:@"\nDownloading %@...\n", u.lastPathComponent];
+            [[NSURLSession.sharedSession downloadTaskWithURL:u completionHandler:^(NSURL *loc, NSURLResponse *r, NSError *e){
+                if (!loc) { dispatch_async(dispatch_get_main_queue(), ^{ self.tv.text = [self.tv.text stringByAppendingFormat:@"DL err: %@\n", e.localizedDescription]; }); return; }
+                NSURL *dst = [NSURL fileURLWithPath:@"/private/var/tmp/dl.ipa"]; [fm removeItemAtURL:dst error:nil]; [fm copyItemAtURL:loc toURL:dst error:nil];
+                dispatch_async(dispatch_get_main_queue(), ^{ [self documentPicker:(id)nil didPickDocumentsAtURLs:@[dst]]; });
+            }] resume];
+        }]];
+        [ua addAction:[UIAlertAction actionWithTitle:@"Cancel" style:1 handler:nil]];
+        [self presentViewController:ua animated:YES completion:nil];
+    }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"Cancel" style:1 handler:nil]];
     [self presentViewController:ac animated:YES completion:nil];
 }
