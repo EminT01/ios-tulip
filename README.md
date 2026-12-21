@@ -10,7 +10,7 @@ Xiaomi Redmi Note 6 Pro (`tulip`) · Snapdragon 636 · Adreno 509
 ![XNU](https://img.shields.io/badge/XNU-8796.141.3-blue)
 ![SoC](https://img.shields.io/badge/SoC-SDM636-red?logo=qualcomm&logoColor=white)
 ![Status](https://img.shields.io/badge/status-research_project-orange)
-[![Kernel CI](https://github.com/EminT01/ios-tulip/actions/workflows/xnu-tulip-mixed.yml/badge.svg?branch=tulip-16k-mixed)](https://github.com/EminT01/ios-tulip/actions/workflows/xnu-tulip-mixed.yml)
+[![Kernel CI](https://github.com/EminT01/ios-tulip/actions/workflows/xnu-tulip-mixed.yml/badge.svg?branch=main)](https://github.com/EminT01/ios-tulip/actions/workflows/xnu-tulip-mixed.yml)
 
 [Build & flash guide (TR)](REHBER.md) · [Engineering notes (TR)](HANDOFF.md) · [About](ABOUT.md) · [Boot-args](docs/BOOT-ARGS.md)
 
@@ -66,8 +66,8 @@ flowchart LR
 
 1. **Build** the kernel and userland with GitHub Actions:
    ```bash
-   gh workflow run xnu-tulip-mixed.yml   --ref tulip-16k-mixed
-   gh workflow run userland-lavender.yml --ref tulip-16k-mixed
+   gh workflow run xnu-tulip-mixed.yml   --ref main
+   gh workflow run userland-lavender.yml --ref main
    ```
 2. **Prepare the root filesystem** once, with `tools/mkiosroot.sh`. The `ios-root.yml` workflow does
    not upload the finished image, and the extra `sweet-root-fixes.py` script is not in the repository yet.
@@ -85,7 +85,7 @@ flowchart LR
 | [`docs/`](docs/) | Hardware notes, plans and write-ups |
 | `tulip-mixed-gpu-cam.adt` | Current device tree |
 
-The `main` branch keeps the original 4K, CPU-rendered port for reference.
+The `old-main` branch keeps the original 4K, CPU-rendered port for reference.
 
 ## Hardware
 

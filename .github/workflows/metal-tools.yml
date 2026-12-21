@@ -2,7 +2,7 @@ name: metal-host-tools
 on:
   workflow_dispatch:
   push:
-    branches: [tulip-16k-mixed]
+    branches: [main]
     paths: [".github/workflows/metal-tools.yml"]
 jobs:
   build:
