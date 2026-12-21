@@ -4,7 +4,7 @@
  	return arg_found;
  }
  
-+static char tulip_def[] = "debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_silver_l=91 lv_silver_dvfs=1 lv_silver_max_l=105 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=0 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_rpm_scale=1 lv_ddr_khz=1804800 lv_cpu_max_l=128 lv_cpu_mv_2208=1000 lv_therm_ios=0 lv_haptics=1 bt=0 lv_recorder=1 lv_emmc_kb=32 lv_vfe_still=0";
++static char tulip_def[] = "debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_silver_l=91 lv_silver_dvfs=1 lv_silver_max_l=105 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=0 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_rpm_scale=1 lv_ddr_khz=1804800 lv_cpu_max_l=128 lv_cpu_mv_2208=1000 lv_therm_ios=0 lv_haptics=1 bt=0 lv_recorder=1 lv_emmc_kb=32 lv_vfe_still=0";
 +static boolean_t tulip_def_on(char *a){int o=1;return !(PE_parse_boot_argn_internal(a,"tulip_defaults",&o,sizeof(o),FALSE)&&o==0);}
 +
  boolean_t
