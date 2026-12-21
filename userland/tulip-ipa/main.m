@@ -123,4 +123,4 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
     self.window.rootViewController = [VC new]; [self.window makeKeyAndVisible]; return YES;
 }
 @end
-int main(int argc, char **argv) { @autoreleasepool { return UIApplicationMain(argc, argv, nil, @"AppD"); } }
+int main(int argc, char **argv) { @autoreleasepool { if (argc>1 && !strcmp(argv[1],"--register")) { id ws=((id(*)(id,SEL))objc_msgSend)(NSClassFromString(@"LSApplicationWorkspace"),NSSelectorFromString(@"defaultWorkspace")); SEL s=NSSelectorFromString(@"registerApplicationBundleURL:withOptions:error:"); NSError *e=nil; NSURL *u=[NSURL fileURLWithPath:@"/Applications/TulipIPA.app"]; BOOL ok=[ws respondsToSelector:s]?((BOOL(*)(id,SEL,id,id,NSError**))objc_msgSend)(ws,s,u,nil,&e):((BOOL(*)(id,SEL,id))objc_msgSend)(ws,NSSelectorFromString(@"registerApplication:"),u); if (ok) [@"1" writeToFile:@"/private/var/db/.tulip-ipa-reg" atomically:YES encoding:4 error:nil]; return ok?0:1; } return UIApplicationMain(argc, argv, nil, @"AppD"); } }
