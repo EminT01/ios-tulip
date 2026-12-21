@@ -107,3 +107,6 @@ Built on [`zaken9090/ios-lavender`](https://github.com/zaken9090/ios-lavender) (
 build tooling from [`blacktop/darwin-xnu-build`](https://github.com/blacktop/darwin-xnu-build).
 The kernel is Apple's (APSL). This repository's own files are shared for research and education.
 Not affiliated with or endorsed by Apple or Xiaomi.
+
+### Milestone (2026-12-22): On-Device `.ipa` Installer (`TulipIPA`)
+- Native on-device `.ipa` download, extraction, and SpringBoard registration (`TulipIPA.app`) verified end-to-end on Redmi Note 6 Pro (`iSH.ipa` launches cleanly).
