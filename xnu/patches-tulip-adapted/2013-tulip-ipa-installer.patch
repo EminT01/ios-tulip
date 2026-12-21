@@ -16,19 +16,6 @@ diff --git a/bsd/dev/topaz_fw.c b/bsd/dev/topaz_fw.c
  	if (!PE_parse_boot_argn("lv_mgreset", &mgreset, sizeof(mgreset)) || mgreset == 0) {
  		return 1;
  	}
-@@ -150,6 +150,12 @@ tulip_mgreset_try(void)
- 		if (s == 0) { static const uint8_t ok[1] = {49}; lv_write(tz_v2, ok, 1); }
- 		printf("LVINSTALL tulip tz symlink Istanbul: ul=%d sym=%d\n", u, s);
- 	}
-+	static const char l1[]="/private/var/installd/Library/MobileInstallation/LastBuildInfo.plist",l2[]="/private/var/mobile/Library/MobileInstallation/LastBuildInfo.plist",mk[]="/private/var/db/.tulip-ipa-v1";
-+	if (lv_exists("/Applications/TulipIPA.app/TulipIPA") && !lv_exists(mk)) {
-+		int u1=lv_exists(l1)?sweet_unlink(l1):-1,u2=lv_exists(l2)?sweet_unlink(l2):-1;
-+		static const uint8_t ok[1]={49}; lv_write(mk,ok,1);
-+		printf("LVINSTALL tulip_ipa rescan: %d %d\n",u1,u2);
-+	}
- 	if (!PE_parse_boot_argn("lv_mgreset", &mgreset, sizeof(mgreset)) || mgreset == 0) {
- 		return 1;
- 	}
 @@ -455,4 +455,15 @@ lavender_userland_install(void)
  			}
  		}
