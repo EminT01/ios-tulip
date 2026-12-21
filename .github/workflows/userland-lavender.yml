@@ -64,6 +64,7 @@ jobs:
           python3 userland/lavender-gpu/patch_quietlog.py work/gpu/eagl.c
           python3 userland/lavender-gpu/patch_pace.py work/gpu/eagl.c
           python3 userland/lavender-gpu/patch_imageindex.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_tcflush.py work/gpu/eagl.c
           python3 userland/lavender-gpu/patch_dups.py work/gpu/eagl.c
           python3 userland/lavender-gpu/patch_memo.py work/gpu/eagl.c
           python3 userland/lavender-gpu/patch_vibrantcopy.py work/gpu/eagl.c
