@@ -123,4 +123,21 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
     self.window.rootViewController = [VC new]; [self.window makeKeyAndVisible]; return YES;
 }
 @end
-int main(int argc, char **argv) { @autoreleasepool { if (argc>1 && !strcmp(argv[1],"--register")) { id ws=((id(*)(id,SEL))objc_msgSend)(NSClassFromString(@"LSApplicationWorkspace"),NSSelectorFromString(@"defaultWorkspace")); SEL s=NSSelectorFromString(@"registerApplicationBundleURL:withOptions:error:"); NSError *e=nil; NSURL *u=[NSURL fileURLWithPath:@"/Applications/TulipIPA.app"]; BOOL ok=[ws respondsToSelector:s]?((BOOL(*)(id,SEL,id,id,NSError**))objc_msgSend)(ws,s,u,nil,&e):((BOOL(*)(id,SEL,id))objc_msgSend)(ws,NSSelectorFromString(@"registerApplication:"),u); if (ok) [@"1" writeToFile:@"/private/var/db/.tulip-ipa-reg" atomically:YES encoding:4 error:nil]; return ok?0:1; } return UIApplicationMain(argc, argv, nil, @"AppD"); } }
+static BOOL regApp(NSString *path, NSString *ty) {
+    NSMutableDictionary *d = [NSMutableDictionary dictionaryWithContentsOfFile:[path stringByAppendingPathComponent:@"Info.plist"]];
+    if (!d) return NO;
+    d[@"ApplicationType"] = ty; d[@"Path"] = path; d[@"BundleName"] = path.lastPathComponent;
+    d[@"CodeInfoIdentifier"] = d[@"CFBundleIdentifier"] ?: @"com.tulip.app";
+    d[@"SignerIdentity"] = @"Apple iPhone OS Application Signing";
+    id ws = ((id(*)(id,SEL))objc_msgSend)(NSClassFromString(@"LSApplicationWorkspace"), NSSelectorFromString(@"defaultWorkspace"));
+    return ((BOOL(*)(id,SEL,id))objc_msgSend)(ws, NSSelectorFromString(@"registerApplicationDictionary:"), d);
+}
+int main(int argc, char **argv) { @autoreleasepool {
+    if (argc > 1 && !strcmp(argv[1], "--register")) {
+        BOOL ok = regApp(@"/Applications/TulipIPA.app", @"System");
+        FILE *f = fopen("/dev/console", "w"); if (f) { fprintf(f, "TULIP_IPA_REG ok=%d\n", ok); fclose(f); }
+        if (ok) [@"1" writeToFile:@"/private/var/db/.tulip-ipa-reg" atomically:YES encoding:4 error:nil];
+        return ok ? 0 : 1;
+    }
+    return UIApplicationMain(argc, argv, nil, @"AppD");
+} }
