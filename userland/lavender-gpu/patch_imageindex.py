@@ -24,9 +24,9 @@ def sub(old, new):
 
 sub('''	struct image images[256];
 	unsigned image_count;
-''', '''	struct image images[2048];
+''', '''	struct image images[256];
 	unsigned image_count;
-	uint16_t image_index[4096];     /* lavender: texture name -> images[] + 1 (patch_imageindex.py) */
+	uint16_t image_index[1024];     /* lavender: texture name -> images[] + 1 (patch_imageindex.py) */
 ''')
 sub('''static struct image *
 image_of(struct eagl *e, GLuint texture)
@@ -44,10 +44,10 @@ image_index_build(struct eagl *e)
 {
 	memset(e->image_index, 0, sizeof(e->image_index));
 	for (unsigned i = 0; i < e->image_count; i++) {
-		unsigned h = (unsigned)(e->images[i].texture * 2654435761u) >> 20;
+		unsigned h = (unsigned)(e->images[i].texture * 2654435761u) >> 22;
 
 		while (e->image_index[h] != 0) {
-			h = (h + 1) & 4095;
+			h = (h + 1) & 1023;
 		}
 		e->image_index[h] = (uint16_t)(i + 1);
 	}
@@ -56,9 +56,9 @@ image_index_build(struct eagl *e)
 static struct image *
 image_of(struct eagl *e, GLuint texture)
 {
-	unsigned h = (unsigned)(texture * 2654435761u) >> 20;
+	unsigned h = (unsigned)(texture * 2654435761u) >> 22;
 
-	for (unsigned n = 0; n < 4096; n++) {
+	for (unsigned n = 0; n < 1024; n++) {
 		unsigned v = e->image_index[h];
 
 		if (v == 0) {
@@ -67,7 +67,7 @@ image_of(struct eagl *e, GLuint texture)
 		if (e->images[v - 1].texture == texture) {
 			return &e->images[v - 1];
 		}
-		h = (h + 1) & 4095;
+		h = (h + 1) & 1023;
 	}
 	return NULL;
 }

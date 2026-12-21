@@ -86,7 +86,8 @@ jobs:
           python3 userland/lavender-gpu/patch_sidefree.py work/gpu/eagl.c
           python3 userland/lavender-gpu/patch_sideunder.py work/gpu/eagl.c
           python3 userland/lavender-gpu/patch_hwastc.py work/gpu/eagl.c
-          python3 userland/lavender-gpu/patch_tcflush.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_ctxref.py work/gpu/eagl.c
+          python3 userland/lavender-gpu/patch_planeshare.py work/gpu
           python3 userland/lavender-gpu/patch_bbdnano.py work/gpu/bbd_wrap.c
           # Mesa patches of this repo (threaded context for OSMesa + a5xx fixes), applied with the base's by mk-mesa-mac.sh
           cp userland/lavender-mesa/*.patch work/mesa/
@@ -158,7 +159,7 @@ jobs:
             -o out/libtopaz-inject.dylib gpu/topaz_inject.c
           $CC -o out/backboardd gpu/bbd_wrap.c
           # lavender: METAL-PLAN stage 1 - the Metal driver bundle's binary and Info.plist (installed by the kernel, xnu 1227)
-          $CC -fobjc-arc -bundle -framework Foundation -framework Metal -framework IOSurface -framework IOKit -o out/LVMetal ../userland/lavender-metal/LVMetal.m ../userland/lavender-metal/LVMetalObjects.m ../userland/lavender-metal/LVMetalGPU.m
+          $CC -fobjc-arc -bundle -framework Foundation -framework Metal -framework IOSurface -o out/LVMetal ../userland/lavender-metal/LVMetal.m ../userland/lavender-metal/LVMetalObjects.m ../userland/lavender-metal/LVMetalGPU.m
           cp ../userland/lavender-metal/Info.plist out/LVMetal.plist
           cp $M/libOSMesa.8.dylib out/
           for f in out/*.dylib out/backboardd out/LVMetal; do codesign -s - -f "$f"; done
