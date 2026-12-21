@@ -59,6 +59,10 @@ flowchart LR
     U[GPU userland<br/>Mesa] -.-> F
 ```
 
+### Architecture
+
+![ios-tulip architecture overview](docs/images/architecture.svg)
+
 ## Quick start
 
 **You need:** an unlocked `tulip`, WSL or Linux with `clang`, `lld`, `llvm` and Python 3,
@@ -83,7 +87,7 @@ flowchart LR
 | [`tools/`](tools/) | ADT generation, payload packing, rootfs and debug tools |
 | [`userland/`](userland/) | GPU stack (EAGL/Mesa) and LVMetal |
 | [`docs/`](docs/) | Hardware notes, plans and write-ups |
-| `tulip-mixed-gpu-cam.adt` | Current device tree |
+| `tools/mkadt_tulip_mixed.py` | Generates the device tree (`tulip-mixed-gpu-cam.adt`) from the stock tulip ADT |
 
 The `old-main` branch keeps the original 4K, CPU-rendered port for reference.
 

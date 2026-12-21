@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" font-family="DejaVu Sans, Helvetica, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1117"/><stop offset="1" stop-color="#1b2433"/>
+    </linearGradient>
+    <linearGradient id="ph" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#8b5cf6"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <g stroke="#ffffff" stroke-opacity="0.05">
+    <path d="M0 80H1280M0 160H1280M0 240H1280M0 320H1280M0 400H1280M0 480H1280M0 560H1280"/>
+    <path d="M160 0V640M320 0V640M480 0V640M640 0V640M800 0V640M960 0V640M1120 0V640"/>
+  </g>
+  <text x="90" y="250" font-size="104" font-weight="bold" fill="#ffffff">ios-tulip</text>
+  <text x="94" y="320" font-size="38" fill="#c9d1d9">iOS 16.7.16 running natively</text>
+  <text x="94" y="368" font-size="38" fill="#c9d1d9">on a 2018 Android phone</text>
+  <g font-size="24" fill="#8b949e">
+    <text x="94" y="450">Xiaomi Redmi Note 6 Pro  ·  Snapdragon 636  ·  Adreno 509</text>
+    <text x="94" y="490">XNU 8796 patch series  ·  16K Gold + 4K Silver  ·  no emulation</text>
+  </g>
+  <g>
+    <rect x="900" y="110" width="240" height="430" rx="34" fill="#0b0f14" stroke="url(#ph)" stroke-width="6"/>
+    <rect x="918" y="150" width="204" height="350" rx="8" fill="#111826"/>
+    <rect x="1000" y="124" width="40" height="8" rx="4" fill="#2a3444"/>
+    <circle cx="1020" cy="520" r="10" fill="none" stroke="#2a3444" stroke-width="3"/>
+    <g fill="url(#ph)">
+      <rect x="936" y="178" width="40" height="40" rx="10"/><rect x="990" y="178" width="40" height="40" rx="10" opacity=".85"/><rect x="1044" y="178" width="40" height="40" rx="10" opacity=".7"/>
+      <rect x="936" y="236" width="40" height="40" rx="10" opacity=".85"/><rect x="990" y="236" width="40" height="40" rx="10" opacity=".7"/><rect x="1044" y="236" width="40" height="40" rx="10"/>
+      <rect x="936" y="294" width="40" height="40" rx="10" opacity=".7"/><rect x="990" y="294" width="40" height="40" rx="10"/><rect x="1044" y="294" width="40" height="40" rx="10" opacity=".85"/>
+    </g>
+    <text x="1020" y="440" font-size="22" fill="#c9d1d9" text-anchor="middle">XNU</text>
+    <text x="1020" y="468" font-size="14" fill="#8b949e" text-anchor="middle">on SDM636</text>
+  </g>
+</svg>

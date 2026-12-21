@@ -4,7 +4,7 @@
 
 Bu dal (eski adıyla `lavender-16k-mixed`), `zaken9090/ios-lavender` deposundaki **16K Gold + 4K Silver (`TOPAZ_MIXED`)**, **Gold PLL/OSM frekans yükseltme (1747 MHz)**, **Adreno 509 GPU / Mesa / LVMetal**, **WCN3990 Wi-Fi**, **Ses (TAS2557)** ve **Modem** altyapısını `EminT01/ios-tulip` projesine taşır.
 
-> **`main` dalına dokunulmaz:** Eski 4K `VINCE` portu (`main`) ilk çalışan sürüm olarak olduğu gibi korunur. Tüm aktif geliştirme `tulip-16k-mixed` dalında yürütülür.
+> **Dal düzeni:** `tulip-16k-mixed` artık `main` oldu. Eski 4K `VINCE` portu `old-main` dalında arşivlendi ve olduğu gibi korunur.
 
 ## Tamamlanan Adımlar
 
