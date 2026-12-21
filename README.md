@@ -36,11 +36,11 @@ _Last updated: 2026-12-21_
 | ✅ | 8 cores | 4× Gold (16K pages) up to 2.457 GHz + 4× Silver (4K pages) up to 2.016 GHz |
 | ✅ | GPU | Adreno 509 at 430 MHz, Mesa |
 | ✅ | Display, touch, haptics | 1080×2280, 60 Hz, `@2x` 828×1792 canvas |
-| ✅ | Camera | Rear and front, photo and video |
+| ✅ | Camera | Rear and front, photo and video, 12 MP stills |
 | ✅ | Wi-Fi, audio, modem | TAS2557 speaker amplifier |
 | ✅ | Storage | eMMC, journaled HFS+ |
 | ✅ | Kernel-side default boot-args, 12 MP stills | patches `2011`, `2012` (NEON; VFE1 off on SDM636) |
-| 🟡 | Camera NRF / HDR | Disabled (empty `LVMC0003` cache; NRF shaders clip luma on Adreno 509) |
+| ❌ | Camera NRF / HDR | Dropped: it broke the picture, the camera stays as it is |
 | ❌ | Bluetooth | [Plan](docs/lavender/BT-PLAN.md) |
 | ❌ | On-device IPA installer, Portrait mode | Planned / low priority |
 
