@@ -106,3 +106,8 @@ adb shell "dd if=/dev/block/bootdevice/by-name/userdata bs=4096 skip=5830650 cou
 - **BOOT-ARGS.md:** `515` arg. **SWEETLOG:** aktif veri `d[4096:4096+hdr[4]]`.
 - **Kamera Fotoğraf Çözüldü (2026-12-21):** Eski `spv2ir3` NRF `LVMetal.cache` luma'yı beyaz-negatif yapıyordu; 24 B boş `LVMC0003` cache ile ön+arka fotoğraf ve video normal renkte çekip Galeriye kaydediyor (`lv_vfe_still=0`).
 - **XNU Notu:** `1545-lavender-mixslots.patch` (`lv_mix_slots=65536` ile `unnest` donması) çıkarıldı; `1544`, `1546`–`1548`, `1551`, `1556`, `1558`, `1561`, `1562` aktif.
+
+## 2026-12-22 — TulipIPA, Lavender 1563-1571 Sync & UI/Pil Duzeltmeleri
+- **TulipIPA (`2013` + `userland/tulip-ipa/`):** `/Applications/TulipIPA.app` eklendi; `bbd_wrap.c` + `LSApplicationWorkspace registerApplicationDictionary:` ile Ana Ekranda dogrulandi.
+- **Lavender Sync:** `1563-vbatguard`, `1566-ispblack`, `1571-rdiscan` eklendi; `2011`'e `lv_shot=0` ve `Camera` Metal eklendi.
+- **UI & Guc:** `images[2048]` + `patch_tcflush.py` geri yuklendi. Titresim `lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500`, standby `lv_sleep=1 lv_sns_lphz=1` (`lv_panel_sleep=3`, `lv_ddr_off_khz=200000`, `lv_gpu_off=3` varsayilan acik).
