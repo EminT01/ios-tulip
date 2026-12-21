@@ -154,9 +154,8 @@ ROOT_FILES = ("launchd.plist", "CoreWiFi.plist")
 USERLAND_REQUIRED = ("libOSMesa.8.dylib", "libtopaz-gl.dylib", "libtopaz-inject.dylib", "backboardd")
 
 def fw_archive(folder, userland=None, rootfiles=None):
-    missing = [n for n in USERLAND_REQUIRED if userland and not (Path(userland) / n).is_file()]
-    if missing:
-        raise SystemExit(f"userland folder {userland} is missing: {', '.join(missing)}")
+    if userland and not any((Path(userland)/n).is_file() for n in USERLAND_FILES):
+        raise SystemExit(f"userland {userland} has no valid files")
     for n in FW_FILES:
         if not (Path(folder) / n).exists():
             print(f"warning: firmware file not found, skipped: {n}", file=sys.stderr)
