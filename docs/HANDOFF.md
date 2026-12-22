@@ -130,3 +130,8 @@ adb shell "dd if=/dev/block/bootdevice/by-name/userdata bs=4096 skip=5830650 cou
 ### 2026-12-22 — Full Lavender Sync (`e18f2e0`/`ebaa818`) & Migration Fix
 - **XNU:** `1545`, `1576`, `1579`, `1582`, `1583`, `1585`, `1586`, `1589`, `1590` synced; `2011` defaults updated (`lv_hap_*`, `lv_sleep=1`, `lv_sns_lphz=1`), `2012` removed (+32 MB GPU VRAM); `2014-tulip-migration-fix` (`tulip_fix_mig=1`) verified to clear Data Migration loop.
 - **Userland (`5dde89d`):** Async `LVMetal` (`340K`) + `libOSMesa.8.dylib` (`17M` stripped) verified on device with 24 B empty `LVMetal.cache`.
+
+### 2026-12-22 — Milestone: Bluetooth + A2DP Audio Verified
+- **Hardware:** WCN3990 over BLSP2 UART1 at 3.2 Mbit/s (`crbtfw21` + `crnv21` from `bluetooth` partition, real MAC from modem NV 447).
+- **Fix:** `tools/tulip-mixed-gpu-cam-bt.adt` (`/arm-io/uart1/bluetooth`) + `2015-tulip-bt-env.patch` (`BT_HCI_TRANSPORT=H4BC:POSIX:com.apple.uart.bluetooth,3000000` injected in `exec_inject_env`, no `launchd.plist` edit).
+- **Verified on device:** Settings Bluetooth ON, paired speaker, A2DP music playback works cleanly.
