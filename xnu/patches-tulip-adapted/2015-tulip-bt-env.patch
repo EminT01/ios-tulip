@@ -1,0 +1,16 @@
+tulip: inject BT_HCI_TRANSPORT env for bluetoothd
+
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -5660,6 +5660,10 @@ exec_inject_env(struct image_params *imgp, char *env, size_t size)
+ 	if (*p == 0 || imgp->ip_ndp == NULL) {
+ 		return false;
+ 	}
+ 	name = imgp->ip_ndp->ni_cnd.cn_nameptr;
+ 	namelen = imgp->ip_ndp->ni_cnd.cn_namelen;
++	if (namelen == 10 && strncmp(name, "bluetoothd", 10) == 0) {
++		strlcpy(env, "BT_HCI_TRANSPORT=H4BC:POSIX:com.apple.uart.bluetooth,3000000", size);
++		return true;
++	}
+ 	used = strlcpy(env, "DYLD_INSERT_LIBRARIES=", size);
