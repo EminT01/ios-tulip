@@ -126,3 +126,7 @@ adb shell "dd if=/dev/block/bootdevice/by-name/userdata bs=4096 skip=5830650 cou
 - `TulipIPA.app` via `2013-tulip-ipa-installer.patch` + `backboardd` auto-register (`LSApplicationWorkspace`).
 - Extracts to `/private/var/mobile/Applications/`, strips `embedded.mobileprovision`, registers as `System`.
 - Verified on device: `iSH.ipa` & TikTok installed and launched from SpringBoard.
+
+### 2026-12-22 — Full Lavender Sync (`e18f2e0`/`ebaa818`) & Migration Fix
+- **XNU:** `1545`, `1576`, `1579`, `1582`, `1583`, `1585`, `1586`, `1589`, `1590` synced; `2011` defaults updated (`lv_hap_*`, `lv_sleep=1`, `lv_sns_lphz=1`), `2012` removed (+32 MB GPU VRAM); `2014-tulip-migration-fix` (`tulip_fix_mig=1`) verified to clear Data Migration loop.
+- **Userland (`5dde89d`):** Async `LVMetal` (`340K`) + `libOSMesa.8.dylib` (`17M` stripped) verified on device with 24 B empty `LVMetal.cache`.
