@@ -3,11 +3,12 @@ tulip: tulip_fix_mig=1 rewrites migration and LastBuildInfo plists
 diff --git a/bsd/dev/topaz_fw.c b/bsd/dev/topaz_fw.c
 --- a/bsd/dev/topaz_fw.c
 +++ b/bsd/dev/topaz_fw.c
-@@ -463,4 +463,21 @@ lavender_userland_install(void)
+@@ -463,4 +463,22 @@ lavender_userland_install(void)
  			printf("LVINSTALL TulipIPA.app: dir %d, bin %d (%u B), plist %d\n", md, wb, bsz, wp);
  		}
  	}
 +	{
++		extern int sweet_unlink(const char *path);
 +		uint32_t fm = 0;
 +		if (PE_parse_boot_argn("tulip_fix_mig", &fm, sizeof(fm)) && fm) {
 +			static const char mx[] = "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>LastSystemVersion</key><string>20H392</string><key>DMUserDataDisposition</key><dict><key>SyntheticDidUpgrade</key><false/><key>buildVersion</key><string>20H392</string></dict></dict></plist>\n";
