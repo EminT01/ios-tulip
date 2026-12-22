@@ -135,3 +135,4 @@ adb shell "dd if=/dev/block/bootdevice/by-name/userdata bs=4096 skip=5830650 cou
 - **Hardware:** WCN3990 over BLSP2 UART1 at 3.2 Mbit/s (`crbtfw21` + `crnv21` from `bluetooth` partition, real MAC from modem NV 447).
 - **Fix:** `tools/tulip-mixed-gpu-cam-bt.adt` (`/arm-io/uart1/bluetooth`) + `2015-tulip-bt-env.patch` (`BT_HCI_TRANSPORT=H4BC:POSIX:com.apple.uart.bluetooth,3000000` injected in `exec_inject_env`, no `launchd.plist` edit).
 - **Verified on device:** Settings Bluetooth ON, paired speaker, A2DP music playback works cleanly.
+- **Defaults (`2011`):** `bt=1` ve `lv_pool_keep_mb=48` (Video `copy way` önleme) kalıcı varsayılan yapıldı.
