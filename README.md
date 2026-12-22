@@ -110,3 +110,6 @@ Not affiliated with or endorsed by Apple or Xiaomi.
 
 ### Milestone (2026-12-22): On-Device `.ipa` Installer (`TulipIPA`)
 - Native on-device `.ipa` download, extraction, and SpringBoard registration (`TulipIPA.app`) verified end-to-end on Redmi Note 6 Pro (`iSH.ipa` launches cleanly).
+
+### Milestone (2026-12-22): On-Device `.ipa` Installer (`TulipIPA`)
+- Native on-device `.ipa` install & SpringBoard registration (`TulipIPA.app`) verified end-to-end on Redmi Note 6 Pro.

@@ -121,3 +121,8 @@ adb shell "dd if=/dev/block/bootdevice/by-name/userdata bs=4096 skip=5830650 cou
 - `TulipIPA.app` bundled via `2013-tulip-ipa-installer.patch` + `backboardd` auto-register (`LSApplicationWorkspace`).
 - Extracts `.ipa` to `/private/var/mobile/Applications/`, strips `embedded.mobileprovision`, registers as `ApplicationType = System`.
 - Verified on device: downloaded, installed, and launched `iSH.ipa` cleanly from SpringBoard.
+
+### 2026-12-22 — Milestone: On-Device IPA Installer (`TulipIPA`)
+- `TulipIPA.app` via `2013-tulip-ipa-installer.patch` + `backboardd` auto-register (`LSApplicationWorkspace`).
+- Extracts to `/private/var/mobile/Applications/`, strips `embedded.mobileprovision`, registers as `System`.
+- Verified on device: `iSH.ipa` & TikTok installed and launched from SpringBoard.
