@@ -1,0 +1,27 @@
+tulip: tulip_fix_mig=1 rewrites migration and LastBuildInfo plists
+
+diff --git a/bsd/dev/topaz_fw.c b/bsd/dev/topaz_fw.c
+--- a/bsd/dev/topaz_fw.c
++++ b/bsd/dev/topaz_fw.c
+@@ -463,4 +463,21 @@ lavender_userland_install(void)
+ 			printf("LVINSTALL TulipIPA.app: dir %d, bin %d (%u B), plist %d\n", md, wb, bsz, wp);
+ 		}
+ 	}
++	{
++		uint32_t fm = 0;
++		if (PE_parse_boot_argn("tulip_fix_mig", &fm, sizeof(fm)) && fm) {
++			static const char mx[] = "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>LastSystemVersion</key><string>20H392</string><key>DMUserDataDisposition</key><dict><key>SyntheticDidUpgrade</key><false/><key>buildVersion</key><string>20H392</string></dict></dict></plist>\n";
++			static const char lx[] = "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>ProductBuildVersion</key><string>20H392</string><key>ProductVersion</key><string>16.7.16</string></dict></plist>\n";
++			const char *p1 = "/private/var/mobile/Library/Preferences/com.apple.migration.plist";
++			const char *p2 = "/private/var/installd/Library/MobileInstallation/LastBuildInfo.plist";
++			const char *p3 = "/private/var/mobile/Library/MobileInstallation/LastBuildInfo.plist";
++			if (lv_exists(p1)) sweet_unlink(p1);
++			int w1 = lv_write(p1, (const uint8_t *)mx, sizeof(mx) - 1), c1 = lv_chown_mobile(p1);
++			if (lv_exists(p2)) sweet_unlink(p2);
++			int w2 = lv_write(p2, (const uint8_t *)lx, sizeof(lx) - 1);
++			if (lv_exists(p3)) sweet_unlink(p3);
++			int w3 = lv_write(p3, (const uint8_t *)lx, sizeof(lx) - 1), c3 = lv_chown_mobile(p3);
++			printf("LVINSTALL tulip_fix_mig: m=%d/%d l1=%d l2=%d/%d\n", w1, c1, w2, w3, c3);
++		}
++	}
+ 	/* lavender: root files from the payload, the old one kept once as <path>.lv-orig (xnu/src/mk_rootfiles.py) */
