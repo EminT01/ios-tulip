@@ -1,29 +1,35 @@
 From: tulip <tulip@localhost>
-Subject: [PATCH] tulip: SIGSTOP aggregated daemon to stop idle CPU/battery drain (lv_stop_agg)
+Subject: [PATCH] tulip: SIGSTOP idle CPU-hog daemons (lv_stop_agg)
 
 ---
 diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 --- a/bsd/dev/sweet_usb.c
 +++ b/bsd/dev/sweet_usb.c
-@@ -50,6 +50,35 @@
+@@ -50,6 +50,41 @@
  	}
  	return PROC_RETURNED;
  }
 +
-+static int lv_agg_stopped_pid = -1;
++static const char * const lv_stop_names[] = { "aggregated", "vmd", "accessoryupdater", "ReportCrash" };
++static int lv_stop_pids[4] = { -1, -1, -1, -1 };
 +static int
 +lv_stop_agg_one(proc_t p, __unused void *arg)
 +{
 +	int pid = proc_pid(p);
-+	if (pid <= 1 || pid == lv_agg_stopped_pid) {
++	if (pid <= 1) {
 +		return PROC_RETURNED;
 +	}
 +	char comm[MAXCOMLEN + 1];
 +	proc_name(pid, comm, sizeof(comm));
-+	if (strncmp(comm, "aggregated", MAXCOMLEN) == 0) {
-+		psignal(p, SIGSTOP);
-+		lv_agg_stopped_pid = pid;
-+		printf("LV TULIP: stopped aggregated (pid %d)\n", pid);
++	for (unsigned i = 0; i < 4; i++) {
++		if (strncmp(comm, lv_stop_names[i], MAXCOMLEN) == 0) {
++			if (pid != lv_stop_pids[i]) {
++				psignal(p, SIGSTOP);
++				lv_stop_pids[i] = pid;
++				printf("LV TULIP: stopped %s (pid %d)\n", comm, pid);
++			}
++			break;
++		}
 +	}
 +	return PROC_RETURNED;
 +}
