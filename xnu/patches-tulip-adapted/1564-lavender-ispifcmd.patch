@@ -85,7 +85,7 @@ index 597c204..e21112d 100644
 +	ISPIF_CMD(24, 1);
  	/* CSID0: two lanes from PHY 0, RAW10 on VC 0 */
  	wr(cr_csid, 0x004, 0x00000101);
- 	wr(cr_csid, 0x008, 9);
+ 	wr(cr_csid, 0x008, (1u << 17) | 9);
 -- 
 2.53.0
 

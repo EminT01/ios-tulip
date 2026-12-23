@@ -155,7 +155,7 @@ index 7fe326c..7397846 100644
 +				const unsigned nf = (cam_sw - 1) & 1;
 +				cam_lib = NULL;
 +				cam_front = nf;
-+				cam_res = nf ? 1 : cam_live_fps_next > 90 ? 5 : cam_live_fps_next > 60 ? 4 : cam_live_fps_next > 30 ? 3 : 2;
++				cam_res = nf ? 0 : cam_live_fps_next > 90 ? 5 : cam_live_fps_next > 60 ? 4 : 3;
 +				cam_addr = nf ? 0x36 : 0x10;
 +				cam_live_fps = nf ? 30 : 30 * (cam_res - 1);
 +				cam_live_seq = 0;
