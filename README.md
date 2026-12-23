@@ -40,7 +40,6 @@ _Last updated: 2026-12-21_
 | ✅ | Wi-Fi, audio, modem | TAS2557 speaker amplifier |
 | ✅ | Storage | eMMC, journaled HFS+ |
 | ✅ | Kernel-side default boot-args, 12 MP stills | patches `2011`, `2012` (NEON; VFE1 off on SDM636) |
-| ❌ | Camera NRF / HDR | Dropped: it broke the picture, the camera stays as it is |
 | ✅ | Bluetooth | WCN3990 UART1 @ 3.2 Mbit/s, A2DP audio (`tulip-mixed-gpu-cam-bt.adt`, `2015`) |
 | ✅ | On-device IPA installer | `TulipIPA.app` (`2013`) — installs decrypted `.ipa`s |
 | 🧪 | Portrait mode | Dual rear + depth verified (`lv_cam_tele=1`); renderer needs A509 `LVMetal.cache` |
