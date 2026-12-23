@@ -1,0 +1,48 @@
+From 9013029f9701b10ebe9d402a223d67e4d61e0791 Mon Sep 17 00:00:00 2001
+From: lv <lv@localhost>
+Date: Sun, 20 Dec 2026 06:33:10 +0000
+Subject: [PATCH] lavender: The calibration of the two back cameras
+
+---
+ iokit/Kernel/arm/LavenderIsp.cpp | 18 +++++++++++++++++-
+ 1 file changed, 17 insertions(+), 1 deletion(-)
+
+diff --git a/iokit/Kernel/arm/LavenderIsp.cpp b/iokit/Kernel/arm/LavenderIsp.cpp
+index b29ce3b..5a85bc2 100644
+--- a/iokit/Kernel/arm/LavenderIsp.cpp
++++ b/iokit/Kernel/arm/LavenderIsp.cpp
+@@ -3336,6 +3336,22 @@ isp_command(const char *who, uint64_t uaddr, uint64_t ulen)
+ 		isp_put32(buf, len, 12, s_isp_ch);
+ 		what = "config: timestamp clock rate, channels";
+ 		break;
++	case 0x7002: {          /* lavender (mk_isppair.py): the lens and the pair: an 8-term polynomial, all zero */
++		uint32_t base = 80;
++		(void)PE_parse_boot_argn("lv_cam_base", &base, sizeof(base));
++		if (isp_present(a0) && ulen >= 0x8b4 + 12 * 8) {
++			isp_put32(buf, len, 0x10, 0xc306);
++			/* doubles by hand: no floating point in the kernel */
++			const uint64_t one = 1023ull << 52;
++			const uint32_t n = base != 0 ? 31u - (uint32_t)__builtin_clz(base) : 0;
++			const uint64_t t = base != 0 ? (1023ull + n - 3) << 52 | (((uint64_t)base << (52 - n)) & ((1ull << 52) - 1)) : 0;
++			/* three rows of four: no rotation, millimetres along x; behind what buf holds of the command */
++			const uint64_t pose[12] = { one, 0, 0, t, 0, one, 0, 0, 0, 0, one, 0 };
++			(void)copyout(pose, (user_addr_t)uaddr + 0x8b4, sizeof(pose));
++		}
++		what = "lens distortion and extrinsics";
++		break;
++	}
+ 	case 0x10d:
+ 		if (isp_present(a0)) {
+ 			isp_put32(buf, len, 0x20, a0 == 0 ? s_isp_sensor : a0 == 1 ? 0x353 : 0x354);
+@@ -3360,7 +3376,7 @@ isp_command(const char *who, uint64_t uaddr, uint64_t ulen)
+ 			(void)PE_parse_boot_argn("lv_cam_afcap", &afcap, sizeof(afcap));
+ 			isp_put32(buf, len, 0x30, a0 <= 1 && afcap ? 1 : 0);
+ 		}
+-		what = a0 == 0 ? "channel info: back 0x343, torch" : a0 == 2 ? "channel info: front 0x354" : "channel info: none";
++		what = a0 == 0 ? "channel info: back 0x343, torch" : a0 == 2 ? "channel info: front 0x354" : isp_present(a0) ? "channel info: telephoto 0x353" : "channel info: none";
+ 		break;
+ 	case 0x106:
+ 		isp_config(buf, len, 0x10, a0, a1);
+-- 
+2.53.0
+
