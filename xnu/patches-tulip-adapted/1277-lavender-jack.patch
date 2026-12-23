@@ -121,23 +121,23 @@ index 80ca7f3..a6e4738 100644
 +			LOG("LVJACK: re-armed after a codec reset (%s)", jk_plugged ? "plug in" : "no plug");
 +		}
 +	}
-+	int r = mic_pr(0xF010);
++	int r = mic_pr(0xF010), el = mic_pr(0xF159);
 +	if (r < 0) {
 +		return;
 +	}
-+	uint8_t rt = (uint8_t)r, was = jk_rt;
-+	jk_rt = rt;
-+	if (rt != was && jk_raw_lines < 40) {
++	static uint8_t jk_el = 0x10; uint8_t rt = (uint8_t)r, was = jk_rt, e0 = jk_el;
++	jk_rt = rt; jk_el = (uint8_t)(el & 0xFF);
++	if ((rt != was || jk_el != e0) && jk_raw_lines < 40) {
 +		jk_raw_lines++;
-+		LOG("LVJACK: rt %02x -> %02x, elect %02x, btn %02x", was, rt, mic_pr(0xF159) & 0xFF, mic_pr(0xF158) & 0xFF);
++		LOG("LVJACK: rt %02x->%02x, el %02x->%02x, btn %02x", was, rt, e0, jk_el, mic_pr(0xF158) & 0xFF);
 +	}
-+	if ((rt & 0x80) && ms() >= jk_hold) {
-+		/* the switch matches the detection type: flip it (wcd_mbhc_swch_irq_handler) */
++	bool sw_in = (el >= 0) && ((el & 0x10) == 0);
++		if (((rt & 0xC0) || sw_in != jk_plugged) && ms() >= jk_hold) {
 +		int t = mic_pr(0xF147);
 +		if (t < 0) {
 +			return;
 +		}
-+		bool insertion = (t & 0x20) != 0;
++		bool insertion = (rt & 0xC0) ? ((t & 0x20) != 0) : sw_in;
 +		(void)mic_pm(0xF147, 0x20, insertion ? 0x00 : 0x20);
 +		jk_hold = ms() + 300;                   /* the comparator follows after the debounce */
 +		if (ms() - jk_events_t0 > 2000) {
