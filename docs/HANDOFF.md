@@ -151,3 +151,7 @@ adb shell "dd if=/dev/block/bootdevice/by-name/userdata bs=4096 skip=5830650 cou
 ### 2026-12-24 — Milestone: 3.5 mm Headphone Jack Verified
 - **Fix (`1277`, `e2ab22f`):** `jk_poll()` checks `0xF159 & 0x10` switch level + `0xF010 & 0xC0` (`ins_rem_det`/`mbhc_int`).
 - **Verified (`boot-jack-test.img`, 19M):** Live plug/unplug switches Speaker ↔ Wired Headphones (`INT0_MI2S_RX` + PM660L HPH).
+
+### 2026-12-24 — Upstream XNU 1598–1605 Sync Verified
+- **Synced (`xnu-tulip-mixed` CI `51458322953`, `boot-1605-daily.img`, 19M):** Added upstream `1598-cmdquiet`, `1599-afkeep`, `1600-vfring`, `1601-showdone`, `1602-nodisklog` (default-off disk log protects HFS+ root tail), `1603-shotarm`, `1604-aftap` (always-focus tap), and `1605-vfskip`.
+- **Verified on device:** Camera (rear `S5K2L7` CCM + `ak7374` AF, front `S5K3T1`, hot-switch), 3.5 mm jack auto-detect, haptics, and daily smoothness/battery setup (`LVMetal` + `botrim` + `lv_gpu_hi=430`).
