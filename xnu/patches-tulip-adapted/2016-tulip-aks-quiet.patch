@@ -1,0 +1,18 @@
+tulip: quiet SWEET AKS IOLog spam unless aks_log=1 or error
+
+--- a/iokit/Kernel/arm/SweetKeyStore.cpp
++++ b/iokit/Kernel/arm/SweetKeyStore.cpp
+@@ -1,5 +1,6 @@
+ #include <pexpert/arm64/board_config.h>
++#include <pexpert/pexpert.h>
+ #include <IOKit/IOService.h>
+@@ -217,8 +218,14 @@
+ 	char name[32];
+ 	proc_selfname(name, sizeof(name));
++	static int aks_log = -1;
++	if (aks_log < 0) { aks_log = 0; (void)PE_parse_boot_argn("aks_log", &aks_log, sizeof(aks_log)); }
++	if (aks_log || ret != kIOReturnSuccess) {
+ 	IOLog("SWEET AKS: %s sel %u arg0 %llu in %u/%u out %u/%u -> 0x%x\n", name, selector,
+ 	    arg0, in_scalars, in_struct, out_scalars, out_struct, ret);
++	}
+ 	return ret;
