@@ -5,7 +5,7 @@ Subject: [PATCH] tulip: SIGSTOP idle CPU-hog daemons (lv_stop_agg)
 diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 --- a/bsd/dev/sweet_usb.c
 +++ b/bsd/dev/sweet_usb.c
-@@ -50,6 +50,41 @@
+@@ -50,5 +50,43 @@
  	}
  	return PROC_RETURNED;
  }
@@ -52,7 +52,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMetrics.cpp
 --- a/iokit/Kernel/arm/LavenderMetrics.cpp
 +++ b/iokit/Kernel/arm/LavenderMetrics.cpp
-@@ -265,9 +265,14 @@
+@@ -265,7 +265,14 @@
 +extern "C" void lv_stop_agg_poll(void);
 +
  static void
