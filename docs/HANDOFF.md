@@ -147,3 +147,7 @@ adb shell "dd if=/dev/block/bootdevice/by-name/userdata bs=4096 skip=5830650 cou
 - **Dual Rear (`1549`+`1550`–`1572`):** `S5K5E8` `1296x972` @ 30.1 fps + depth map verified (`lv_cam_tele=1`); default `0` (Portrait needs 179 `LVMetal.cache` shaders).
 - **`1581` `camhot` (`8e81a4a`):** `tulip` `S5K3T1` `0x2d` + `mclk0`/`mclk1` + `30/60/120` fps.
 - **Verified (`boot-cam2-daily.img`, 19M):** Photo, Video, fast rear↔front (`lv_cam_hot=1`) OK; `TikTok,YouTube` in `topaz_inject`.
+
+### 2026-12-24 — Milestone: 3.5 mm Headphone Jack Verified
+- **Fix (`1277`, `e2ab22f`):** `jk_poll()` checks `0xF159 & 0x10` switch level + `0xF010 & 0xC0` (`ins_rem_det`/`mbhc_int`).
+- **Verified (`boot-jack-test.img`, 19M):** Live plug/unplug switches Speaker ↔ Wired Headphones (`INT0_MI2S_RX` + PM660L HPH).

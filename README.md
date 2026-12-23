@@ -37,7 +37,7 @@ _Last updated: 2026-12-21_
 | ✅ | GPU | Adreno 509 at 430 MHz, Mesa |
 | ✅ | Display, touch, haptics | 1080×2280, 60 Hz, `@2x` 828×1792 canvas |
 | ✅ | Camera | Rear (`S5K2L7`) + front (`S5K3T1`), photo, video, fast hot-switch (`lv_cam_hot=1`); rear depth (`S5K5E8`) verified |
-| ✅ | Wi-Fi, audio, modem | TAS2557 speaker amplifier |
+| ✅ | Wi-Fi, audio, modem | TAS2557 amp, 3.5 mm jack auto-detect (`1277`/`1280`) |
 | ✅ | Storage | eMMC, journaled HFS+ |
 | ✅ | Kernel-side default boot-args, 12 MP stills | patches `2011`, `2012` (NEON; VFE1 off on SDM636) |
 | ✅ | Bluetooth | WCN3990 UART1 @ 3.2 Mbit/s, A2DP audio (`tulip-mixed-gpu-cam-bt.adt`, `2015`) |
