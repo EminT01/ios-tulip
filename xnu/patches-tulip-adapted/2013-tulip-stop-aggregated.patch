@@ -1,0 +1,63 @@
+From: tulip <tulip@localhost>
+Subject: [PATCH] tulip: SIGSTOP aggregated daemon to stop idle CPU/battery drain (lv_stop_agg)
+
+---
+diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
+--- a/bsd/dev/sweet_usb.c
++++ b/bsd/dev/sweet_usb.c
+@@ -50,6 +50,35 @@
+ 	}
+ 	return PROC_RETURNED;
+ }
++
++static int lv_agg_stopped_pid = -1;
++static int
++lv_stop_agg_one(proc_t p, __unused void *arg)
++{
++	int pid = proc_pid(p);
++	if (pid <= 1 || pid == lv_agg_stopped_pid) {
++		return PROC_RETURNED;
++	}
++	char comm[MAXCOMLEN + 1];
++	proc_name(pid, comm, sizeof(comm));
++	if (strncmp(comm, "aggregated", MAXCOMLEN) == 0) {
++		psignal(p, SIGSTOP);
++		lv_agg_stopped_pid = pid;
++		printf("LV TULIP: stopped aggregated (pid %d)\n", pid);
++	}
++	return PROC_RETURNED;
++}
++void lv_stop_agg_poll(void);
++void
++lv_stop_agg_poll(void)
++{
++	static int en = -1;
++	if (en < 0) {
++		uint32_t v = 1;
++		(void)PE_parse_boot_argn("lv_stop_agg", &v, sizeof(v));
++		en = v != 0 ? 1 : 0;
++	}
++	if (en) {
++		proc_iterate(PROC_ALLPROCLIST, lv_stop_agg_one, NULL, NULL, NULL);
++	}
++}
+ 
+ extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
+diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMetrics.cpp
+--- a/iokit/Kernel/arm/LavenderMetrics.cpp
++++ b/iokit/Kernel/arm/LavenderMetrics.cpp
+@@ -265,9 +265,14 @@
++extern "C" void lv_stop_agg_poll(void);
++
+ static void
+ proc_line(uint64_t ns)
+ {
+ 	char line[256];
+ 	int n;
++	static unsigned agg_tick;
++	if (++agg_tick >= 10) {
++		agg_tick = 0;
++		lv_stop_agg_poll();
++	}
+ 
+ 	bzero(proc_top, sizeof(proc_top));
