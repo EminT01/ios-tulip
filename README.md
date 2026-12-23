@@ -36,13 +36,14 @@ _Last updated: 2026-12-21_
 | ✅ | 8 cores | 4× Gold (16K pages) up to 2.457 GHz + 4× Silver (4K pages) up to 2.016 GHz |
 | ✅ | GPU | Adreno 509 at 430 MHz, Mesa |
 | ✅ | Display, touch, haptics | 1080×2280, 60 Hz, `@2x` 828×1792 canvas |
-| ✅ | Camera | Rear and front, photo and video, 12 MP stills |
+| ✅ | Camera | Rear (`S5K2L7`) + front (`S5K3T1`), photo, video, fast hot-switch (`lv_cam_hot=1`); rear depth (`S5K5E8`) verified |
 | ✅ | Wi-Fi, audio, modem | TAS2557 speaker amplifier |
 | ✅ | Storage | eMMC, journaled HFS+ |
 | ✅ | Kernel-side default boot-args, 12 MP stills | patches `2011`, `2012` (NEON; VFE1 off on SDM636) |
 | ❌ | Camera NRF / HDR | Dropped: it broke the picture, the camera stays as it is |
-| ❌ | Bluetooth | [Plan](docs/lavender/BT-PLAN.md) |
-| ❌ | On-device IPA installer, Portrait mode | Planned / low priority |
+| ✅ | Bluetooth | WCN3990 UART1 @ 3.2 Mbit/s, A2DP audio (`tulip-mixed-gpu-cam-bt.adt`, `2015`) |
+| ✅ | On-device IPA installer | `TulipIPA.app` (`2013`) — installs decrypted `.ipa`s |
+| 🧪 | Portrait mode | Dual rear + depth verified (`lv_cam_tele=1`); renderer needs A509 `LVMetal.cache` |
 
 ✅ works · 🧪 in testing · 🟡 partial · ❌ not working
 

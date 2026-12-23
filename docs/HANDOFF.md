@@ -141,3 +141,9 @@ adb shell "dd if=/dev/block/bootdevice/by-name/userdata bs=4096 skip=5830650 cou
 - **XNU (`51391234617`):** `1591`–`1594`, `2016-tulip-aks-quiet`; `2011` defaults `lv_therm_ios=1`, `lv_panel_sleep=3`. CI: `macos-15-intel` + `--force-bottle`.
 - **Userland (`51379475339`):** `LVMetal` (`a4d4293`+`393f777`), `liblv-camui.dylib`, `libOSMesa` (17M), 24 B `LVMetal.cache`.
 - **Verified:** 0 panics, 3/3 panel sleep/wake, AKS `0x0` spam gone, GPU pool avg 59.8 MB, camera mode dial OK.
+
+### 2026-12-24 — Dual Rear (`S5K5E8`), `LVMetal` Default & `1581` `camhot`
+- **`2011` (`8e81a4a`):** Added `lv_metal_plugin=LVMetal` + `,assetsd` (fixes Photo `mediaserverd` `sig 11`).
+- **Dual Rear (`1549`+`1550`–`1572`):** `S5K5E8` `1296x972` @ 30.1 fps + depth map verified (`lv_cam_tele=1`); default `0` (Portrait needs 179 `LVMetal.cache` shaders).
+- **`1581` `camhot` (`8e81a4a`):** `tulip` `S5K3T1` `0x2d` + `mclk0`/`mclk1` + `30/60/120` fps.
+- **Verified (`boot-cam2-daily.img`, 19M):** Photo, Video, fast rear↔front (`lv_cam_hot=1`) OK; `TikTok,YouTube` in `topaz_inject`.
