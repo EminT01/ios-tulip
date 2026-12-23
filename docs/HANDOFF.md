@@ -136,3 +136,8 @@ adb shell "dd if=/dev/block/bootdevice/by-name/userdata bs=4096 skip=5830650 cou
 - **Fix:** `tools/tulip-mixed-gpu-cam-bt.adt` (`/arm-io/uart1/bluetooth`) + `2015-tulip-bt-env.patch` (`BT_HCI_TRANSPORT=H4BC:POSIX:com.apple.uart.bluetooth,3000000` injected in `exec_inject_env`, no `launchd.plist` edit).
 - **Verified on device:** Settings Bluetooth ON, paired speaker, A2DP music playback works cleanly.
 - **Defaults (`2011`):** `bt=1` ve `lv_pool_keep_mb=48` (Video `copy way` önleme) kalıcı varsayılan yapıldı.
+
+### 2026-12-23 — Full Sync (`1591`–`1594`, `lvcamui`), AKS Quiet & Panel Sleep
+- **XNU (`51391234617`):** `1591`–`1594`, `2016-tulip-aks-quiet`; `2011` defaults `lv_therm_ios=1`, `lv_panel_sleep=3`. CI: `macos-15-intel` + `--force-bottle`.
+- **Userland (`51379475339`):** `LVMetal` (`a4d4293`+`393f777`), `liblv-camui.dylib`, `libOSMesa` (17M), 24 B `LVMetal.cache`.
+- **Verified:** 0 panics, 3/3 panel sleep/wake, AKS `0x0` spam gone, GPU pool avg 59.8 MB, camera mode dial OK.
