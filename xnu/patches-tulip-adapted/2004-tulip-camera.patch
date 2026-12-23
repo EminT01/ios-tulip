@@ -84,7 +84,7 @@
  #define CSID_PA         0x0ca30000u     /* CSID1 at +0x400 */
  #define ISPIF_PA        0x0ca31000u
  #define CAMCLKMUX_PA    0x0ca00000u     /* ISPIF RDI mux +0x28 */
-@@ -578,7 +578,7 @@
+@@ -578,6 +578,6 @@
  #define RDI_W           cr_w            /* (the mode's, mk_camraw3.py) */
  #define RDI_H           cr_h
  #define RDI_STRIDE      cr_stride
@@ -92,7 +92,6 @@
 +#define RDI_BUF         (7u << 20)      /* tulip: fits front 2592x1940 RAW10 (6.0 MB) */
  
  static vm_offset_t cr_phy, cr_csid, cr_ispif, cr_mux, cr_vfe, cr_vbif, cr_smmu, cr_buf;
- static uint64_t cr_buf_pa;
 @@ -683,7 +683,7 @@
  	uint32_t off;
  	const char *name;
@@ -267,15 +266,13 @@
  	arg += front;
  	if (*arg >= '0' && *arg <= '5') {
  		res = (unsigned)(*arg - '0');
-@@ -1727,7 +1721,7 @@
+@@ -1727,5 +1721,5 @@
  	if (cam_res != res || cam_front != front) {
  		cam_res = res;
  		cam_front = front;
 -		cam_addr = front ? 0x36 : 0x10;
 +		cam_addr = front ? 0x2d : 0x10;
- 		if (cam_lib != NULL) {
- 			kfree_data(cam_lib, (vm_size_t)cam_lib_size);
- 			cam_lib = NULL;                 /* (the tables again, for the other mode) */
+ 		cam_lib = NULL;                 /* (the tables again, for the other mode; mk_camhot.py: the file is kept) */
 @@ -1796,13 +1790,13 @@
  	/* (mk_camlinger.py) the sensor waiting in standby: the same camera and mode resumes, another ends the wait */
  	if (cam_lingering == 1) {
@@ -294,7 +291,7 @@
  			OSMemoryBarrier();
  			cam_live_on = 1;
  			printf("LV CAM: live: the %s camera resumes from standby\n", front ? "front" : "main");
-@@ -1779,13 +1773,13 @@
+@@ -1779,11 +1773,11 @@
  	if (waited != 0) {
  		printf("LV CAM: live: waited %u ms for the last session to stop\n", waited);
  	}
@@ -309,9 +306,7 @@
  		cam_front = front;
 -		cam_addr = front ? 0x36 : 0x10;
 +		cam_addr = front ? 0x2d : 0x10;
- 		if (cam_lib != NULL) {
- 			kfree_data(cam_lib, (vm_size_t)cam_lib_size);
- 			cam_lib = NULL;
+ 		cam_lib = NULL;                 /* (mk_camhot.py: the file is kept) */
 @@ -1877,7 +1871,7 @@
  	if (p10 == 0) {
  		p10 = 1;
