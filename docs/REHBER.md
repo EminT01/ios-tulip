@@ -95,6 +95,7 @@ gh run list -R EminT01/ios-tulip -L 5
 
 | Belirti | Sebep | Çözüm |
 |---|---|---|
+| Açılışta anında fastboot'a geri atıyor | Boot imajı ABL **35 MB** sınırını aşmış (kernel + `libOSMesa` tek pakette) | İlk kurulumda `--userland` iki parçada (`ul-p1`/`ul-p2`) kur; günlük imajı `--userland` olmadan (~20 MB) üret |
 | Safari sayfa alanı tamamen siyah | ADT `artwork-display-gamut=P3` veya eski `MobileGestalt` önbelleği | Güncel `tulip-mixed-gpu-cam-bt.adt` (`sRGB`) kullan + temiz `ios16-root-fixed.simg` flaşla (veya `com.apple.MobileGestalt.plist` sil) |
 | Açılışta `libOSMesa.8.dylib` dyld hatası | Payload `--userland` olmadan paketlenmiş | `mkpayload_tulip.py` komutuna `--userland "$UDIR"` ekle |
 | `mkpayload_tulip.py` cmdline hatası / boot-arg kesilmesi | `CMDLINE > 588` bayt | `echo -n "$CMDLINE" \| wc -c` ile 588 bayt altında tut |
