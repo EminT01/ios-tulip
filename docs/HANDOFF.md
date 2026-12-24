@@ -1,92 +1,27 @@
 # ios-tulip — Devir Teslim Notu
 
-> Güncel proje durumu: [README → Status](../README.md#status)
-
-Son güncelleme: 2026-12-21
+> Güncel proje durumu: [README → Status](../README.md#status) · Son güncelleme: 2026-12-24
 
 ## Proje ve Dallar
+Redmi Note 6 Pro (`tulip`, SDM636, Adreno 509, 3 GB RAM) üzerinde yerel **iOS 16.7.16 (`20H392`, iPhone X `D22AP`)**.
+- **`main` (aktif dal):** `ios-lavender` tabanlı 16K Gold + 4K Silver (`TOPAZ_MIXED=1`, `MACHINE_CONFIG=SWEET`), Adreno 509 GPU, kamera, Bluetooth, Wi-Fi, ses, 3.5 mm jak, haptics.
+- **`old-main` (eski 4K `VINCE` — DOKUNULMAZ):** İlk CPU-render portun arşivi.
 
-Redmi Note 6 Pro (`tulip`, SDM636, Adreno 509) üzerinde gerçek **iOS 16.7.16 (`20H392`, iPhone X `D22AP` userland)**.
-
-- **`tulip-16k-mixed` (aktif dal):** `ios-lavender` tabanlı 16K Gold + 4K Silver (`TOPAZ_MIXED=1`, `MACHINE_CONFIG=SWEET`), Adreno 509 GPU, Wi-Fi, ses, modem ve çalışan Safari.
-- **`main` (eski 4K `VINCE` dalı — DOKUNULMAZ):** İlk çalışan CPU-render portun hatırası/referansı olarak olduğu gibi bırakıldı.
-
-> **Upstream isimlendirme kuralı:** ADT içindeki `compatible = "xiaomi,lavender"` (çekirdek sürücüleri buna göre eşleşiyor) ve upstream yama/klasör adları (`1xxx-lavender-*.patch`, `userland/lavender-*`) upstream `ios-lavender` senkronizasyonunu bozmamak için değiştirilmedi.
-
-## Mevcut Durum (`tulip-16k-mixed`)
-
+## Mevcut Durum (`main`)
 ### Çalışıyor
-- **Boot zinciri:** ABL → `shim-tulip` (`TULIP_KA=0x48000000`, Gold0 `0x100` 16K açılış 1747 MHz → XTRM OC 2.457 GHz Gold / 2.016 GHz Silver) → XNU (`xnu-8796.141.3`) → eMMC HFS+ root → `launchd` → SpringBoard
-- **SMP (8 çekirdek, `TOPAZ_MIXED`):** 4× Gold (`0x100..0x103`, 16K) + 4× Silver (`0x000..0x003`, 4K, `lv_mix_e=1 lv_mix_auto=1 lv_silver_dvfs=1 lv_silver_lmax=105 lv_cpu_max_l=128`)
-- **Wide RAM:** `dram-base=0x40000000`, `dram-size=0xbeac0000`, `tulip-ram-holes=(0x85600000, 0xb1000000)` (`2002-tulip-wide-ram`, `2003-tulip-wide-ram-gpu-pool`)
-- **GPU (Adreno 509):** `gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35` + `userland/lavender-gpu` ve `userland/lavender-mesa`
-- **Klavye:** `userland/lavender-gpu` içindeki `patch_imageindex.py` (`256→2048`, `1024→4096`) ve `patch_tcflush.py` (`gltcflush=1`) düzeltmeleriyle çalışıyor
-- **Safari / WebKit.GPU (ÇÖZÜLDÜ — 2026-12-16):** Web sayfaları siyah ekran yerine normal çiziliyor (detay aşağıda ve `docs/SAFARI-BLACK-SCREEN-FIX.md` dosyasında)
-- **Ekran & Giriş:** `@2x` iPhone XR/11 tuvali (`828×1792`, `display-scale=2`, `artwork-device-subtype=1792`, köşe yarıçapı yok), `sweetfb_hz=60`, `sweetbl=1`, `sweetkeys=1`
-- **Bağlantı & Ses:** `wifi=1`, `modem=1`, `adsp=1`, `audio=1`, `audio_ios=1` (`1500-tulip-tas2557`)
+- **CPU/Pil:** 4× Gold (0.3–2.457 GHz) + 4× Silver (0.3–2.016 GHz); ekran kapalı 8 çekirdek 300 MHz + uV (700/640 mV) + kademeli governor + idle `SIGSTOP` (`2012`–`2014`) → **~90.7 mA** (~44 sa).
+- **GPU/Ekran:** Adreno 509 @ 430 MHz (`LVMetal` + Mesa), 60 Hz `@2x` (`828×1792`), WLED, panel sleep/wake, haptics, Safari (`sRGB` ADT, bkz. [SAFARI-BLACK-SCREEN-FIX.md](SAFARI-BLACK-SCREEN-FIX.md)).
+- **Kamera/Ses/Bağlantı:** Ön (`S5K3T1`) + arka (`S5K2L7` AF+CCM) + derinlik (`S5K5E8`), karanlık `lumaboost`, Wi-Fi, Bluetooth A2DP (`2015`), TAS2557, 3.5 mm jak (`1277`), `TulipIPA.app` (`2013`), iOS Kapat/Yeniden Başlat (`1609`).
 
-### Açık / Devam Eden İşler
-1. **LVMetal shader paketi:** `userland/lavender-metal` derleniyor ancak `shaders.lvmc` henüz pakete gömülmedi.
-2. **Kamera / ISP / Video donanım decode:** `lv_isp=0 lv_ave=0` ile kapalı.
-3. **Upstream bildirimi:** Safari siyah ekran (`artwork-display-gamut=sRGB` + `MobileGestalt` önbelleği) bulgusu başka `ios-lavender` türevi portlar için faydalı olabilir.
+### Açık İşler
+1. **Portrait & `LVMetal.cache`:** Derinlik çalışıyor (`lv_cam_tele=1`); Portrait için Adreno 509 shader cache gerek (günlükte 24 B boş `LVMC0003` kullanılır).
+2. **S3 Suspend & FairPlay:** Donanımsal S3 yok (~91 mA taban); GPS, USB `lockdownd` ve hücresel arama `fairplayd.H2` / baseband aktivasyonuna takılır.
 
-## Safari Siyah Ekran Kök Nedeni ve Çözümü (2026-12-16)
-
-Tam analiz: [docs/SAFARI-BLACK-SCREEN-FIX.md](SAFARI-BLACK-SCREEN-FIX.md).
-
-- **Belirti:** SpringBoard ve diğer uygulamalar normalken Safari sayfa alanı (`com.apple.WebKit.GPU`) tamamen siyahtı (`IOSurface` tile'ları `uppn=0, nz=0`).
-- **Elenenler:** 4 çekirdek / Silver / 4K shadow (`4cpu-nomix`), tüm tulip çekirdek yamaları (ham `ios-lavender` çekirdeğiyle de siyahtı) ve `EAGLContext` / `libtopaz-gl.dylib` yüklemesi.
-- **Kök neden:** `tulip-mixed-gpu-cam.adt` içinde `/product:artwork-display-gamut = b'P3\x00'` (iPhone X `D22AP.adt` mirası) kalmıştı. iOS/QuartzCore bu yüzden `WebKit.GPU` yüzeylerinde 2-plane 10-bit geniş renk formatı (`35` / `0x23`, 4+1=5 bayt) istiyordu; `SweetSurface` ise tek plane `BGRA` sunduğu için doğrulama `-1` dönüyordu. `ios-lavender/tools/mkadt.py` satır 162'de bu alan bilerek `"sRGB"` yapılmıştı.
-- **Kalıcı düzeltme:**
-  1. `tools/mkadt_tulip_mixed.py` içine `artwork-display-gamut = "sRGB"` eklendi ve `tulip-mixed-gpu-cam.adt` yeniden üretildi.
-  2. **Kritik not (MobileGestalt önbelleği):** iOS ilk açılışta `ArtworkDisplayGamut` değerini `/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist` dosyasına önbellekliyor. Yalnızca `sRGB` ADT'li boot imajı atmak, önceden `P3` ile açılmış rootfs'te siyah ekranı tek başına çözmedi. Temiz `ios16-root-fixed.simg` flaşlayıp (veya o `.plist` dosyasını silip) `sRGB` ADT ile boot edilince Safari anında düzeldi.
-
-## Çekirdek ve Userland Yapısı
-
-- **Kernel CI:** `.github/workflows/xnu-tulip-mixed.yml` → `kernel.development.sweet`
-- **Yama dizini:** `xnu/patches-tulip-adapted/`
-  - `0001..1454`: `ios-lavender` senkronu
-  - `1500-tulip-tas2557`: TAS2557 hoparlör amplifikatörü
-  - `1501-tulip-mgreset`: MobileGestalt sıfırlama desteği
-  - `1502-tulip-usb-susphy`: USB SUSPHY düzeltmesi
-  - `2000-tulip-silver-sdm636`: SDM636 Silver çekirdek desteği
-  - `2001-tulip-mix-kernel-threads-only`: 4K/16K karma iş parçacığı kuralı
-  - `2002-tulip-wide-ram`: Wide RAM düzeni
-  - `2003-tulip-wide-ram-gpu-pool`: Wide RAM GPU havuzu
-- **Userland CI:** `.github/workflows/userland-lavender.yml` → `topaz-userland`
-- **Rootfs CI & Yerel Yama:** `.github/workflows/ios-root.yml` (iPhone X `16.7.16` `20H392` IPSW) + `~/sweet-root-fixes.py` (`dyld_shared_cache_arm64.07` offset `0xa1640` `+[CIContext(Internal) internalContextWithEAGLContext:options:]` → `mov x0, xzr; ret` + `com.apple.remotemanagementd`).
-
-## Altın `CMDLINE` ve Repack Komutları
-
-`CMDLINE` sınırı **≤ 588 bayt** (`mkpayload_tulip.py` sonuna ` lv_fwpa=0x42840000` = 19 bayt ekler; toplam sınır 607 bayt). Aşağıdaki referans `CMDLINE` **425 bayt**:
-
-```bash
-K=kernel-out-sync1454/xnu-tulip-mixed-kernel/kernel.development.sweet
-UDIR=userland-out-sync1454/topaz-userland
-CMDLINE="debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 wdt_test=no_user_checkin launchd_unsecure_cache=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_cpu_max_l=128 lv_silver_dvfs=1 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=8 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_cpu_mv_2208=1000 lv_isp=0 lv_ave=0"
-
-python3 tools/mkpayload_tulip.py "$K" tools/tulip-mixed-gpu-cam.adt payload.bin \
-  --fw /mnt/c/vendor-fw --userland "$UDIR" --cmdline "$CMDLINE"
-TULIP_KA=0x48000000 python3 shim-tulip/build.py \
-  '/mnt/c/Users/emint/Desktop/boot.img' shim-tulip/tools payload.bin
-```
-
-> `--userland "$UDIR"` olmadan paketlenen imajlarda `libOSMesa.8.dylib` bulunamadığı için dyld erken çöker; her zaman `--userland` ile paketle.
-
-## Log Çekme (TWRP / Recovery)
-
-`tulip-16k-mixed` çekirdek konsol logu (`kmsg`) `userdata` sonundaki halka tampona yazılır:
-
-```cmd
-adb shell "dd if=/dev/block/bootdevice/by-name/userdata bs=4096 skip=5830650 count=1025 2>/dev/null | strings" > kmsg.txt
-```
-
-## Öğrenilen Dersler
-
-- `artwork-display-gamut` gibi ADT özellikleri iOS'ta `MobileGestalt` tarafından ilk açılışta önbelleklenir; ADT değiştirdikten sonra mevcut rootfs'te değişiklik görünmüyorsa `com.apple.MobileGestalt.plist` temizlenmelidir.
-- `DYLD_INTERPOSE`, `dyld_shared_cache` içi çağrıları (`QuartzCore → IOSurfaceLock`) yakalamaz.
-- `CMDLINE` 588 baytı geçerse `mkpayload_tulip.py` `lv_fwpa` eklediğinde sınır aşılır; yeni boot-arg eklerken `echo -n "$CMDLINE" | wc -c` ile kontrol et.
-- `git apply` için her zaman `-U3` bağlam kullan; push öncesi `git branch --show-current` ile `tulip-16k-mixed` dalında olduğunu doğrula (`main`'e dokunma).
+## Yapı, Günlük `CMDLINE` ve Log
+- **XNU (`xnu-tulip-mixed.yml`):** `0001..1609` + `1500..1502`, `2000..2016`. Varsayılanlar `2011`'de gömülü; **boot imajı ≤ 35 MB**, `CMDLINE ≤ 588 B`, çıktı `shim-tulip/out/tulip-boot-16k.img`.
+- **Günlük `CMDLINE` (~262 B; log için `sweetlog=1` ekle):**
+  `debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 unentitled_ios_sim_launch=1 ignition_level=1 wdt_test=no_user_checkin launchd_unsecure_cache=1 topaz_inject=/usr/lib/libtopaz-inject.dylib,mediaserverd,Preferences,mediaanalysisd,photoanalysisd,TikTok,YouTube`
+- **Log (TWRP):** `userdata` son 16 MB (`SWEETLOG` ring; `1602` nedeniyle `sweetlog=1` gerekir).
 
 ## 2026-12-19 — Userdata/HFS+ Cozuldu & 1514-1543 Sync
 - **Userdata / HFS+ Cozuldu (0 hata):** Journaled `ios16-root-journaled.simg` + `2007-tulip-hfs-safe.patch` (16 MiB log ring rezervi + 15s `TULIP SYNC`) + `lv_hfs_grow=1` -> `iOSRoot 22747 MiB` (~8.5 GB bos, `device 22763 MiB`), `hfs_mark_inconsistent = 0`.
@@ -106,11 +41,6 @@ adb shell "dd if=/dev/block/bootdevice/by-name/userdata bs=4096 skip=5830650 cou
 - **BOOT-ARGS.md:** `515` arg. **SWEETLOG:** aktif veri `d[4096:4096+hdr[4]]`.
 - **Kamera Fotoğraf Çözüldü (2026-12-21):** Eski `spv2ir3` NRF `LVMetal.cache` luma'yı beyaz-negatif yapıyordu; 24 B boş `LVMC0003` cache ile ön+arka fotoğraf ve video normal renkte çekip Galeriye kaydediyor (`lv_vfe_still=0`).
 - **XNU Notu:** `1545-lavender-mixslots.patch` (`lv_mix_slots=65536` ile `unnest` donması) çıkarıldı; `1544`, `1546`–`1548`, `1551`, `1556`, `1558`, `1561`, `1562` aktif.
-
-## 2026-12-22 — TulipIPA, Lavender 1563-1571 Sync & UI/Pil Duzeltmeleri
-- **TulipIPA (`2013` + `userland/tulip-ipa/`):** `/Applications/TulipIPA.app` eklendi; `bbd_wrap.c` + `LSApplicationWorkspace registerApplicationDictionary:` ile Ana Ekranda dogrulandi.
-- **Lavender Sync:** `1563-vbatguard`, `1566-ispblack`, `1571-rdiscan` eklendi; `2011`'e `lv_shot=0` ve `Camera` Metal eklendi.
-- **UI & Guc:** `images[2048]` + `patch_tcflush.py` geri yuklendi. Titresim `lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500`, standby `lv_sleep=1 lv_sns_lphz=1` (`lv_panel_sleep=3`, `lv_ddr_off_khz=200000`, `lv_gpu_off=3` varsayilan acik).
 
 ## 2026-12-22 — TulipIPA, Lavender 1563-1571 Sync & UI/Pil Duzeltmeleri
 - **TulipIPA (`2013` + `userland/tulip-ipa/`):** `/Applications/TulipIPA.app` eklendi; `bbd_wrap.c` + `LSApplicationWorkspace registerApplicationDictionary:` ile Ana Ekranda dogrulandi.
