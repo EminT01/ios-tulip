@@ -68,6 +68,9 @@ Rootfs hazırlama özeti (WSL):
 2. `tools/sweet-root-fixes.py` ile `dyld_shared_cache_arm64.07` (`0xa1640`) yamasını ve `com.apple.remotemanagementd` kaydını uygula.
 3. `img2simg ios16-root-fixed.img ios16-root-fixed.simg` ile sparse imaja çevir.
 
+
+> **Journaled HFS+ zorunludur:** Rootfs mutlaka journaled HFS+ olmalıdır; cihazda boot edilmiş bir HFS+ bölümüne Linux'tan `fsck.hfsplus` veya `mount -o rw,force` **uygulama**.
+
 > **Safari / MobileGestalt uyarısı:** Eski `P3` ADT ile açılmış bir rootfs'te `com.apple.MobileGestalt.plist` içinde `P3` önbelleklenir ve Safari siyah kalır. `tulip-mixed-gpu-cam-bt.adt` (`sRGB`) ile temiz `ios16-root-fixed.simg` flaşladığında sorunsuz çalışır.
 
 ## 4. Çekirdek Logu (`kmsg`) Çekme (Windows CMD)
@@ -101,7 +104,7 @@ gh run list -R EminT01/ios-tulip -L 5
 | `mkpayload_tulip.py` cmdline hatası / boot-arg kesilmesi | `CMDLINE > 588` bayt | `echo -n "$CMDLINE" \| wc -c` ile 588 bayt altında tut |
 | `adb offline` veya `adb devices` boş | iOS açıkken USB takılı kalmış | Kapat → USB çıkar → Recovery aç → **sonra** USB tak |
 | `AdbWriteEndpointSync failed` | Fastboot oturumu takıldı | `fastboot reboot-bootloader` veya Recovery + `dd` |
-| Recovery'de HFS+ mount hatası | Recovery'de HFS+ sürücüsü yok | İmajı WSL'de `mount -t hfsplus -o loop,rw,force` ile düzenle |
+| Recovery'de HFS+ mount hatası | Recovery'de HFS+ sürücüsü yok | Sadece ilk kurulum öncesi temiz imajı Linux'ta düzenle; boot edilmiş kirli HFS+ imaja Linux'ta `fsck.hfsplus`/`rw` yapma |
 
 ## 7. Cihaz Referans Tablosu
 
