@@ -33,7 +33,7 @@ _Last updated: 2026-12-24_
 | | Feature | Notes |
 |:-:|---|---|
 | ✅ | SpringBoard, apps, keyboard, Safari | [Safari black-screen write-up](docs/SAFARI-BLACK-SCREEN-FIX.md) |
-| ✅ | 8 cores | 4× Gold (16K pages) 0.3–2.457 GHz + 4× Silver (4K) 0.3–2.016 GHz; gradual governor (`2014`) |
+| ✅ | 8 cores | 4× Gold (16K pages) 300 MHz–2.457 GHz + 4× Silver (4K) 300 MHz–2.016 GHz; gradual governor (`2014`) |
 | ✅ | GPU | Adreno 509 at 430 MHz, Mesa |
 | ✅ | Display, touch, haptics | 1080×2280, 60 Hz, `@2x` 828×1792 canvas |
 | ✅ | Camera | Rear (`S5K2L7`) + front (`S5K3T1`), photo, video, fast hot-switch (`lv_cam_hot=1`); rear depth (`S5K5E8`) verified |
