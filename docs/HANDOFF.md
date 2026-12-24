@@ -155,3 +155,8 @@ adb shell "dd if=/dev/block/bootdevice/by-name/userdata bs=4096 skip=5830650 cou
 ### 2026-12-24 — Upstream XNU 1598–1605 Sync Verified
 - **Synced (`xnu-tulip-mixed` CI `51458322953`, `boot-1605-daily.img`, 19M):** Added upstream `1598-cmdquiet`, `1599-afkeep`, `1600-vfring`, `1601-showdone`, `1602-nodisklog` (default-off disk log protects HFS+ root tail), `1603-shotarm`, `1604-aftap` (always-focus tap), and `1605-vfskip`.
 - **Verified on device:** Camera (rear `S5K2L7` CCM + `ak7374` AF, front `S5K3T1`, hot-switch), 3.5 mm jack auto-detect, haptics, and daily smoothness/battery setup (`LVMetal` + `botrim` + `lv_gpu_hi=430`).
+
+### 2026-12-24 — 300 MHz + uV + Gradual Governor (`2012`–`2014`) & Upstream `1606`–`1609`
+- **Power/Gov (`2012`–`2014`):** Screen-off cap (`lv_cpu_off_cap=1`), `SIGSTOP` for `aggregated`/`vmd`/`accessoryupdater`/`ReportCrash` (57.1% → 0%), 8-core 300 MHz (`GPLL0/2`, PLLs off) + uV (`700/640 mV`) + gradual governor (`lv_gradual=1`, touch `1747/1401 MHz`).
+- **Upstream (`475df28`):** XNU `1606`–`1609` (`afgain`, `darkfadepar`, `snsrail`, `haltrestart`); `libtopaz-gl.dylib` (`packedlazy`, `scanfirst`, `lumaboost`; 24 B `LVMetal.cache` untouched).
+- **Verified on battery (`boot-tulip-gov-1609.img`):** Screen-off **`90.7 mA` avg (min `80 mA`, ~44 h)**; Gold 94.6% & Silver 78.5% in 300–1401 MHz; GPU 5.3% (`rec: 0`), 60 Hz, 33–66 °C, 0 panics.

@@ -28,12 +28,12 @@ phone's own hardware. No emulation, no virtual machine.
 
 ## Status
 
-_Last updated: 2026-12-21_
+_Last updated: 2026-12-24_
 
 | | Feature | Notes |
 |:-:|---|---|
 | ✅ | SpringBoard, apps, keyboard, Safari | [Safari black-screen write-up](docs/SAFARI-BLACK-SCREEN-FIX.md) |
-| ✅ | 8 cores | 4× Gold (16K pages) up to 2.457 GHz + 4× Silver (4K pages) up to 2.016 GHz |
+| ✅ | 8 cores | 4× Gold (16K pages) 0.3–2.457 GHz + 4× Silver (4K) 0.3–2.016 GHz; gradual governor (`2014`) |
 | ✅ | GPU | Adreno 509 at 430 MHz, Mesa |
 | ✅ | Display, touch, haptics | 1080×2280, 60 Hz, `@2x` 828×1792 canvas |
 | ✅ | Camera | Rear (`S5K2L7`) + front (`S5K3T1`), photo, video, fast hot-switch (`lv_cam_hot=1`); rear depth (`S5K5E8`) verified |
@@ -42,6 +42,7 @@ _Last updated: 2026-12-21_
 | ✅ | Kernel-side default boot-args, 12 MP stills | patches `2011`, `2012` (NEON; VFE1 off on SDM636) |
 | ✅ | Bluetooth | WCN3990 UART1 @ 3.2 Mbit/s, A2DP audio (`tulip-mixed-gpu-cam-bt.adt`, `2015`) |
 | ✅ | On-device IPA installer | `TulipIPA.app` (`2013`) — installs decrypted `.ipa`s |
+| ✅ | Power & standby | 300 MHz + uV (700/640 mV) screen-off, idle `SIGSTOP` (`2012`–`2014`) → **~91 mA** (~44 h); Power Off/Restart (`1609`) |
 | 🧪 | Portrait mode | Dual rear + depth verified (`lv_cam_tele=1`); renderer needs A509 `LVMetal.cache` |
 
 ✅ works · 🧪 in testing · 🟡 partial · ❌ not working
