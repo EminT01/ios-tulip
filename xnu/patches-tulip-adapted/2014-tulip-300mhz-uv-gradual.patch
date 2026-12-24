@@ -1,0 +1,185 @@
+From: tulip <tulip@localhost>
+Subject: [PATCH] tulip: 300 MHz screen-off (GPLL0/2, PLL off) + uV + gradual governor
+
+---
+diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMetrics.cpp
+--- a/iokit/Kernel/arm/LavenderMetrics.cpp
++++ b/iokit/Kernel/arm/LavenderMetrics.cpp
+@@ -160,3 +160,17 @@
+ 	IOLockLock(lock);
+ 	was = pll_gold[1] & 0xffff;
++	if (l == 16u) {
++		gold_rcg[0x54 / 4] = (gold_rcg[0x54 / 4] & ~0x71fu) | (GOLD_SRC_GPLL0 << 8) | 3u;
++		__asm__ volatile ("dsb sy" ::: "memory");
++		gold_rcg[0x50 / 4] = 3;
++		__asm__ volatile ("dsb sy" ::: "memory");
++		for (int n = 0; (gold_rcg[0x50 / 4] & 1) && n < 100000; n++) {
++		}
++		pll_gold[0] = 0;
++		__asm__ volatile ("dsb sy" ::: "memory");
++		pll_gold[1] = 16;
++		__asm__ volatile ("dsb sy" ::: "memory");
++		IOLockUnlock(lock);
++		return 0;
++	}
+ 	gold_source(GOLD_SRC_GPLL0);
+@@ -323,6 +323,6 @@
+ extern "C" int
+ lv_silver_set_l(uint32_t l)
+ {
+-	if (ml_get_cpu_count() <= 4 || l < 58 || l > 105) {
++	if (ml_get_cpu_count() <= 4 || l < 16 || l > 105) {
+ 		return -1;
+ 	}
+@@ -340,14 +340,31 @@
+ 	if (rcg == NULL) {
+ 		rcg = (volatile uint32_t *)ml_io_map(SILVER_RCG_PA, 0x1000);
+ 	}
+-	if (rcg == NULL || pll_silver == NULL || l < 58 || l > 105) {
++	if (rcg == NULL || pll_silver == NULL || l < 16 || l > 105) {
+ 		IOLog("LV SILVER: L %u not set (no mapping or out of 58..96)\n", l);
+ 		return;
+ 	}
+ 	uint32_t cfg = rcg[0x54 / 4], was = pll_silver[1] & 0xffff, src = (cfg >> 8) & 7;
++	static uint32_t sv_pll_src;
++	if (src == 3 || src == 5) {
++		sv_pll_src = src;
++	}
+ 	/* Gold's RCG takes its PLL as source 3, Silver's as 5 (run k8d: cfg 0x501 at 1382 MHz) */
+-	if (src != 3 && src != 5) {
++	if (sv_pll_src == 0) {
+ 		IOLog("LV SILVER: rcg cfg %#x is not on the PLL: left alone (L %u)\n", cfg, was);
+ 		return;
+ 	}
++	if (l == 16u) {
++		rcg[0x54 / 4] = (cfg & ~0x71fu) | (4u << 8) | 3u;
++		__asm__ volatile ("dsb sy" ::: "memory");
++		rcg[0x50 / 4] = 3;
++		__asm__ volatile ("dsb sy" ::: "memory");
++		for (int n = 0; (rcg[0x50 / 4] & 1) && n < 100000; n++) {
++		}
++		pll_silver[0] = 0;
++		__asm__ volatile ("dsb sy" ::: "memory");
++		pll_silver[1] = 16;
++		__asm__ volatile ("dsb sy" ::: "memory");
++		return;
++	}
+ 	rcg[0x54 / 4] = (cfg & ~0x71fu) | 1u;                    /* XO (source 0) while the PLL relocks */
+@@ -375,4 +375,4 @@
+ 	bool locked = (pll_silver[0x2c / 4] & (1u << 16)) != 0;
+ 	if (locked) {
+-		rcg[0x54 / 4] = (rcg[0x54 / 4] & ~0x71fu) | (src << 8) | 1u;
++		rcg[0x54 / 4] = (rcg[0x54 / 4] & ~0x71fu) | (sv_pll_src << 8) | 1u;
+ 		__asm__ volatile ("dsb sy" ::: "memory");
+@@ -548,6 +548,6 @@
+ static bool
+ cv_set(uint32_t mv)
+ {
+-	if (mv < 768 || mv > cv_top) {
++	if (mv < 640 || mv > cv_top) {
+ 		return false;
+ 	}
+@@ -620,7 +620,8 @@
++static uint32_t cv_300 = 700;
+ static uint32_t
+ cv_for(uint32_t l)
+ {
+-	uint32_t mv = l <= 73 ? cv_lo : l <= 91 ? cv_mid : !cv_hi ? cv_boot : l <= 102 ? cv_1958 : l <= 112 ? cv_2150 : l <= 115 ? cv_2208 : cv_2457;
++	uint32_t mv = l <= 16 ? cv_300 : l <= 73 ? cv_lo : l <= 91 ? cv_mid : !cv_hi ? cv_boot : l <= 102 ? cv_1958 : l <= 112 ? cv_2150 : l <= 115 ? cv_2208 : cv_2457;
+ 
+-	return mv > cv_top ? cv_top : mv < 768 ? 768 : mv;
++	return mv > cv_top ? cv_top : mv < 640 ? 640 : mv;
+ }
+@@ -643,3 +643,4 @@
+ 	(void)PE_parse_boot_argn("lv_cpu_mv_2208", &cv_2208, sizeof(cv_2208));
+ 	(void)PE_parse_boot_argn("lv_cpu_mv_2457", &cv_2457, sizeof(cv_2457));
++	(void)PE_parse_boot_argn("lv_cpu_mv_300", &cv_300, sizeof(cv_300));
+ 	cv_apm = (volatile uint32_t *)ml_io_map(0x179d0000ull, 0x1000);
+@@ -731,4 +731,5 @@
+ extern "C" volatile uint32_t lv_gpu_scr_off;
+ static uint32_t cd_off_cap = 1;
++static uint32_t cd_off_l = 16, cd_gradual = 1, cd_touch_l = 91, sv_touch_l = 73, sv_mv_300 = 640;
+ 
+ #if defined(TOPAZ_4K) || defined(TOPAZ_MIXED)
+@@ -759,5 +759,5 @@
+ static uint32_t
+ sv_mv_for(uint32_t l)
+ {
+-	uint32_t mv = l <= 58 ? sv_mv_lo : l <= 73 ? sv_mv_mid : l <= 91 ? sv_boot_mv : l <= 96 ? sv_mv_1843 : sv_mv_2016;
++	uint32_t mv = l <= 16 ? sv_mv_300 : l <= 58 ? sv_mv_lo : l <= 73 ? sv_mv_mid : l <= 91 ? sv_boot_mv : l <= 96 ? sv_mv_1843 : sv_mv_2016;
+ 	uint32_t cap = (cv_apm != NULL && apcs_common != NULL) ? SV_TOP_MV : sv_boot_mv;
+@@ -771,6 +771,6 @@
+ 	if (mv == sv_now_mv) {
+ 		return true;
+ 	}
+-	if (mv < 700 || mv > SV_TOP_MV) {
++	if (mv < 600 || mv > SV_TOP_MV) {
+ 		return false;
+ 	}
+@@ -896,3 +896,5 @@
+ 		(void)PE_parse_boot_argn("lv_silver_mv_1843", &sv_mv_1843, sizeof(sv_mv_1843));
+ 		(void)PE_parse_boot_argn("lv_silver_mv_2016", &sv_mv_2016, sizeof(sv_mv_2016));
++		(void)PE_parse_boot_argn("lv_silver_mv_300", &sv_mv_300, sizeof(sv_mv_300));
++		(void)PE_parse_boot_argn("lv_silver_touch_l", &sv_touch_l, sizeof(sv_touch_l));
+ 		sv_max = sv_cur = pll_silver != NULL ? (pll_silver[1] & 0xffff) : 0;
+@@ -940,8 +940,16 @@
+ 	uint32_t want = sv_cur;
+ 	if (touch) {
+-		want = sv_max;
++		want = cd_gradual ? (sv_touch_l < sv_max ? sv_touch_l : sv_max) : sv_max;
++		if (want < sv_cur) want = sv_cur;
+ 		sv_below = 0;
+ 	} else if (sampled) {
+ 		if (sv_top >= cd_up) {
+-			want = sv_max;
++			if (cd_gradual) {
++				want = sv_max;
++				for (unsigned i = 0; i < SV_STEPS; i++) {
++					if (sv_step[i] > sv_cur) { want = sv_step[i] < sv_max ? sv_step[i] : sv_max; break; }
++				}
++			} else {
++				want = sv_max;
++			}
+ 			sv_below = 0;
+@@ -957,4 +957,4 @@
+ 	if (cd_off_cap != 0 && lv_gpu_scr_off != 0) {
+-		want = sv_min;
++		want = cd_off_l;
+ 		sv_below = 0;
+ 	}
+@@ -1010,8 +1010,16 @@
+ 		bool touch = cd_touch_abs != 0 && now - cd_touch_abs < touch_abs;
+ 		if (touch) {
+-			want = limit;
++			want = cd_gradual ? (cd_touch_l < limit ? cd_touch_l : limit) : limit;
++			if (want < cd_cur) want = cd_cur;
+ 			below = 0;
+ 		} else if (sampled) {
+ 			if (top >= cd_up) {
+-				want = limit;
++				if (cd_gradual) {
++					want = limit;
++					for (unsigned i = 0; i < CD_STEPS; i++) {
++						if (cd_step[i] > cd_cur) { want = cd_step[i] < limit ? cd_step[i] : limit; break; }
++					}
++				} else {
++					want = limit;
++				}
+ 				below = 0;
+@@ -1035,6 +1035,6 @@
+-		if (cd_off_cap != 0 && lv_gpu_scr_off != 0) {
+-			want = cd_step[0];
+-		}
+ 		if (want < cd_min) {
+ 			want = cd_min;                  /* (a range pinned from outside, cd_pin()) */
+ 		}
++		if (cd_off_cap != 0 && lv_gpu_scr_off != 0) {
++			want = cd_off_l;
++		}
+@@ -1090,3 +1090,6 @@
+ 	(void)PE_parse_boot_argn("lv_cpu_touch_ms", &cd_touch_ms, sizeof(cd_touch_ms));
+ 	(void)PE_parse_boot_argn("lv_cpu_off_cap", &cd_off_cap, sizeof(cd_off_cap));
++	(void)PE_parse_boot_argn("lv_off_l", &cd_off_l, sizeof(cd_off_l));
++	(void)PE_parse_boot_argn("lv_gradual", &cd_gradual, sizeof(cd_gradual));
++	(void)PE_parse_boot_argn("lv_cpu_touch_l", &cd_touch_l, sizeof(cd_touch_l));
+ 	(void)PE_parse_boot_argn("lv_cpu_min_l", &cd_min, sizeof(cd_min));
