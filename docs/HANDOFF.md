@@ -5,7 +5,7 @@
 ## Proje ve Dallar
 Redmi Note 6 Pro (`tulip`, SDM636, Adreno 509, 3 GB RAM) üzerinde yerel **iOS 16.7.16 (`20H392`, iPhone X `D22AP`)**.
 - **`main` (aktif dal):** `ios-lavender` tabanlı 16K Gold + 4K Silver (`TOPAZ_MIXED=1`, `MACHINE_CONFIG=SWEET`), Adreno 509 GPU, kamera, Bluetooth, Wi-Fi, ses, 3.5 mm jak, haptics.
-- **`old-main` (eski 4K `VINCE` — DOKUNULMAZ):** İlk CPU-render portun arşivi.
+- **`old-main` (eski 4K `VINCE` — DOKUNULMAZ):** İlk çalışan CPU-render portun hatırası/referansı olarak olduğu gibi bırakıldı.
 
 ## Mevcut Durum (`main`)
 ### Çalışıyor
