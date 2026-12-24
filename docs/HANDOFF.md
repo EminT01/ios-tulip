@@ -9,12 +9,12 @@ Native **iOS 16.7.16 (`20H392`, iPhone X `D22AP`)** running directly on Xiaomi R
 - **`old-main` (legacy 4K `VINCE` — DO NOT TOUCH):** Preserved untouched as a reference/keepsake of the first working CPU-rendered port.
 
 ## Current Status (`main`)
-- **CPU & Power:** 4× Gold (16K, 0.3–2.457 GHz) + 4× Silver (4K, 0.3–2.016 GHz); screen-off 8-core 300 MHz (`GPLL0 ÷ 2`, both CPU PLLs off) + uV (`700/640 mV`), gradual +1-step governor, and idle hog `SIGSTOP` (`2012`/`2017`/`2018`) → **`90.7 mA` avg (min `80 mA`, ~44 h on 4000 mAh)**.
+- **CPU & Power:** 4× Gold (16K, 0.3–2.457 GHz) + 4× Silver (4K, 0.3–2.016 GHz); screen-off 8-core 300 MHz (`GPLL0 ÷ 2`, both CPU PLLs off) + Stage 2 uV (`2018`/`2019`), gradual governor, kernel-only thermal (`lv_therm_ios=0`), idle `SIGSTOP` (`2012`/`2017`) → **`81.8 mA` standby (min `73 mA`, ~48.9 h)** & **`296.6 mA` (`1.12 W`) active**.
 - **GPU & Display:** Adreno 509 @ 430 MHz (`LVMetal` + Mesa), 60 Hz `@2x` (`828×1792`), WLED backlight, panel sleep/wake, haptics, and working Safari (`sRGB` ADT; see [SAFARI-BLACK-SCREEN-FIX.md](SAFARI-BLACK-SCREEN-FIX.md)).
 - **Camera, Audio & Comms:** Front (`S5K3T1`) + rear (`S5K2L7` AF+CCM) + rear depth (`S5K5E8`), dark-room `lumaboost`, Wi-Fi, Bluetooth A2DP (`2015`), TAS2557 amp, 3.5 mm jack auto-detect (`1277`), `TulipIPA.app` (`2013`), iOS Power Off / Restart (`1609`).
 - **Open Items:**
   - Portrait mode renderer needs an Adreno 509 `LVMetal.cache` (daily builds keep a 24-byte empty `LVMC0003` cache).
-  - No hardware S3 suspend (current ~90.7 mA floor is achieved with 8-core 300 MHz + uV + PLLs off).
+  - No hardware S3 suspend (current ~81.8 mA avg / 73 mA min floor is achieved with 8-core 300 MHz + uV + PLLs off).
   - GPS (`locationd`), USB `lockdownd` (port 62078), Privacy & Security settings, and cellular voice calls are blocked by `fairplayd.H2` DRM / Apple baseband activation tickets.
 
 ---
@@ -70,3 +70,8 @@ Native **iOS 16.7.16 (`20H392`, iPhone X `D22AP`)** running directly on Xiaomi R
   - `2018-tulip-300mhz-uv-gradual`: Screen-off 8-core 300 MHz (`GPLL0 ÷ 2`, both CPU PLLs powered off, `lv_off_l=16`) + uV (Gold `700 mV` / Silver `640 mV`) + gradual +1-step governor (`lv_gradual=1`, touch boost capped at `1747 / 1401 MHz`).
 - **Upstream Sync (`475df28`):** XNU `1606-afgain`, `1607-darkfadepar`, `1608-snsrail` (PM660L L3 3.0 V), `1609-haltrestart` (iOS Power Off / Restart reaches PMIC); userland `libtopaz-gl.dylib` (`51575697741`: `patch_packedlazy`, `patch_scanfirst`, `patch_lumaboost`; 24 B `LVMetal.cache` untouched).
 - **Verified on battery (`boot-tulip-gov-1609.img`, ~20M):** Steady screen-off **`90.7 mA` avg (min `80 mA`, ~44 h on 4000 mAh)** vs ~143–150 mA baseline; Gold 94.6% & Silver 78.5% in 300–1401 MHz (2457 MHz only 2.4%); GPU 299–374 MHz avg 5.3% (`rec: 0`), 60 Hz VSync (`33.4` avg / `222` peak `sub/s`), thermals 33–66 °C, 0 panics.
+
+### 2026-12-24 — Milestone: Stage 2 uV (`2019`) & Kernel-Only Thermal (`lv_therm_ios=0`)
+- **Kernel-Only Thermal (`2011`: `lv_therm_ios=0`):** iOS `thermalmonitord` (D22AP) enforced mismatched 441/1500 mW CPU & 548 mW GPU caps at 48-54 C, locking Gold to 1113/1401 MHz & GPU to 300 MHz. Disabling it keeps XNU's native SDM636 TSENS `thermal_guard()` active.
+- **Stage 2 uV (`2019`):** Gold `640/684/748/964 mV`, Silver `600/768/880/948 mV` (70-160 mV above AGNi CPR floor).
+- **Verified:** Standby `81.8 mA` (`315 mW`, min `73 mA`, ~48.9 h); active (`491 s`) `296.6 mA` (`1120 mW`), `340 s` @ `2457 MHz`, `39-69 C`, `cap 128`, `rec: 0`, `ERR: 0`.

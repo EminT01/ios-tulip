@@ -9,12 +9,12 @@ Xiaomi Redmi Note 6 Pro (`tulip`, Qualcomm SDM636, Adreno 509, 3 GB RAM) üzerin
 - **`old-main` (eski 4K `VINCE` — DOKUNULMAZ):** İlk çalışan CPU-render portun hatırası/referansı olarak olduğu gibi bırakıldı.
 
 ## Mevcut Durum (`main`)
-- **CPU ve Pil:** 4× Gold (16K, 0.3–2.457 GHz) + 4× Silver (4K, 0.3–2.016 GHz); ekran kapalıyken 8 çekirdek 300 MHz (`GPLL0 ÷ 2`, iki CPU PLL'i de kapalı) + uV (`700/640 mV`), kademeli +1 adım governor ve boşta CPU sömürücülerine `SIGSTOP` (`2012`/`2017`/`2018`) → **`90.7 mA` ortalama (min `80 mA`, 4000 mAh pilde ~44 saat)**.
+- **CPU ve Pil:** 4× Gold (16K, 0.3–2.457 GHz) + 4× Silver (4K, 0.3–2.016 GHz); ekran kapalıyken 8 çekirdek 300 MHz (`GPLL0 ÷ 2`, iki CPU PLL'i de kapalı) + Aşama 2 uV (`2018`/`2019`), kademeli governor, yalnızca kernel termali (`lv_therm_ios=0`) ve boşta `SIGSTOP` (`2012`/`2017`) → **`81.8 mA` bekleme (min `73 mA`, ~48.9 saat)** ve **`296.6 mA` (`1.12 W`) ekran açık**.
 - **GPU ve Ekran:** Adreno 509 @ 430 MHz (`LVMetal` + Mesa), 60 Hz `@2x` (`828×1792`), WLED parlaklık kontrolü, panel uyku/uyanma, titreşim ve çalışan Safari (`sRGB` ADT; bkz. [SAFARI-BLACK-SCREEN-FIX.md](SAFARI-BLACK-SCREEN-FIX.md)).
 - **Kamera, Ses ve Bağlantı:** Ön (`S5K3T1`) + arka (`S5K2L7` AF+CCM) + arka derinlik (`S5K5E8`), karanlık oda `lumaboost`, Wi-Fi, Bluetooth A2DP (`2015`), TAS2557 amplifikatör, 3.5 mm jak otomatik algılama (`1277`), `TulipIPA.app` (`2013`), iOS Kapat / Yeniden Başlat (`1609`).
 - **Açık İşler:**
   - Portre modu renderer'ı için Adreno 509 uyumlu `LVMetal.cache` gerekiyor (günlük imajlarda 24 bayt boş `LVMC0003` cache kullanılır).
-  - Donanımsal S3 derin uyku yok (mevcut ~90.7 mA tabanı 8 çekirdek 300 MHz + uV + PLL kapalı ile elde edildi).
+  - Donanımsal S3 derin uyku yok (mevcut ~81.8 mA ort. / 73 mA min tabanı 8 çekirdek 300 MHz + uV + PLL kapalı ile elde edildi).
   - GPS (`locationd`), USB `lockdownd` (port 62078), Gizlilik ve Güvenlik ayarları ile hücresel sesli aramalar `fairplayd.H2` DRM / Apple baseband aktivasyon biletlerine takılıyor.
 
 ---
@@ -70,3 +70,8 @@ Xiaomi Redmi Note 6 Pro (`tulip`, Qualcomm SDM636, Adreno 509, 3 GB RAM) üzerin
   - `2018-tulip-300mhz-uv-gradual`: Ekran kapalıyken 8 çekirdek 300 MHz (`GPLL0 ÷ 2`, iki CPU PLL'i de kapalı, `lv_off_l=16`) + uV (Gold `700 mV` / Silver `640 mV`) + kademeli +1 adım governor (`lv_gradual=1`, dokunma boost tavanı `1747 / 1401 MHz`).
 - **Upstream Senkronu (`475df28`):** XNU `1606-afgain`, `1607-darkfadepar`, `1608-snsrail` (PM660L L3 3.0 V), `1609-haltrestart` (iOS Kapat / Yeniden Başlat PMIC'e ulaşır); userland `libtopaz-gl.dylib` (`51575697741`: `patch_packedlazy`, `patch_scanfirst`, `patch_lumaboost`; 24 B `LVMetal.cache` dokunulmadı).
 - **Pilde doğrulandı (`boot-tulip-gov-1609.img`, ~20M):** Ekran kapalı durgun tüketim **`90.7 mA` ortalama (min `80 mA`, 4000 mAh pilde ~44 saat)** *(önceki ~143–150 mA tabanına kıyasla)*; Gold %94.6 ve Silver %78.5 oranında 300–1401 MHz bandında (2457 MHz sadece %2.4); GPU 299–374 MHz ort. %5.3 (`rec: 0`), 60 Hz VSync (`33.4` ort. / `222` pik `sub/s`), sıcaklık 33–66 °C, 0 panic.
+
+### 2026-12-24 — Kilometre Taşı: Aşama 2 uV (`2019`) ve Yalnızca Kernel Termali (`lv_therm_ios=0`)
+- **Neden iOS Termal Kapatılıp Kernel Termali Bırakıldı (`2011`: `lv_therm_ios=0`):** iPhone X (`D22AP`) için ayarlı iOS `thermalmonitord`, SDM636'da 48-54 °C'de uyumsuz 441/1500 mW CPU ve 548 mW GPU sınırı dayatıp Gold'u 1113/1401 MHz'e, GPU'yu 300 MHz'e kilitliyordu. Kapatılınca XNU'nun gerçek SDM636 TSENS sensörlü **`thermal_guard()`** koruması aktif kalır.
+- **Aşama 2 uV (`2019`):** Gold `640/684/748/964 mV`, Silver `600/768/880/948 mV` (AGNi CPR tabanının 70-160 mV üstünde).
+- **Pilde doğrulandı:** Bekleme `81.8 mA` (`315 mW`, min `73 mA`, ~48.9 sa); ekran açık (`491 sn`) `296.6 mA` (`1120 mW`), `340 sn` `2457 MHz`, `39-69 °C`, `cap 128`, `rec: 0`, `ERR: 0`.
