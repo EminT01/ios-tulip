@@ -1,8 +1,8 @@
-# REHBER — `tulip-16k-mixed` Günlük Derleme, Paketleme ve Flash Rehberi
+# REHBER — `main` Günlük Derleme, Paketleme ve Flash Rehberi
 
 > Güncel proje durumu: [README → Status](../README.md#status)
 
-> Bu rehber aktif **`tulip-16k-mixed`** dalı (16K Gold + 4K Silver, Adreno 509 GPU, Wi-Fi, Ses,
+> Bu rehber aktif **`main`** dalı (16K Gold + 4K Silver, Adreno 509 GPU, Wi-Fi, Ses,
 > Safari çalışan sürüm) içindir. Teknik arka plan için [HANDOFF.md](HANDOFF.md), Safari düzeltmesi
 > için [docs/SAFARI-BLACK-SCREEN-FIX.md](SAFARI-BLACK-SCREEN-FIX.md), yama kuralları için
 > [xnu/README.md](xnu/README.md) dosyalarına bak.
@@ -35,9 +35,9 @@ python3 tools/mkpayload_tulip.py "$K" tools/tulip-mixed-gpu-cam.adt payload.bin 
   --fw /mnt/c/vendor-fw --userland "$UDIR" --cmdline "$CMDLINE"
 
 TULIP_KA=0x48000000 python3 shim-tulip/build.py \
-  '/mnt/c/Users/emint/Desktop/boot.img' shim-tulip/tools payload.bin
+  '/mnt/c/Users/<USER>/Desktop/boot.img' shim-tulip/tools payload.bin
 
-cp shim-tulip/out/tulip-boot-16k.img /mnt/c/Users/emint/tulip.img
+cp shim-tulip/out/tulip-boot-16k.img /mnt/c/Users/<USER>/tulip.img
 ```
 
 > **Notlar:**
@@ -49,14 +49,14 @@ cp shim-tulip/out/tulip-boot-16k.img /mnt/c/Users/emint/tulip.img
 Telefon **fastboot** modundayken (Ses Kısma + Güç):
 
 ```cmd
-C:\platform-tools\fastboot.exe flash boot C:\Users\emint\tulip.img
+C:\platform-tools\fastboot.exe flash boot C:\Users\<USER>\tulip.img
 C:\platform-tools\fastboot.exe reboot
 ```
 
 ### Fastboot takılırsa (`AdbWriteEndpointSync failed`) — Recovery + `dd` (Windows CMD)
 
 ```cmd
-C:\platform-tools\adb.exe push C:\Users\emint\tulip.img /tmp/boot.img
+C:\platform-tools\adb.exe push C:\Users\<USER>\tulip.img /tmp/boot.img
 C:\platform-tools\adb.exe shell "md5sum /tmp/boot.img"
 C:\platform-tools\adb.exe shell "dd if=/tmp/boot.img of=/dev/block/mmcblk0p58 bs=4096"
 C:\platform-tools\adb.exe shell sync
@@ -74,7 +74,7 @@ C:\platform-tools\adb.exe reboot
 Rootfs (`ios16-root-fixed.simg`) bir kez `userdata` bölümüne yazılır (**`userdata` silinir**; `efs`, `persist`, `modem` bölümlerine asla dokunma):
 
 ```cmd
-C:\platform-tools\fastboot.exe flash userdata C:\Users\emint\ios16-root-fixed.simg
+C:\platform-tools\fastboot.exe flash userdata C:\Users\<USER>\ios16-root-fixed.simg
 ```
 
 Rootfs hazırlama özeti (WSL):
@@ -89,17 +89,17 @@ Rootfs hazırlama özeti (WSL):
 Telefon **recovery** (TWRP / OrangeFox) modundayken:
 
 ```cmd
-C:\platform-tools\adb.exe shell "dd if=/dev/block/bootdevice/by-name/userdata bs=4096 skip=5830650 count=1025 2>/dev/null | strings" > C:\Users\emint\kmsg.txt
+C:\platform-tools\adb.exe shell "dd if=/dev/block/bootdevice/by-name/userdata bs=4096 skip=5830650 count=1025 2>/dev/null | strings" > C:\Users\<USER>\kmsg.txt
 ```
 
 ## 5. GitHub Actions Derlemeleri (WSL)
 
 ```bash
-# Çekirdek derle (tulip-16k-mixed)
-gh workflow run xnu-tulip-mixed.yml -R EminT01/ios-tulip --ref tulip-16k-mixed
+# Çekirdek derle (main)
+gh workflow run xnu-tulip-mixed.yml -R EminT01/ios-tulip --ref main
 
 # Userland derle (lavender-gpu / mesa / metal)
-gh workflow run userland-lavender.yml -R EminT01/ios-tulip --ref tulip-16k-mixed
+gh workflow run userland-lavender.yml -R EminT01/ios-tulip --ref main
 
 # Son koşuları listele
 gh run list -R EminT01/ios-tulip -L 5
@@ -121,7 +121,7 @@ gh run list -R EminT01/ios-tulip -L 5
 | Bileşen | Değer |
 |---|---|
 | Cihaz / SoC | Xiaomi Redmi Note 6 Pro (`tulip`), SDM636, Adreno 509 |
-| Seri | `55d1d6d0` |
+| Seri | `<SERIAL>` |
 | `boot` bölümü | `/dev/block/mmcblk0p58` |
 | `userdata` bölümü | `/dev/block/mmcblk0p64` |
 | `kmsg` konumu | `userdata` `bs=4096 skip=5830650 count=1025` |

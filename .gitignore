@@ -35,3 +35,15 @@ __pycache__/
 *.py[cod]
 .DS_Store
 Thumbs.db
+
+indium/
+ios-lavender/
+metallibs/
+metal-tools/
+ul-new/
+ul-part1/
+ul-part2/
+tulip-payload/
+out/
+*.bin
+*.payload

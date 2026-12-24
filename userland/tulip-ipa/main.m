@@ -37,6 +37,7 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
         if (u32(b + off) != 0x02014b50) break;
         uint16_t meth = u16(b + off + 10), nl = u16(b + off + 28), xl = u16(b + off + 30), cl = u16(b + off + 32);
         uint32_t csz = u32(b + off + 20), usz = u32(b + off + 24), lo = u32(b + off + 42);
+        if (off + 46 + nl > len) break;
         NSString *name = [[NSString alloc] initWithBytes:b + off + 46 length:nl encoding:NSUTF8StringEncoding];
         off += 46 + nl + xl + cl;
         if (![name hasPrefix:@"Payload/"] || [name containsString:@".."]) continue;
@@ -48,7 +49,7 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
         if ([name hasSuffix:@"/"]) { [fm createDirectoryAtPath:dst withIntermediateDirectories:YES attributes:nil error:nil]; continue; }
         if (lo + 30 > len || u32(b + lo) != 0x04034b50) continue;
         size_t doff = lo + 30 + u16(b + lo + 26) + u16(b + lo + 28);
-        if (doff + csz > len) continue;
+        if (doff + csz > len || (meth == 0 && usz != csz)) continue;
         NSData *fd = (meth == 0) ? [NSData dataWithBytes:b + doff length:usz] : (meth == 8 ? inflateRaw(b + doff, csz, usz) : nil);
         if (!fd) continue;
         [fm createDirectoryAtPath:dst.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];

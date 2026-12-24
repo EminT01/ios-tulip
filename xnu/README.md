@@ -1,8 +1,8 @@
-# xnu/patches-tulip-adapted — the patch series (`tulip-16k-mixed`)
+# xnu/patches-tulip-adapted — the patch series (`main`)
 
 > Güncel proje durumu: [README → Status](../README.md#status)
 
-Everything the active `tulip-16k-mixed` port changes in Apple's kernel lives in
+Everything the active `main` port changes in Apple's kernel lives in
 `xnu/patches-tulip-adapted/` as ordered `git`-style patches. CI
 (`.github/workflows/xnu-tulip-mixed.yml`) checks out `apple-oss-distributions/xnu` at
 `xnu-8796.141.3`, applies the patches **in filename order**, and builds the
@@ -37,10 +37,10 @@ Upstream `1xxx-lavender-*.patch` filenames are intentionally preserved so future
    so upstream syncs do not collide with local patches. Never renumber merged patches.
 4. Test locally with `patch -p1 --forward --dry-run` and `git apply --check` on a clean `xnu`
    checkout before pushing; CI is the final verification.
-5. Check `git branch --show-current` before every push — always work on `tulip-16k-mixed` and leave
+5. Check `git branch --show-current` before every push — always work on `main` and leave
    `main` untouched.
 
-## Key boot-args (`tulip-16k-mixed`)
+## Key boot-args (`main`)
 
 | Argument | Effect |
 |---|---|

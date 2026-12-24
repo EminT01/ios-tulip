@@ -24,7 +24,7 @@ phone's own hardware. No emulation, no virtual machine.
 
 > [!WARNING]
 > Research project, not a daily driver. Installing the iOS root filesystem **erases Android's
-> `userdata` partition**. Kernels in this port can overclock the CPU. Use at your own risk.
+> `userdata` partition**. Kernels in this port can overclock the CPU. Use at your own risk. Code-signing is relaxed — **do not sign in with your real Apple ID**.
 
 ## Status
 
@@ -39,11 +39,13 @@ _Last updated: 2026-12-24_
 | ✅ | Camera | Rear (`S5K2L7`) + front (`S5K3T1`), photo, video, fast hot-switch (`lv_cam_hot=1`); rear depth (`S5K5E8`) verified |
 | ✅ | Wi-Fi, audio, modem | TAS2557 amp, 3.5 mm jack auto-detect (`1277`/`1280`) |
 | ✅ | Storage | eMMC, journaled HFS+ |
-| ✅ | Kernel-side default boot-args, 12 MP stills | patches `2011`, `2012` (NEON; VFE1 off on SDM636) |
+| ✅ | Kernel-side default boot-args | patch `2011` (`tulip_defaults=0` to disable) |
 | ✅ | Bluetooth | WCN3990 UART1 @ 3.2 Mbit/s, A2DP audio (`tulip-mixed-gpu-cam-bt.adt`, `2015`) |
 | ✅ | On-device IPA installer | `TulipIPA.app` (`2013`) — installs decrypted `.ipa`s |
 | ✅ | Power & standby | 300 MHz + uV (700/640 mV) screen-off, idle `SIGSTOP` (`2012`–`2014`) → **~91 mA** (~44 h); Power Off/Restart (`1609`) |
 | 🧪 | Portrait mode | Dual rear + depth verified (`lv_cam_tele=1`); renderer needs A509 `LVMetal.cache` |
+
+| ❌ | Cellular calls, GPS, USB `lockdownd` | Blocked by baseband activation / `fairplayd.H2` DRM |
 
 ✅ works · 🧪 in testing · 🟡 partial · ❌ not working
 

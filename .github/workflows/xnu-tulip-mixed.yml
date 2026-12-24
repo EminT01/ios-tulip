@@ -37,7 +37,9 @@ jobs:
           git -C dxb fetch -q --depth 1 "$DXB_REPO" "$DXB_SHA"
           git -C dxb checkout -q FETCH_HEAD
 
-          git clone --depth 1 "$TOPAZ_REPO" topaz
+          git init -q topaz
+          git -C topaz fetch -q --depth 1 "$TOPAZ_REPO" "$TOPAZ_SHA"
+          git -C topaz checkout -q FETCH_HEAD
           cp topaz/xnu/patches/*.patch topaz/xnu/patches/*.sh dxb/patches/ || true
           # python3 tools/adapt_lavender_for_tulip.py  # keep committed 1455..1476 + 2004-tulip-camera.patch
           cp xnu/patches-tulip-adapted/*.patch dxb/patches/
