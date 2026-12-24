@@ -25,3 +25,25 @@ cp -v shim-tulip/out/tulip-boot-16k.img /mnt/c/Users/<USER>/tulip.img
 - **Instant reboot to fastboot:** Boot image exceeded ABL's **35 MB** limit — split `--userland` (`ul-p1`/`ul-p2`) or omit it for daily boots.
 - **Installing apps (`TulipIPA.app`):** Download a decrypted `.ipa` in Safari (or enter a direct URL) → open **TulipIPA** → **Select .ipa File**.
 - **Smoothness & battery (iOS Settings):** Use a static photo/solid wallpaper (`PosterBoard`), remove Home/Today widgets (`CalendarWidgetEx` ~13% CPU), disable Siri Suggestions, turn off Background App Refresh, and enable **Reduce Transparency**.
+
+## 4. Recovery `dd`, Rootfs & Logs
+- **If fastboot stalls (`AdbWriteEndpointSync failed`):** Boot TWRP/OrangeFox (Vol+ + Power; if frozen, hold Power 15 s, **unplug USB**, enter Recovery, **then** plug USB) and run:
+~~~cmd
+adb push tulip.img /tmp/boot.img
+adb shell "dd if=/tmp/boot.img of=/dev/block/mmcblk0p58 bs=4096 && sync"
+adb reboot
+~~~
+- **Rootfs flash (once; erases Android):** `fastboot flash userdata ios16-root-fixed.simg` (never touch `efs`, `persist`, `modem`).
+- **Pull kernel log (`SWEETLOG`, requires `sweetlog=1`):** In TWRP, read the last 16 MB of `/dev/block/bootdevice/by-name/userdata` (`adb exec-out`).
+- **CI triggers:** `gh workflow run xnu-tulip-mixed.yml --ref main` and `userland-lavender.yml`.
+
+## 5. Troubleshooting & Reference
+| Symptom | Cause | Fix |
+|---|---|---|
+| Instant fastboot | Image > **35 MB** ABL limit | Split `--userland` (`ul-p1`/`ul-p2`); omit daily (~20 MB) |
+| Black Safari | Old `P3` ADT / `MobileGestalt` | Use `tulip-mixed-gpu-cam-bt.adt` + clean rootfs |
+| `libOSMesa` crash | Missing `--userland` | Flash `ul-p1` + `ul-p2` once on first install |
+| `CMDLINE` cut | `> 588` bytes | Keep `echo -n "$C" \| wc -c` ≤ 588 |
+| `adb offline` | USB plugged during iOS | Power off → unplug → Recovery → plug USB |
+
+`tulip` (SDM636 / Adreno 509 / 3 GB) · `boot`: `mmcblk0p58` · `userdata`: `mmcblk0p64` · `TULIP_KA`: `0x48000000`

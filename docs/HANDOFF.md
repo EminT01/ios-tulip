@@ -1,27 +1,17 @@
-# ios-tulip — Devir Teslim Notu
+# ios-tulip — Engineering Handoff Notes
 
-> Güncel proje durumu: [README → Status](../README.md#status) · Son güncelleme: 2026-12-24
+> Current status: [README → Status](../README.md#status) · Last updated: 2026-12-24
 
-## Proje ve Dallar
-Redmi Note 6 Pro (`tulip`, SDM636, Adreno 509, 3 GB RAM) üzerinde yerel **iOS 16.7.16 (`20H392`, iPhone X `D22AP`)**.
-- **`main` (aktif dal):** `ios-lavender` tabanlı 16K Gold + 4K Silver (`TOPAZ_MIXED=1`, `MACHINE_CONFIG=SWEET`), Adreno 509 GPU, kamera, Bluetooth, Wi-Fi, ses, 3.5 mm jak, haptics.
-- **`old-main` (eski 4K `VINCE` — DOKUNULMAZ):** İlk çalışan CPU-render portun hatırası/referansı olarak olduğu gibi bırakıldı.
+## Project & Branches
+Native **iOS 16.7.16 (`20H392`, iPhone X `D22AP`)** on Xiaomi Redmi Note 6 Pro (`tulip`, SDM636, Adreno 509, 3 GB RAM).
+- **`main` (active):** `ios-lavender`-based 16K Gold + 4K Silver (`TOPAZ_MIXED=1`, `MACHINE_CONFIG=SWEET`), Adreno 509 GPU, camera, Bluetooth, Wi-Fi, audio, 3.5 mm jack, haptics.
+- **`old-main` (legacy 4K `VINCE` — DO NOT TOUCH):** Preserved untouched as a reference/keepsake of the first working CPU-rendered port.
 
-## Mevcut Durum (`main`)
-### Çalışıyor
-- **CPU/Pil:** 4× Gold (0.3–2.457 GHz) + 4× Silver (0.3–2.016 GHz); ekran kapalı 8 çekirdek 300 MHz + uV (700/640 mV) + kademeli governor + idle `SIGSTOP` (`2012`–`2014`) → **~90.7 mA** (~44 sa).
-- **GPU/Ekran:** Adreno 509 @ 430 MHz (`LVMetal` + Mesa), 60 Hz `@2x` (`828×1792`), WLED, panel sleep/wake, haptics, Safari (`sRGB` ADT, bkz. [SAFARI-BLACK-SCREEN-FIX.md](SAFARI-BLACK-SCREEN-FIX.md)).
-- **Kamera/Ses/Bağlantı:** Ön (`S5K3T1`) + arka (`S5K2L7` AF+CCM) + derinlik (`S5K5E8`), karanlık `lumaboost`, Wi-Fi, Bluetooth A2DP (`2015`), TAS2557, 3.5 mm jak (`1277`), `TulipIPA.app` (`2013`), iOS Kapat/Yeniden Başlat (`1609`).
-
-### Açık İşler
-1. **Portrait & `LVMetal.cache`:** Derinlik çalışıyor (`lv_cam_tele=1`); Portrait için Adreno 509 shader cache gerek (günlükte 24 B boş `LVMC0003` kullanılır).
-2. **S3 Suspend & FairPlay:** Donanımsal S3 yok (~91 mA taban); GPS, USB `lockdownd` ve hücresel arama `fairplayd.H2` / baseband aktivasyonuna takılır.
-
-## Yapı, Günlük `CMDLINE` ve Log
-- **XNU (`xnu-tulip-mixed.yml`):** `0001..1609` + `1500..1502`, `2000..2016`. Varsayılanlar `2011`'de gömülü; **boot imajı ≤ 35 MB**, `CMDLINE ≤ 588 B`, çıktı `shim-tulip/out/tulip-boot-16k.img`.
-- **Günlük `CMDLINE` (~262 B; log için `sweetlog=1` ekle):**
-  `debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 unentitled_ios_sim_launch=1 ignition_level=1 wdt_test=no_user_checkin launchd_unsecure_cache=1 topaz_inject=/usr/lib/libtopaz-inject.dylib,mediaserverd,Preferences,mediaanalysisd,photoanalysisd,TikTok,YouTube`
-- **Log (TWRP):** `userdata` son 16 MB (`SWEETLOG` ring; `1602` nedeniyle `sweetlog=1` gerekir).
+## Current Status (`main`)
+- **CPU & Power:** 4× Gold (0.3–2.457 GHz) + 4× Silver (0.3–2.016 GHz); screen-off 8-core 300 MHz + uV (700/640 mV), gradual governor & idle `SIGSTOP` (`2012`/`2017`/`2018`) → **~90.7 mA** (~44 h).
+- **GPU & Display:** Adreno 509 @ 430 MHz (`LVMetal` + Mesa), 60 Hz `@2x` (`828×1792`), WLED, panel sleep/wake, haptics, Safari (`sRGB` ADT, see [SAFARI-BLACK-SCREEN-FIX.md](SAFARI-BLACK-SCREEN-FIX.md)).
+- **Camera, Audio & Comms:** Front (`S5K3T1`) + rear (`S5K2L7`) + depth (`S5K5E8`), `lumaboost`, Wi-Fi, BT A2DP (`2015`), TAS2557, 3.5 mm jack (`1277`), `TulipIPA.app` (`2013`), Power Off/Restart (`1609`).
+- **Open:** Portrait A509 `LVMetal.cache` (daily uses 24 B empty); no S3; GPS/calls/`lockdownd` hit `fairplayd.H2`/activation.
 
 ## 2026-12-19 — Userdata/HFS+ Cozuldu & 1514-1543 Sync
 - **Userdata / HFS+ Cozuldu (0 hata):** Journaled `ios16-root-journaled.simg` + `2007-tulip-hfs-safe.patch` (16 MiB log ring rezervi + 15s `TULIP SYNC`) + `lv_hfs_grow=1` -> `iOSRoot 22747 MiB` (~8.5 GB bos, `device 22763 MiB`), `hfs_mark_inconsistent = 0`.
