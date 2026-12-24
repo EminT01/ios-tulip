@@ -7,7 +7,14 @@
 > için [docs/SAFARI-BLACK-SCREEN-FIX.md](SAFARI-BLACK-SCREEN-FIX.md), yama kuralları için
 > [xnu/README.md](xnu/README.md) dosyalarına bak.
 >
-> Eski 4K `VINCE` dalı (`main`) referans olarak dokunulmadan saklanmaktadır.
+> Eski 4K `VINCE` dalı (`old-main`) referans olarak dokunulmadan saklanmaktadır.
+
+## 0. Sıfırdan Başlayanlar İçin
+
+1. **Stok `boot.img`:** Cihazın `boot` bölümünden yedek al (`shim-tulip/build.py` ilk argümanı).
+2. **Vendor firmware (`--fw`):** `vendor/firmware` içinden şu dosyaları bir klasöre koy: `a512_zap.mdt`, `a512_zap.b00`, `a512_zap.b01`, `a512_zap.b02`, `a530_pm4.fw`, `a530_pfp.fw`, `sns.reg`.
+3. **iOS 16.7.16 HFS+ Rootfs:** iPhone X (`20H392`) IPSW'sinden `ios-root.yml` ile journaled HFS+ imajı üret, bağlayıp `sudo python3 tools/sweet-root-fixes.py <mnt>` çalıştır ve `userdata`'ya flaşla (**Android verilerini siler**).
+4. **CI çıktıları:** Actions'ta `xnu-tulip-mixed.yml` (`kernel.development.sweet`) ve `userland-lavender.yml` (`topaz-userland`) çalıştır.
 
 ## 1. İmaj Üretme (WSL)
 
