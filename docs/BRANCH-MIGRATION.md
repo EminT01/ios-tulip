@@ -28,4 +28,4 @@ Bu dal (eski adıyla `lavender-16k-mixed`), `zaken9090/ios-lavender` deposundaki
 
 ## Güncel Paketleme ve Doğrulama
 
-Günlük derleme, repack ve flash komutları için [REHBER.md](../REHBER.md) dosyasına bak.
+Günlük derleme, repack ve flash komutları için [REHBER.md](REHBER.md) dosyasına bak.

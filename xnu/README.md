@@ -1,6 +1,6 @@
 # xnu/patches-tulip-adapted — the patch series (`main`)
 
-> Güncel proje durumu: [README → Status](../README.md#status)
+> Current status: [README → Status](../README.md#status) · Build & flash guides: [GUIDE.md](../docs/GUIDE.md) (EN) / [REHBER.md](../docs/REHBER.md) (TR)
 
 Everything the active `main` port changes in Apple's kernel lives in
 `xnu/patches-tulip-adapted/` as ordered `git`-style patches. CI
@@ -15,14 +15,26 @@ Everything the active `main` port changes in Apple's kernel lives in
 
 | Range / Patch | Origin | What it does |
 |---|---|---|
-| `0001..1454` | `ios-lavender` upstream sync | `MACHINE_CONFIG=SWEET`, `TOPAZ_MIXED` (16K Gold + 4K Silver), Adreno 5xx GPU + SweetSurface, Wi-Fi (WCN3990), ADSP/Audio, Modem, SPMI, display/backlight/keys, DVFS |
+| `0001..1609` | `ios-lavender` upstream sync | `MACHINE_CONFIG=SWEET`, `TOPAZ_MIXED` (16K Gold + 4K Silver), Adreno 5xx GPU + `LVMetal`/SweetSurface, Wi-Fi & BT (WCN3990), ADSP/Audio + 3.5 mm jack (`1277`), Modem, Camera ISP/VFE/CPP + hot-switch (`1581`), SPMI/PMIC Power Off & Restart (`1609`), opt-in `SWEETLOG` (`1602`), DVFS |
 | `1500-tulip-tas2557` | `tulip` | TAS2557 speaker amplifier support for Redmi Note 6 Pro |
 | `1501-tulip-mgreset` | `tulip` | MobileGestalt cache reset helper |
 | `1502-tulip-usb-susphy` | `tulip` | USB SUSPHY handling for SDM636 / `tulip` |
 | `2000-tulip-silver-sdm636` | `tulip` | SDM636 Silver cluster (4× Kryo 260 Silver) support |
 | `2001-tulip-mix-kernel-threads-only` | `tulip` | `TOPAZ_MIXED` thread placement constraint |
-| `2002-tulip-wide-ram` | `tulip` | Wide RAM layout (`0x40000000`, `0xbeac0000`, `tulip-ram-holes`) |
-| `2003-tulip-wide-ram-gpu-pool` | `tulip` | Wide RAM GPU memory pool placement |
+| `2002`–`2003-tulip-wide-ram*` | `tulip` | Wide RAM layout (`0x40000000`, `0xbeac0000`, `tulip-ram-holes`) & GPU memory pool |
+| `2004`–`2005-tulip-camera*` | `tulip` | `S5K2L7` rear (AF + `GRBG` Bayer), `S5K3T1` front, `S5K5E8` depth camera bring-up |
+| `2006-tulip-gpu-memacc` | `tulip` | Adreno 509 GPU memory accelerator tuning |
+| `2007-tulip-hfs-safe` | `tulip` | Journaled HFS+ 16 MiB tail reserve + periodic sync (`0` corruption) |
+| `2008`–`2009-tulip-*-oc-*` | `tulip` | Gold 2.457 GHz (`L=128`) & Silver 2.016 GHz (`L=105`) CPU overclock tables |
+| `2010-tulip-tz-istanbul` | `tulip` | Timezone symlink helper (`Europe/Istanbul`) |
+| `2011-tulip-defaults` | `tulip` | Kernel-side hardware & power defaults (`tulip_defaults=0` to disable) |
+| `2012-tulip-screen-off-cpu-cap` | `tulip` | Caps Gold & Silver clusters to floor clocks while display is off |
+| `2013-tulip-ipa-installer` | `tulip` | Bundles `/Applications/TulipIPA.app` on-device `.ipa` installer |
+| `2014-tulip-migration-fix` | `tulip` | Clears first-boot Data Migration loop (`tulip_fix_mig=1`) |
+| `2015-tulip-bt-env` | `tulip` | Injects WCN3990 `BT_HCI_TRANSPORT` UART1 environment for `bluetoothd` |
+| `2016-tulip-aks-quiet` | `tulip` | Silences repetitive AKS `0x0` kernel log spam |
+| `2017-tulip-stop-aggregated` | `tulip` | One-shot `SIGSTOP` for idle background CPU hogs (`aggregated`, `vmd`, `ReportCrash`, etc.) |
+| `2018`–`2019-tulip-*uv*` | `tulip` | Screen-off 8-core 300 MHz (`GPLL0 ÷ 2`, CPU PLLs off), Stage 2 undervolt & gradual governor |
 
 Upstream `1xxx-lavender-*.patch` filenames are intentionally preserved so future syncs from
 `ios-lavender` stay clean and traceable.
@@ -33,27 +45,25 @@ Upstream `1xxx-lavender-*.patch` filenames are intentionally preserved so future
    or `git diff` with at least **3 lines of exact context** on each side. `git apply` is strict.
 2. **Never use `diff -U0`.** Without context a hunk only matches line numbers and can land inside
    the wrong function.
-3. Keep tulip-specific patches numbered in the `15xx` / `2xxx` ranges (above upstream `0001..1454`)
+3. Keep tulip-specific patches numbered in the `2xxx` range (above upstream `0001..16xx`)
    so upstream syncs do not collide with local patches. Never renumber merged patches.
 4. Test locally with `patch -p1 --forward --dry-run` and `git apply --check` on a clean `xnu`
    checkout before pushing; CI is the final verification.
 5. Check `git branch --show-current` before every push — always work on `main` and leave
    `old-main` untouched.
 
-## Key boot-args (`main`)
+## Boot-args (`main`)
 
-| Argument | Effect |
+All hardware, camera, Bluetooth, GPU, governor, and standby settings are compiled in as defaults by
+**`2011-tulip-defaults.patch`** (see [docs/BOOT-ARGS.md](../docs/BOOT-ARGS.md) for the full tunable catalog).
+Only the standard XNU/userland launch arguments need to be passed on `CMDLINE` (see [GUIDE.md](../docs/GUIDE.md)):
+
+| Optional Override | Effect |
 |---|---|
-| `cpus=8` | Enable all 8 cores (4× Gold 16K + 4× Silver 4K) |
-| `lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536` | Enable `TOPAZ_MIXED` Silver 4K scheduling |
-| `lv_silver_dvfs=1 lv_silver_lmax=96` | Silver cluster DVFS & max PLL multiplier |
-| `lv_cpu_mv_2208=1000` | Gold cluster voltage ceiling |
-| `gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35` | Adreno 509 GPU + DVFS tuning |
-| `sweetfb_hz=60 sweetbl=1 sweetkeys=1` | 60 Hz display, backlight, hardware keys |
-| `wifi=1 modem=1 adsp=1 audio=1 audio_ios=1` | Wireless, modem, and audio stack |
-| `lv_stall=8` | Stall threshold tuning |
-| `lv_isp=0 lv_ave=0` | Disable camera ISP and AVE |
-| `rd=ufsroot0 ufsrw=1 rootrw=1` | Mount HFS+ rootfs read-write |
+| `lv_cpu_max_l=94 lv_silver_lmax=84` | Disable default CPU overclock (stock SDM636 1.80 / 1.61 GHz clocks) |
+| `sweetlog=1` | Enable persistent `SWEETLOG` ring in the last 16 MB of `userdata` (off by default via `1602`) |
+| `lv_cam_tele=1` | Enable rear secondary depth sensor (`S5K5E8`) for dual-camera testing |
+| `tulip_defaults=0` | Disable `2011` built-in defaults for manual bisecting |
 
 > Keep `CMDLINE` at **≤ 588 bytes**. `mkpayload_tulip.py` appends ` lv_fwpa=0x42840000` (19 bytes);
 > the hard limit is 607 bytes and the script stops if it is exceeded.
