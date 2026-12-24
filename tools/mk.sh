@@ -14,7 +14,7 @@
 #   FLASH=1 bash ~/ios-tulip/tools/mk.sh "sweetlog=1 tulipusbd=2"
 set -e
 REPO=${REPO:-$HOME/ios-tulip}
-WIN=${WIN:-/mnt/c/Users/emint}
+WIN=${WIN:-/mnt/c/Users/$USER}
 FASTBOOT=${FASTBOOT:-/mnt/c/platform-tools/fastboot.exe}
 
 # "VAR=deger" seklinde gelen argumanlari ortam degiskeni olarak kabul et
@@ -56,7 +56,7 @@ OUT=$(NAME="$NAME" EXTRA="$EXTRA_ARGS" bash "$REPO/tools/mkboot.sh" "$Z" | sed -
 [ -f "$OUT" ] || { echo "imaj kurulamadi"; exit 1; }
 cp "$OUT" "$WIN/tulip.img"
 echo "READY: $WIN/tulip.img   ($TAG, payload $NAME${EXTRA_ARGS:+, extra: $EXTRA_ARGS})"
-echo "Windows:  C:\\platform-tools\\fastboot.exe flash boot C:\\Users\\emint\\tulip.img  ; C:\\platform-tools\\fastboot.exe reboot"
+echo "Windows:  C:\\platform-tools\\fastboot.exe flash boot C:\\Users\\<USER>\\tulip.img  ; C:\\platform-tools\\fastboot.exe reboot"
 if [ -n "$FLASH" ]; then
 	"$FASTBOOT" flash boot "$(wslpath -w "$WIN/tulip.img")" && "$FASTBOOT" reboot
 fi

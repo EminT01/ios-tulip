@@ -79,7 +79,9 @@ D22AP_ADT = os.environ.get('D22AP_ADT', os.path.join(os.path.dirname(os.path.abs
 
 def d22ap_product(path=D22AP_ADT):
     """Fallback or extract /product properties from iPhone X device tree."""
-    if os.path.exists(path):
+    if not os.path.exists(path):
+        raise SystemExit(f"Missing {path}: set D22AP_ADT=<path>")
+    if True:
         root, _ = adt.parse(open(path, 'rb').read())
         for c in root.children:
             if dict((k, v) for k, f, v in c.props).get('name') == b'product\0':

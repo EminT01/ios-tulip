@@ -8,7 +8,7 @@ Everything the active `main` port changes in Apple's kernel lives in
 `xnu-8796.141.3`, applies the patches **in filename order**, and builds the
 `DEVELOPMENT ARM64 SWEET` kernel with `TOPAZ_MIXED=1` (`kernel.development.sweet`).
 
-> The legacy 4K `VINCE` patch series (`xnu/patches/`, `0001..0459`) remains untouched on the `main`
+> The legacy 4K `VINCE` patch series (`xnu/patches/`, `0001..0459`) remains untouched on the `old-main`
 > branch for historical reference.
 
 ## How the series is organised
@@ -38,7 +38,7 @@ Upstream `1xxx-lavender-*.patch` filenames are intentionally preserved so future
 4. Test locally with `patch -p1 --forward --dry-run` and `git apply --check` on a clean `xnu`
    checkout before pushing; CI is the final verification.
 5. Check `git branch --show-current` before every push — always work on `main` and leave
-   `main` untouched.
+   `old-main` untouched.
 
 ## Key boot-args (`main`)
 

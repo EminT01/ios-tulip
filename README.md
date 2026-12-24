@@ -24,7 +24,7 @@ phone's own hardware. No emulation, no virtual machine.
 
 > [!WARNING]
 > Research project, not a daily driver. Installing the iOS root filesystem **erases Android's
-> `userdata` partition**. Kernels in this port can overclock the CPU. Use at your own risk. Code-signing is relaxed — **do not sign in with your real Apple ID**.
+> `userdata` partition**. Kernels in this port can overclock the CPU. Use at your own risk. Code-signing is relaxed — **do not enter sensitive passwords or install untrusted IPAs**.
 
 ## Status
 
@@ -44,7 +44,6 @@ _Last updated: 2026-12-24_
 | ✅ | On-device IPA installer | `TulipIPA.app` (`2013`) — installs decrypted `.ipa`s |
 | ✅ | Power & standby | 300 MHz + uV (700/640 mV) screen-off, idle `SIGSTOP` (`2012`–`2014`) → **~91 mA** (~44 h); Power Off/Restart (`1609`) |
 | 🧪 | Portrait mode | Dual rear + depth verified (`lv_cam_tele=1`); renderer needs A509 `LVMetal.cache` |
-
 | ❌ | Cellular calls, GPS, USB `lockdownd` | Blocked by baseband activation / `fairplayd.H2` DRM |
 
 ✅ works · 🧪 in testing · 🟡 partial · ❌ not working
