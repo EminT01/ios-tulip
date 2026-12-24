@@ -48,3 +48,9 @@ out/
 *.bin
 *.payload
 tools/d22ap.adt
+
+# Root-level local ADT copies (canonical ADTs live in tools/)
+/*.adt
+# Python caches
+__pycache__/
+*.pyc

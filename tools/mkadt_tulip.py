@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the Apple Device Tree (ADT) for Xiaomi Redmi Note 6 Pro (tulip) Qualcomm SDM636.
 
-Derived from mkadt_vince.py. Every value below was measured on the phone (recovery /proc/iomem, dmesg, stock DTB #29):
+Derived from mkadt_vince.py (old-main). Every value below was measured on the phone (recovery /proc/iomem, dmesg, stock DTB #29):
 - GICv3: GICD 0x17a00000 (64 KiB), GICR 0x17b00000 (1 MiB, 8 x 128 KiB), virtual-timer-intid 19
 - Framebuffer @ 0x9d400000, 1080x2280, 32-bpp, stride 4320 (36 MiB reserved by LK)
 - Usable RAM: one contiguous bank 0xa0400000.. (0xa0000000 is the 4 MiB ramoops region)

@@ -1,7 +1,7 @@
 ﻿#!/usr/bin/env python3
 """Boot a VINCEXNU payload in QEMU's virt board - sampling edition.
 
-qemu-vince.py PAYLOAD OUTDIR [--secs N] [--cpu CPU] [--sample N]
+qemu-tulip.py PAYLOAD OUTDIR [--secs N] [--cpu CPU] [--sample N]
 
 Every --sample seconds: QMP stop -> info registers -> stack+fb dumps -> cont.
 Outputs: fb.png (final), regs.txt, samples.json, stack_t*.bin, fb_t*.png.

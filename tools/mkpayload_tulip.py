@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pack an XNU Mach-O kernel + ADT into a bootable payload for Vince Boot Shim.
 
-  mkpayload_vince.py KERNEL ADT OUT [--cmdline "..."] [--ramdisk IMAGE]
+  mkpayload_tulip.py KERNEL ADT OUT [--cmdline "..."] [--ramdisk IMAGE]
 
 Adapted from upstream mkpayload.py for Xiaomi Redmi 5 Plus (vince / MSM8953):
 - Magic: VINCEXNU (or SWEETXNU)
