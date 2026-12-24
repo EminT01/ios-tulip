@@ -12,7 +12,7 @@ Xiaomi Redmi Note 6 Pro (`tulip`) · Snapdragon 636 · Adreno 509
 ![Status](https://img.shields.io/badge/status-research_project-orange)
 [![Kernel CI](https://github.com/EminT01/ios-tulip/actions/workflows/xnu-tulip-mixed.yml/badge.svg?branch=main)](https://github.com/EminT01/ios-tulip/actions/workflows/xnu-tulip-mixed.yml)
 
-[Build & flash guide (TR)](docs/REHBER.md) · [Engineering notes (TR)](docs/HANDOFF.md) · [About](docs/ABOUT.md) · [Boot-args](docs/BOOT-ARGS.md)
+[Build & flash guide (EN)](docs/GUIDE.md) · [Rehber (TR)](docs/REHBER.md) · [Engineering notes (TR)](docs/HANDOFF.md) · [About](docs/ABOUT.md) · [Boot-args](docs/BOOT-ARGS.md)
 
 </div>
 
@@ -33,7 +33,7 @@ _Last updated: 2026-12-24_
 | | Feature | Notes |
 |:-:|---|---|
 | ✅ | SpringBoard, apps, keyboard, Safari | [Safari black-screen write-up](docs/SAFARI-BLACK-SCREEN-FIX.md) |
-| ✅ | 8 cores | 4× Gold (16K pages) 300 MHz–2.457 GHz + 4× Silver (4K) 300 MHz–2.016 GHz; gradual governor (`2014`) |
+| ✅ | 8 cores | 4× Gold (16K pages) 300 MHz–2.457 GHz + 4× Silver (4K) 300 MHz–2.016 GHz; gradual governor (`2018`) |
 | ✅ | GPU | Adreno 509 at 430 MHz, Mesa |
 | ✅ | Display, touch, haptics | 1080×2280, 60 Hz, `@2x` 828×1792 canvas |
 | ✅ | Camera | Rear (`S5K2L7`) + front (`S5K3T1`), photo, video, fast hot-switch (`lv_cam_hot=1`); rear depth (`S5K5E8`) verified |
@@ -42,7 +42,7 @@ _Last updated: 2026-12-24_
 | ✅ | Kernel-side default boot-args | patch `2011` (`tulip_defaults=0` to disable) |
 | ✅ | Bluetooth | WCN3990 UART1 @ 3.2 Mbit/s, A2DP audio (`tulip-mixed-gpu-cam-bt.adt`, `2015`) |
 | ✅ | On-device IPA installer | `TulipIPA.app` (`2013`) — installs decrypted `.ipa`s |
-| ✅ | Power & standby | 300 MHz + uV (700/640 mV) screen-off, idle `SIGSTOP` (`2012`–`2014`) → **~91 mA** (~44 h); Power Off/Restart (`1609`) |
+| ✅ | Power & standby | 300 MHz + uV (700/640 mV) screen-off, idle `SIGSTOP` (`2012`/`2017`/`2018`) → **~91 mA** (~44 h); Power Off/Restart (`1609`) |
 | 🧪 | Portrait mode | Dual rear + depth verified (`lv_cam_tele=1`); renderer needs A509 `LVMetal.cache` |
 | ❌ | Cellular calls, GPS, USB `lockdownd` | Blocked by baseband activation / `fairplayd.H2` DRM |
 

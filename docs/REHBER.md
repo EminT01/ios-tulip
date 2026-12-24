@@ -124,3 +124,5 @@ gh run list -R EminT01/ios-tulip -L 5
 - **Siri & Arama:** `Ayarlar → Siri ve Arama` altında tüm **Öneriler** anahtarlarını kapat.
 - **Erişilebilirlik:** `Saydamlığı Azalt` (GPU blur yükünü düşürür) ve isteğe bağlı `Hareketi Azalt` aç.
 - **Arka plan:** `Genel → Arka Planda Uygulama Yenile` → Kapalı.
+
+- **Uygulama kurulumu (`TulipIPA.app`):** Safari'den şifresiz `.ipa` indir (veya doğrudan URL gir) → **TulipIPA** → **Select .ipa File**.
