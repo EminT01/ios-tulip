@@ -79,9 +79,10 @@ jobs:
 
       - name: Collect kernel
         run: |
-          mkdir -p out
-          find dxb/build -maxdepth 4 -type f -name "kernel.*" -exec cp {} out/ \;
-          ls -lh out/
+          mkdir -p out out-dbg
+          find dxb/build -maxdepth 4 -type f -name "kernel.development.sweet" -exec cp {} out/ \;
+          find dxb/build -maxdepth 4 -type f -name "kernel.*.unstripped" -exec cp {} out-dbg/ \;
+          ls -lh out/ out-dbg/
 
       - name: Upload kernel artifact
         uses: actions/upload-artifact@v4
@@ -89,3 +90,10 @@ jobs:
           name: xnu-tulip-mixed-kernel
           path: out/
           retention-days: 14
+
+      - name: Upload debug kernel
+        uses: actions/upload-artifact@v4
+        with:
+          name: xnu-tulip-mixed-debug
+          path: out-dbg/
+          retention-days: 7
