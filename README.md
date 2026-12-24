@@ -12,7 +12,7 @@ Xiaomi Redmi Note 6 Pro (`tulip`) · Snapdragon 636 · Adreno 509
 ![Status](https://img.shields.io/badge/status-research_project-orange)
 [![Kernel CI](https://github.com/EminT01/ios-tulip/actions/workflows/xnu-tulip-mixed.yml/badge.svg?branch=main)](https://github.com/EminT01/ios-tulip/actions/workflows/xnu-tulip-mixed.yml)
 
-[Build & flash guide (EN)](docs/GUIDE.md) · [Rehber (TR)](docs/REHBER.md) · [Engineering notes (EN)](docs/HANDOFF.md) · [About](docs/ABOUT.md) · [Boot-args](docs/BOOT-ARGS.md)
+[Build & flash guide (EN)](docs/GUIDE.md) · [Rehber (TR)](docs/REHBER.md) · [Handoff (EN)](docs/HANDOFF.md) · [Devir Teslim (TR)](docs/HANDOFF-TR.md) · [About](docs/ABOUT.md) · [Boot-args](docs/BOOT-ARGS.md)
 
 </div>
 

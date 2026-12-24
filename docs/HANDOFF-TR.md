@@ -1,0 +1,72 @@
+# ios-tulip — Mühendislik Devir Teslim Notları (TR)
+
+> Güncel durum: [README → Status](https://www.google.com/search?q=..%2FREADME.md%23status) · İngilizce Devir Teslim: [HANDOFF.md](HANDOFF.md) · Türkçe Rehber: [REHBER.md](REHBER.md) · İngilizce Rehber: [GUIDE.md](GUIDE.md) · Son güncelleme: 2026-12-24
+
+## Proje ve Dallar
+Xiaomi Redmi Note 6 Pro (`tulip`, Qualcomm SDM636, Adreno 509, 3 GB RAM) üzerinde doğrudan çalışan yerel **iOS 16.7.16 (`20H392`, iPhone X `D22AP`)**.
+
+- **`main` (aktif dal):** `ios-lavender` tabanlı 16K Gold + 4K Silver (`TOPAZ_MIXED=1`, `MACHINE_CONFIG=SWEET`), Adreno 509 GPU, ön/arka/derinlik kameraları, Bluetooth A2DP, Wi-Fi, ses, 3.5 mm kulaklık jakı otomatik algılama, titreşim ve 300 MHz + uV ekran kapalı bekleme.
+- **`old-main` (eski 4K `VINCE` — DOKUNULMAZ):** İlk çalışan CPU-render portun hatırası/referansı olarak olduğu gibi bırakıldı.
+
+## Mevcut Durum (`main`)
+- **CPU ve Pil:** 4× Gold (16K, 0.3–2.457 GHz) + 4× Silver (4K, 0.3–2.016 GHz); ekran kapalıyken 8 çekirdek 300 MHz (`GPLL0 ÷ 2`, iki CPU PLL'i de kapalı) + uV (`700/640 mV`), kademeli +1 adım governor ve boşta CPU sömürücülerine `SIGSTOP` (`2012`/`2017`/`2018`) → **`90.7 mA` ortalama (min `80 mA`, 4000 mAh pilde ~44 saat)**.
+- **GPU ve Ekran:** Adreno 509 @ 430 MHz (`LVMetal` + Mesa), 60 Hz `@2x` (`828×1792`), WLED parlaklık kontrolü, panel uyku/uyanma, titreşim ve çalışan Safari (`sRGB` ADT; bkz. [SAFARI-BLACK-SCREEN-FIX.md](SAFARI-BLACK-SCREEN-FIX.md)).
+- **Kamera, Ses ve Bağlantı:** Ön (`S5K3T1`) + arka (`S5K2L7` AF+CCM) + arka derinlik (`S5K5E8`), karanlık oda `lumaboost`, Wi-Fi, Bluetooth A2DP (`2015`), TAS2557 amplifikatör, 3.5 mm jak otomatik algılama (`1277`), `TulipIPA.app` (`2013`), iOS Kapat / Yeniden Başlat (`1609`).
+- **Açık İşler:**
+  - Portre modu renderer'ı için Adreno 509 uyumlu `LVMetal.cache` gerekiyor (günlük imajlarda 24 bayt boş `LVMC0003` cache kullanılır).
+  - Donanımsal S3 derin uyku yok (mevcut ~90.7 mA tabanı 8 çekirdek 300 MHz + uV + PLL kapalı ile elde edildi).
+  - GPS (`locationd`), USB `lockdownd` (port 62078), Gizlilik ve Güvenlik ayarları ile hücresel sesli aramalar `fairplayd.H2` DRM / Apple baseband aktivasyon biletlerine takılıyor.
+
+---
+
+## Kilometre Taşları
+
+### 2026-12-19 — Userdata / HFS+ Çözüldü ve Upstream `1514`–`1543` Senkronu
+- **Userdata / HFS+ (0 hata):** Journaled `ios16-root-journaled.simg` + `2007-tulip-hfs-safe.patch` (16 MiB log ring rezervi + 15 sn `TULIP SYNC`) + `lv_hfs_grow=1` → `iOSRoot 22747 MiB` (~8.5 GB boş, `device 22763 MiB`), `hfs_mark_inconsistent = 0`.
+- **Çekirdek `1514`–`1543` (`50525660362`):** CPP (`cpp_firmware_v1_12_0.fw`), HDR (`1517`), 10-bit VFE0/AE (`1535`/`1536`), renk matrisi (`1542`, `GRBG` korundu, `1523` `cam_lib_name`), kilit düzeltmeleri (`1524`/`1540`), `lv_panel_sleep=1`.
+- **Userland (`50526111044`):** Güncel `libOSMesa` (`ul-part1`) + `LVMetal` (`ul-part2`, `lv_tg4_nudge`, 6/6 NRF cache) + `tools/irfix.py` + `BOOT-ARGS.md` (486 argüman).
+
+### 2026-12-20 — XTRM CPU Overclock (2.457 / 2.016 GHz) ve Kamera
+- **Gold 2.457 GHz (`2008`, CI `50548701128`):** `L=128`, `1028 mV apc acc 3`, `CV_TOP_MV=1080`, `ta_cost[]+=131`. Cihazda doğrulandı: `487 sn` @ `2457 MHz`, maks `68–75 °C`, 0 çökme (`LVF downs: 237`).
+- **Silver 2.016 GHz (`2009`, CI `50667997451`):** `L=96/105` (`1843/2016 MHz`), `960/1028 mV`, APM (`+0x04/+0x0c`) + `pwrcl` mem-acc (`0x179d1360/1364`). Cihazda doğrulandı: `430 sn` @ `2016 MHz 100%`, `1028 mV apc acc 3`, 0 çökme (`LVS downs: 73`).
+- **Kararlılık:** `lv_stall=0`, `lv_therm_ios=0`, GPU `lv_gpu_hi=430` (`rec 0/0`), HFS+ temiz (`22.7 GB`, 0 bozulma).
+- **Kamera:** `lv_vfe_still=0` (deklanşör donmasını önler), `tulip-mixed-gpu-cam.adt` (`/arm-io/isp` + `/product/camera`) Kamera simgesini ve Ayarlar'ı geri getirdi; arka + ön video doğrulandı.
+
+### 2026-12-21 — Saat Dilimi (UTC+3), Userland `2dba212` + A509 ECO ve XNU `1544`–`1562`
+- **Saat Dilimi (`2010`, CI `50765149966`):** `sweet_unlink` + `sweet_symlink` ile `/private/var/db/timezone/localtime` → `/var/db/timezone/zoneinfo/Europe/Istanbul` (UTC+3 cihazda doğrulandı).
+- **Userland (`aa64242`/`c440c7f`, CI `50777572066`):** `ios-lavender` `2dba212` `LVMetal` + `Mesa a5xx` + `freedreno-a5xx-eco.patch` Adreno 509 düzeltmesi (`ul-part1` `libOSMesa` 35M + `ul-part2` `LVMetal` 21M).
+- **XNU (`50778348727`):** `1544`, `1546`–`1548`, `1551` (`mediaserverd` RAM limiti), `1556`, `1558`, `1561`, `1562` (`1545-lavender-mixslots` ilk başta `unnest` donması nedeniyle çıkarıldı, 2026-12-22'de tekrar senkronlandı).
+- **Kamera Fotoğraf Rengi Çözüldü:** Eski `spv2ir3` NRF `LVMetal.cache` luma'yı beyaz-negatif yapıyordu; 24 bayt boş `LVMC0003` cache'e geçilince ön + arka fotoğraf ve video normal renkte çekilip Fotoğraflar'a kaydedildi (`lv_vfe_still=0`).
+- **Doküman ve Log:** `BOOT-ARGS.md` (515 argüman); `SWEETLOG` aktif verisi `d[off+4096 : off+4096+wpos]`.
+
+### 2026-12-22 — `TulipIPA.app`, Lavender `1563`–`1590` Senkronu ve Migration Düzeltmesi
+- **Cihaz İçi IPA Kurucu (`2013-tulip-ipa-installer.patch` + `userland/tulip-ipa/`):** `/Applications/TulipIPA.app` eklendi ve `backboardd` otomatik kaydı (`LSApplicationWorkspace registerApplicationDictionary:`) yapıldı. Şifresiz `.ipa` dosyalarını `/private/var/mobile/Applications/` içine açar, `embedded.mobileprovision`'ı temizler, `System` olarak kaydeder. `iSH.ipa` ve TikTok ile cihazda doğrulandı.
+- **Arayüz ve Güç (`1563`–`1571`):** `images[2048]` + `patch_tcflush.py` geri yüklendi; `1563-vbatguard`, `1566-ispblack`, `1571-rdiscan` eklendi; titreşim (`lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500`) ve bekleme varsayılanları (`lv_sleep=1`, `lv_sns_lphz=1`, `lv_panel_sleep=3`, `lv_ddr_off_khz=200000`, `lv_gpu_off=3`) açıldı.
+- **Tam Senkron (`e18f2e0`/`ebaa818`) ve Migration Fix:** `1545`, `1576`, `1579`, `1582`, `1583`, `1585`, `1586`, `1589`, `1590` senkronlandı; eski VRAM sınırlayan `2012` kaldırıldı (+32 MB GPU VRAM); `2014-tulip-migration-fix` (`tulip_fix_mig=1`) Veri Aktarımı (Data Migration) döngüsünü temizledi.
+- **Userland (`5dde89d`):** Asenkron `LVMetal` (`340K`) + stripped `libOSMesa.8.dylib` (`17M`) 24 B boş `LVMetal.cache` ile doğrulandı.
+
+### 2026-12-22 — Kilometre Taşı: Bluetooth + A2DP Ses Doğrulandı
+- **Donanım:** BLSP2 UART1 üzerinden 3.2 Mbit/s hızında WCN3990 (`bluetooth` bölümünden `crbtfw21` + `crnv21`, modem NV 447'den gerçek MAC adresi).
+- **Düzeltme:** `tools/tulip-mixed-gpu-cam-bt.adt` (`/arm-io/uart1/bluetooth`) + `2015-tulip-bt-env.patch` (`BT_HCI_TRANSPORT=H4BC:POSIX:com.apple.uart.bluetooth,3000000` `exec_inject_env` ile enjekte edilir, `launchd.plist` değiştirilmez).
+- **Cihazda doğrulandı:** Ayarlar'dan Bluetooth açma, hoparlör eşleştirme ve A2DP müzik çalma sorunsuz çalışıyor.
+- **Varsayılanlar (`2011`):** `bt=1` ve `lv_pool_keep_mb=48` (video `copy way` düşüşünü önler) kalıcı çekirdek varsayılanı yapıldı.
+
+### 2026-12-23 — Tam Senkron (`1591`–`1594`, `lvcamui`), AKS Sessizleştirme ve Panel Uykusu
+- **XNU (`51391234617`):** `1591`–`1594`, `2016-tulip-aks-quiet`; `2011` varsayılanlarına `lv_therm_ios=1`, `lv_panel_sleep=3` eklendi. CI `macos-15-intel` + `--force-bottle` olarak güncellendi.
+- **Userland (`51379475339`):** `LVMetal` (`a4d4293`+`393f777`), `liblv-camui.dylib`, `libOSMesa` (17M), 24 B `LVMetal.cache`.
+- **Doğrulandı:** 0 panic, 3/3 panel uyku/uyanma, AKS `0x0` log spam'i bitti, GPU havuzu ort. 59.8 MB, kamera mod kadranı çalışıyor.
+
+### 2026-12-24 — Çift Arka Kamera (`S5K5E8`), `LVMetal` Varsayılanı, 3.5 mm Jak ve `1598`–`1605` Senkronu
+- **`2011` (`8e81a4a`):** `lv_metal_plugin=LVMetal` + `,assetsd` eklendi (Fotoğraf `mediaserverd` `sig 11` düzeltmesi).
+- **Çift Arka Kamera (`1549`+`1550`–`1572`):** `S5K5E8` `1296×972` @ 30.1 fps + derinlik haritası doğrulandı (`lv_cam_tele=1`; Portre modu 179 `LVMetal.cache` shader gerektirdiği için varsayılan `0`).
+- **`1581` `camhot` (`8e81a4a`):** `tulip` `S5K3T1` `0x2d` + `mclk0`/`mclk1` + `30/60/120` fps; hızlı arka↔ön geçiş (`lv_cam_hot=1`) doğrulandı.
+- **3.5 mm Kulaklık Jakı (`1277`, `e2ab22f`):** `jk_poll()` `0xF159 & 0x10` anahtar seviyesini + `0xF010 & 0xC0` (`ins_rem_det`/`mbhc_int`) kontrol eder. Canlı tak/çıkar Hoparlör ↔ Kablolu Kulaklık (`INT0_MI2S_RX` + PM660L HPH) geçişi yapar.
+- **Upstream `1598`–`1605` (`51458322953`):** `1598-cmdquiet`, `1599-afkeep`, `1600-vfring`, `1601-showdone`, `1602-nodisklog` (HFS+ kök sonunu koruyan opt-in `sweetlog=1`), `1603-shotarm`, `1604-aftap`, `1605-vfskip` senkronlandı.
+
+### 2026-12-24 — Kilometre Taşı: 300 MHz + uV + Kademeli Governor (`2012`/`2017`/`2018`) ve Upstream `1606`–`1609`
+- **Güç ve Governor (`2012`, `2017`, `2018`):**
+  - `2012-tulip-screen-off-cpu-cap`: `TopazRpm.cpp`'den `lv_gpu_scr_off` dışa aktarılır; ekran kapalıyken Gold + Silver tabana kilitlenir (`lv_cpu_off_cap=1`).
+  - `2017-tulip-stop-aggregated`: `aggregated`, `vmd`, `accessoryupdater` ve `ReportCrash` süreçlerine PID başına tek seferlik `SIGSTOP` (`lv_stop_agg=1`); %57.1'lik boşta CPU tüketimi tamamen sıfırlandı (dördü de `LVP`'de %0 doğrulandı).
+  - `2018-tulip-300mhz-uv-gradual`: Ekran kapalıyken 8 çekirdek 300 MHz (`GPLL0 ÷ 2`, iki CPU PLL'i de kapalı, `lv_off_l=16`) + uV (Gold `700 mV` / Silver `640 mV`) + kademeli +1 adım governor (`lv_gradual=1`, dokunma boost tavanı `1747 / 1401 MHz`).
+- **Upstream Senkronu (`475df28`):** XNU `1606-afgain`, `1607-darkfadepar`, `1608-snsrail` (PM660L L3 3.0 V), `1609-haltrestart` (iOS Kapat / Yeniden Başlat PMIC'e ulaşır); userland `libtopaz-gl.dylib` (`51575697741`: `patch_packedlazy`, `patch_scanfirst`, `patch_lumaboost`; 24 B `LVMetal.cache` dokunulmadı).
+- **Pilde doğrulandı (`boot-tulip-gov-1609.img`, ~20M):** Ekran kapalı durgun tüketim **`90.7 mA` ortalama (min `80 mA`, 4000 mAh pilde ~44 saat)** *(önceki ~143–150 mA tabanına kıyasla)*; Gold %94.6 ve Silver %78.5 oranında 300–1401 MHz bandında (2457 MHz sadece %2.4); GPU 299–374 MHz ort. %5.3 (`rec: 0`), 60 Hz VSync (`33.4` ort. / `222` pik `sub/s`), sıcaklık 33–66 °C, 0 panic.
