@@ -18,6 +18,7 @@ jobs:
           git clone --depth 1 --branch mesa-25.0.7 https://gitlab.freedesktop.org/mesa/mesa.git mesa-25.0.7
           meson setup bm mesa-25.0.7 -Dgallium-drivers=freedreno -Dvulkan-drivers= -Dplatforms= -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dllvm=disabled -Dtools=freedreno
           ninja -C bm
+          sed -i 's/\.gpu_id = 512/.gpu_id = 509/' lv/userland/metal/spv2ir3/spv2ir3.c
           MESA_SRC=$PWD/mesa-25.0.7 MESA_BUILD=$PWD/bm sh lv/userland/metal/spv2ir3/build.sh
           mkdir -p out && cp lv/userland/metal/spv2ir3/spv2ir3 out/
       - name: Build mtl2spv
