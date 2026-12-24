@@ -81,11 +81,10 @@ def d22ap_product(path=D22AP_ADT):
     """Fallback or extract /product properties from iPhone X device tree."""
     if not os.path.exists(path):
         raise SystemExit(f"Missing {path}: set D22AP_ADT=<path>")
-    if True:
-        root, _ = adt.parse(open(path, 'rb').read())
-        for c in root.children:
-            if dict((k, v) for k, f, v in c.props).get('name') == b'product\0':
-                return [(k, v) for k, f, v in c.props if not f and k not in ('name', 'AAPL,phandle')]
+    root, _ = adt.parse(open(path, 'rb').read())
+    for c in root.children:
+        if dict((k, v) for k, f, v in c.props).get('name') == b'product\0':
+            return [(k, v) for k, f, v in c.props if not f and k not in ('name', 'AAPL,phandle')]
     return None
 
 u32 = lambda *v: struct.pack('<%dI' % len(v), *v)

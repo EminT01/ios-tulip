@@ -24,7 +24,7 @@ phone's own hardware. No emulation, no virtual machine.
 
 > [!WARNING]
 > Research project, not a daily driver. Installing the iOS root filesystem **erases Android's
-> `userdata` partition**. Kernels in this port can overclock the CPU. Use at your own risk. Code-signing is relaxed — **do not enter sensitive passwords or install untrusted IPAs**.
+> `userdata` partition**. Kernels in this port overclock the CPU by default (2.457 / 2.016 GHz; pass `lv_cpu_max_l=94 lv_silver_lmax=84` for stock clocks). Use at your own risk. Code-signing is relaxed — **do not enter sensitive passwords or install untrusted IPAs**.
 
 ## Status
 
