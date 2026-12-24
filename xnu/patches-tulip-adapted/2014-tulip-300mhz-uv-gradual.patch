@@ -167,7 +167,10 @@ diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMet
 +					want = limit;
 +				}
  				below = 0;
-@@ -1035,6 +1035,6 @@
+@@ -1035,9 +1035,9 @@
+ 		if (!touch && cd_cam >= cd_step[0] && want > cd_cam && lv_cam_streaming()) {
+ 			want = cd_cam;                  /* (mk_cpucam.py) the camera's steady frame work */
+ 		}
 -		if (cd_off_cap != 0 && lv_gpu_scr_off != 0) {
 -			want = cd_step[0];
 -		}
