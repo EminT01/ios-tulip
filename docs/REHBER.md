@@ -116,3 +116,11 @@ gh run list -R EminT01/ios-tulip -L 5
 | `userdata` bölümü | `/dev/block/mmcblk0p64` |
 | `kmsg` konumu | `userdata` `son 16 MB (`SWEETLOG` ring, `sweetlog=1` ile)` |
 | `TULIP_KA` | `0x48000000` |
+
+## 8. Akıcılık ve Pil İçin iOS Ayarları
+
+- **Duvar kağıdı:** Canlı / Astronomi / Hava Durumu yerine **sabit fotoğraf veya düz renk** seç (`PosterBoard` yükünü keser).
+- **Widget'lar:** Ana Ekran ve Bugün sayfasındaki Takvim, Hava Durumu ve Siri widget'larını kaldır (`CalendarWidgetEx` ~%13 CPU yer).
+- **Siri & Arama:** `Ayarlar → Siri ve Arama` altında tüm **Öneriler** anahtarlarını kapat.
+- **Erişilebilirlik:** `Saydamlığı Azalt` (GPU blur yükünü düşürür) ve isteğe bağlı `Hareketi Azalt` aç.
+- **Arka plan:** `Genel → Arka Planda Uygulama Yenile` → Kapalı.
