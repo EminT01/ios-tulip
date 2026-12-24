@@ -83,18 +83,14 @@ flowchart LR
 
 ## Quick start
 
-**You need:** an unlocked `tulip`, WSL or Linux with `clang`, `lld`, `llvm` and Python 3,
-`fastboot`, your phone's stock `boot.img` and vendor firmware.
+**You need:** an unlocked `tulip`, WSL or Linux (~60 GB free for the one-time rootfs build) with `clang`, `lld`, `llvm` and Python 3, `fastboot`, your phone's stock `boot.img` and 7 GPU/sensor firmware files from MIUI.
 
-1. **Build** the kernel and userland with GitHub Actions:
+1. **Download prebuilt binaries** (`kernel.development.sweet`, `tulip-mixed-gpu-cam-bt.adt`, `topaz-userland.zip`, `tulip-ipa.zip`) from the [latest release](https://github.com/EminT01/ios-tulip/releases/latest) — or build them yourself via GitHub Actions (`xnu-tulip-mixed.yml`, `userland-lavender.yml`, `tulip-ipa.yml`).
+2. **Build & flash the root filesystem** once (downloads the official iPhone X 16.7.16 IPSW, extracts & normalizes APFS/IM4P images, builds a journaled HFS+ volume with `tools/mkiosroot.sh`, applies `sweet-root-tweaks.py` + `sweet-root-fixes.py`, and outputs `ios16-root.simg`):
    ```bash
-   gh workflow run xnu-tulip-mixed.yml   --ref main
-   gh workflow run userland-lavender.yml --ref main
+   NO_LOCALE=1 NO_TZ=1 bash tools/build-ios-root-local.sh ~/iosroot-build
    ```
-2. **Prepare the root filesystem** once, with `tools/mkiosroot.sh`. The `ios-root.yml` workflow does
-   not upload the finished image, and the extra `sweet-root-fixes.py` script is not in the repository yet.
-3. **Pack, build and flash** `boot.img`: follow [REHBER.md](docs/REHBER.md), which has the reference
-   boot-args and recovery steps.
+3. **Pack, build and flash** `boot.img`: follow [GUIDE.md](docs/GUIDE.md) (EN) or [REHBER.md](docs/REHBER.md) (TR) for the 2-pass initial `--userland` install, reference boot-args and recovery steps.
 
 ## Repository layout
 
@@ -105,7 +101,7 @@ flowchart LR
 | [`tools/`](tools/) | ADT generation, payload packing, rootfs and debug tools |
 | [`userland/`](userland/) | GPU stack (EAGL/Mesa) and LVMetal |
 | [`docs/`](docs/) | Hardware notes, plans and write-ups |
-| `tools/mkadt_tulip_mixed.py` | Generates the device tree. The prebuilt result is `tools/tulip-mixed-gpu-cam.adt` |
+| `tools/mkadt_tulip_mixed.py` | Generates the device tree. The prebuilt result with Bluetooth is `tools/tulip-mixed-gpu-cam-bt.adt` |
 
 The `old-main` branch keeps the original 4K, CPU-rendered port for reference.
 

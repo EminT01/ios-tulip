@@ -9,17 +9,18 @@
 
 ## 0. Sıfırdan Başlayanlar İçin (Ön Gereksinimler)
 
-1. **Stok Android `boot.img`:** Cihazın mevcut Android `boot` bölümünden yedek al (`shim-tulip/build.py` ilk argüman olarak bunu ister).
-2. **Vendor firmware (`--fw` klasörü):** MIUI `vendor/firmware` içinden şu 7 dosyayı bir klasöre (ör. `/mnt/c/vendor-fw`) koy:
-   `a512_zap.mdt`, `a512_zap.b00`, `a512_zap.b01`, `a512_zap.b02`, `a530_pm4.fw`, `a530_pfp.fw`, `sns.reg`.
+1. **Stok Android `boot.img`:** Cihazın mevcut Android `boot` bölümünden (`/dev/block/mmcblk0p58`) yedek al (`shim-tulip/build.py` ilk argüman olarak bunu ister).
+2. **Vendor firmware (`--fw` klasörü):** Şu 7 dosyayı bir klasöre (ör. `/mnt/c/vendor-fw`) koy:
+   - MIUI `vendor/firmware` içinden: `a512_zap.mdt`, `a512_zap.b00`, `a512_zap.b01`, `a512_zap.b02`, `a530_pm4.fw`, `a530_pfp.fw`.
+   - Sensör kaydı `sns.reg`: cihazdan `/mnt/vendor/persist/sensors/sns.reg` (veya `/persist/sensors/sns.reg`) olarak çek **ya da** `python3 tools/mksnsreg.py /mnt/c/vendor-fw/sns.reg` komutuyla temiz üret.
    *(Wi-Fi, modem ve Bluetooth firmware'leri çekirdek tarafından doğrudan cihazın `modem` ve `bluetooth` bölümlerinden okunur.)*
-3. **Journaled HFS+ Rootfs (zorunlu):**
-   - iPhone X iOS 16.7.16 (`20H392`) IPSW'sinden `.github/workflows/ios-root.yml` ile journaled HFS+ imajını üret.
-   - Temiz imajı Linux'ta bir kez bağlayıp `sudo python3 tools/sweet-root-fixes.py <mount_dir>` çalıştır (`dyld_shared_cache_arm64.07` CoreImage yaması + `com.apple.remotemanagementd`).
-   - `img2simg ios16-root-fixed.img ios16-root-fixed.simg` ile sparse imaja çevirip `userdata`'ya flaşla (**Android verilerini siler**).
-4. **CI çıktıları:** Repoyu fork'layıp GitHub Actions'ta çalıştır:
-   - `xnu-tulip-mixed.yml` → `kernel.development.sweet`
-   - `userland-lavender.yml` → `topaz-userland`
+3. **Journaled HFS+ Rootfs (zorunlu — tek komutla yerel üretim):**
+   WSL / Linux üzerinde (~60 GB boş alan, `sudo` gerekir) `tools/build-ios-root-local.sh` çalıştır. Gerekli araçları (`apfs-fuse`, `hfsprogs`, `img2simg`) otomatik kurar, resmi iPhone X iOS 16.7.16 (`20H392`) IPSW'sini indirir (elinde varsa `IPSW=/yol/dosya.ipsw` verebilirsin), IM4P başlıklarını soyar, `mkiosroot.sh` + `sweet-root-tweaks.py` + `sweet-root-fixes.py` + `fsck` temizliğini yapıp `~/iosroot-build/ios16-root.simg` üretir:
+   ```bash
+   bash tools/build-ios-root-local.sh ~/iosroot-build
+   ```
+   Üretilen `ios16-root.simg` dosyasını `userdata`'ya bir kez flaşla (**Android verilerini siler**; bkz. Bölüm 3).
+4. **Kernel & Userland dosyaları:** `kernel.development.sweet`, `tulip-mixed-gpu-cam-bt.adt`, `topaz-userland.zip` ve `tulip-ipa.zip` dosyalarını doğrudan [son GitHub Release](https://github.com/EminT01/ios-tulip/releases/latest) sayfasından indir — veya repoyu fork'layıp GitHub Actions'ta derle (`xnu-tulip-mixed.yml`, `userland-lavender.yml`, `tulip-ipa.yml`).
 
 ---
 
@@ -29,10 +30,17 @@ Tüm donanım varsayılanları `2011-tulip-defaults.patch` ile çekirdeğe göm�
 
 - **Boot imajı mutlaka ≤ 35 MB olmalıdır.** 35 MB aşılırsa ABL bootloader açılışta anında fastboot'a geri atar.
 - **`CMDLINE` ≤ 588 bayt olmalıdır** (`mkpayload_tulip.py` sonuna ` lv_fwpa=0x42840000` ekler, toplam sınır 607 bayt).
-- **İlk kurulum (`--userland` iki parçada):** `kernel` + `libOSMesa.8.dylib` (17 MB) + diğer userland dosyaları tek imajda 35 MB'ı aşar. Temiz rootfs'te ilk kurulumu iki boot ile yap:
-  1. `/tmp/ul-p1` içine sadece `libOSMesa.8.dylib` koy, `--userland /tmp/ul-p1` ile paketleyip flash'la ve bir kez aç.
-  2. `/tmp/ul-p2` içine kalan `topaz-userland` dosyalarını (`LVMetal`, `LVMetal.plist`, `backboardd`, `libtopaz-gl.dylib`, `libtopaz-inject.dylib`, `liblv-camui.dylib`) koy, `--userland /tmp/ul-p2` ile paketleyip flash'la ve bir kez aç.
-  3. Sonrasında aşağıdaki günlük imajı **`--userland` olmadan** (~20 MB) kullan. `LVMetal.cache` 24 bayt boş `LVMC0003` olarak bırakılır.
+- **İlk kurulum (`--userland` iki parçada):** `kernel` + `libOSMesa.8.dylib` (17 MB) + diğer userland dosyaları tek imajda 35 MB'ı aşar. Temiz rootfs'te `topaz-userland.zip` ve `tulip-ipa.zip` ile `/tmp/ul-p1` ve `/tmp/ul-p2` klasörlerini hazırlayıp iki boot yap:
+  ```bash
+  mkdir -p /tmp/ul-p1 /tmp/ul-p2
+  unzip -j topaz-userland.zip libOSMesa.8.dylib -d /tmp/ul-p1
+  unzip -j topaz-userland.zip -x libOSMesa.8.dylib -d /tmp/ul-p2
+  unzip -j tulip-ipa.zip TulipIPA TulipIPA.plist -d /tmp/ul-p2
+  printf 'LVMC0003\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0' > /tmp/ul-p2/LVMetal.cache
+  ```
+  1. `mkpayload_tulip.py` komutuna `--userland /tmp/ul-p1` ekleyip paketle, `boot`'a flaşla ve bir kez aç (`libOSMesa.8.dylib` `/usr/lib`'e yazılır).
+  2. `mkpayload_tulip.py` komutuna `--userland /tmp/ul-p2` ekleyip paketle, `boot`'a flaşla ve bir kez aç (`LVMetal`, `backboardd`, `libtopaz-*.dylib`, `liblv-camui.dylib`, `LVMetal.cache` ve `TulipIPA.app` kurulur).
+  3. Sonrasında aşağıdaki günlük imajı **`--userland` olmadan** (~20 MB) kullan.
 
 ```bash
 cd ~/ios-tulip
@@ -43,7 +51,7 @@ echo -n "$C" | wc -c   # <= 588 olmalı
 
 python3 tools/mkpayload_tulip.py "$K" tools/tulip-mixed-gpu-cam-bt.adt /tmp/tulip.payload \
   --fw /mnt/c/vendor-fw --cmdline "$C"
-python3 shim-tulip/build.py "$HOME/boot.img" shim-tulip/tools /tmp/tulip.payload
+TULIP_KA=0x48000000 python3 shim-tulip/build.py "$HOME/boot.img" shim-tulip/tools /tmp/tulip.payload
 cp -v shim-tulip/out/tulip-boot-16k.img /mnt/c/Users/<USER>/tulip.img
 ls -lh /mnt/c/Users/<USER>/tulip.img
 ```
@@ -83,10 +91,10 @@ C:\platform-tools\adb.exe reboot
 
 ## 3. Rootfs Kurulumu / Sıfırlama (Tek Seferlik)
 
-Rootfs (`ios16-root-fixed.simg`) bir kez `userdata` bölümüne yazılır (**Android `userdata` silinir**; `efs`, `persist`, `modem` bölümlerine asla dokunma):
+`tools/build-ios-root-local.sh` ile üretilen `ios16-root.simg` bir kez `userdata` bölümüne yazılır (**Android `userdata` silinir**; `efs`, `persist`, `modem` bölümlerine asla dokunma):
 
 ```cmd
-C:\platform-tools\fastboot.exe flash userdata C:\Users\<USER>\ios16-root-fixed.simg
+C:\platform-tools\fastboot.exe flash userdata C:\Users\<USER>\ios16-root.simg
 ```
 
 > **Journaled HFS+ zorunludur:** Rootfs mutlaka journaled HFS+ olmalıdır (`2007-tulip-hfs-safe` + `lv_hfs_grow=1` sıfır hata ile çalışır). Cihazda bir kez boot edilmiş HFS+ bölümüne Linux'tan `fsck.hfsplus` veya `mount -o rw,force` **asla uygulama**.

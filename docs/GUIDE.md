@@ -9,17 +9,19 @@
 
 ## 0. From-Scratch Prerequisites
 
-1. **Stock Android `boot.img`:** Pull a backup of your device's stock Android `boot` partition (`shim-tulip/build.py` requires it as its first argument).
-2. **Vendor firmware (`--fw` directory):** Copy these 7 files from MIUI `vendor/firmware` into a local folder (e.g. `/mnt/c/vendor-fw`):
-   `a512_zap.mdt`, `a512_zap.b00`, `a512_zap.b01`, `a512_zap.b02`, `a530_pm4.fw`, `a530_pfp.fw`, `sns.reg`.
+1. **Stock Android `boot.img`:** Pull a backup of your device's stock Android `boot` partition (`/dev/block/mmcblk0p58`; `shim-tulip/build.py` requires it as its first argument).
+2. **Vendor firmware (`--fw` directory):** Copy these 7 files into a local folder (e.g. `/mnt/c/vendor-fw`):
+   - From MIUI `vendor/firmware` (or `/vendor/firmware` on the phone): `a512_zap.mdt`, `a512_zap.b00`, `a512_zap.b01`, `a512_zap.b02`, `a530_pm4.fw`, `a530_pfp.fw`.
+   - Sensor registry `sns.reg`: pull `/mnt/vendor/persist/sensors/sns.reg` (or `/persist/sensors/sns.reg`) from the phone, **or** generate a clean calibrated registry with `python3 tools/mksnsreg.py /mnt/c/vendor-fw/sns.reg`.
    *(Wi-Fi, modem, and Bluetooth firmware are read directly by XNU from the device's `modem` and `bluetooth` partitions.)*
-3. **Journaled HFS+ Rootfs (mandatory):**
-   - Build a journaled HFS+ rootfs from the iPhone X iOS 16.7.16 (`20H392`) IPSW using `.github/workflows/ios-root.yml`.
-   - Mount the clean image once on Linux and run `sudo python3 tools/sweet-root-fixes.py <mount_dir>` (patches `dyld_shared_cache_arm64.07` CoreImage and creates `com.apple.remotemanagementd`).
-   - Convert with `img2simg ios16-root-fixed.img ios16-root-fixed.simg` and flash once to `userdata` (**erases Android data**).
-4. **CI Artifacts:** Fork this repo and run GitHub Actions:
-   - `xnu-tulip-mixed.yml` → `kernel.development.sweet`
-   - `userland-lavender.yml` → `topaz-userland`
+3. **Journaled HFS+ Rootfs (mandatory, one-Command local build):**
+   Run `tools/build-ios-root-local.sh` on WSL / Linux (~60 GB free disk space, `sudo` required). It automatically installs dependencies (`apfs-fuse`, `hfsprogs`, `img2simg`), downloads the official iPhone X iOS 16.7.16 (`20H392`) IPSW (or pass `IPSW=/path/to/file.ipsw`), strips IM4P wrappers, runs `mkiosroot.sh` + `sweet-root-tweaks.py` + `sweet-root-fixes.py`, removes live-root `fsck` deadlocks, and outputs `~/iosroot-build/ios16-root.simg`:
+   ```bash
+   # Pass NO_LOCALE=1 NO_TZ=1 for English default locale (omit for Turkish / Europe/Istanbul)
+   NO_LOCALE=1 NO_TZ=1 bash tools/build-ios-root-local.sh ~/iosroot-build
+   ```
+   Flash `ios16-root.simg` once to `userdata` (**erases Android data**; see Section 3).
+4. **Kernel & Userland Binaries:** Download `kernel.development.sweet`, `tulip-mixed-gpu-cam-bt.adt`, `topaz-userland.zip`, and `tulip-ipa.zip` directly from the [latest GitHub Release](https://github.com/EminT01/ios-tulip/releases/latest) — or fork this repo and run GitHub Actions (`xnu-tulip-mixed.yml`, `userland-lavender.yml`, `tulip-ipa.yml`).
 
 ---
 
@@ -29,10 +31,17 @@ All hardware defaults are compiled into the kernel via `2011-tulip-defaults.patc
 
 - **Boot image size MUST be ≤ 35 MB.** If it exceeds 35 MB, the ABL bootloader will immediately bounce back to fastboot.
 - **`CMDLINE` MUST be ≤ 588 bytes** (`mkpayload_tulip.py` appends ` lv_fwpa=0x42840000`, total limit 607 bytes).
-- **First-time install (`--userland` in 2 passes):** Packing `kernel` + `libOSMesa.8.dylib` (17 MB) + all other userland binaries together exceeds 35 MB. On a fresh rootfs, install `topaz-userland` in two boots:
-  1. Put only `libOSMesa.8.dylib` into `/tmp/ul-p1`, build with `--userland /tmp/ul-p1`, flash, and boot once.
-  2. Put the remaining `topaz-userland` files (`LVMetal`, `LVMetal.plist`, `backboardd`, `libtopaz-gl.dylib`, `libtopaz-inject.dylib`, `liblv-camui.dylib`) into `/tmp/ul-p2`, build with `--userland /tmp/ul-p2`, flash, and boot once.
-  3. Afterward, use the daily image below **without `--userland`** (~20 MB). Keep `LVMetal.cache` as a 24-byte empty `LVMC0003` file.
+- **First-time install (`--userland` in 2 passes):** Packing `kernel` + `libOSMesa.8.dylib` (17 MB) + all other userland binaries together exceeds 35 MB. On a fresh rootfs, prepare `/tmp/ul-p1` and `/tmp/ul-p2` from `topaz-userland.zip` + `tulip-ipa.zip` and boot each once:
+  ```bash
+  mkdir -p /tmp/ul-p1 /tmp/ul-p2
+  unzip -j topaz-userland.zip libOSMesa.8.dylib -d /tmp/ul-p1
+  unzip -j topaz-userland.zip -x libOSMesa.8.dylib -d /tmp/ul-p2
+  unzip -j tulip-ipa.zip TulipIPA TulipIPA.plist -d /tmp/ul-p2
+  printf 'LVMC0003\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0' > /tmp/ul-p2/LVMetal.cache
+  ```
+  1. Build with `--userland /tmp/ul-p1` appended to `mkpayload_tulip.py`, flash `boot`, and boot once so XNU writes `libOSMesa.8.dylib` to `/usr/lib`.
+  2. Build with `--userland /tmp/ul-p2` appended to `mkpayload_tulip.py`, flash `boot`, and boot once so XNU installs `LVMetal`, `backboardd`, `libtopaz-*.dylib`, `liblv-camui.dylib`, `LVMetal.cache`, and `TulipIPA.app`.
+  3. Afterward, use the daily image below **without `--userland`** (~20 MB).
 
 ```bash
 cd ~/ios-tulip
@@ -43,7 +52,7 @@ echo -n "$C" | wc -c   # must be <= 588
 
 python3 tools/mkpayload_tulip.py "$K" tools/tulip-mixed-gpu-cam-bt.adt /tmp/tulip.payload \
   --fw /mnt/c/vendor-fw --cmdline "$C"
-python3 shim-tulip/build.py "$HOME/boot.img" shim-tulip/tools /tmp/tulip.payload
+TULIP_KA=0x48000000 python3 shim-tulip/build.py "$HOME/boot.img" shim-tulip/tools /tmp/tulip.payload
 cp -v shim-tulip/out/tulip-boot-16k.img /mnt/c/Users/<USER>/tulip.img
 ls -lh /mnt/c/Users/<USER>/tulip.img
 ```
@@ -83,10 +92,10 @@ C:\platform-tools\adb.exe reboot
 
 ## 3. Flashing / Resetting the Rootfs (One-Time)
 
-Flash `ios16-root-fixed.simg` once to `userdata` (**erases Android `userdata`**; never touch `efs`, `persist`, or `modem`):
+Flash `ios16-root.simg` (produced by `tools/build-ios-root-local.sh`) once to `userdata` (**erases Android `userdata`**; never touch `efs`, `persist`, or `modem`):
 
 ```cmd
-C:\platform-tools\fastboot.exe flash userdata C:\Users\<USER>\ios16-root-fixed.simg
+C:\platform-tools\fastboot.exe flash userdata C:\Users\<USER>\ios16-root.simg
 ```
 
 > **Journaled HFS+ is mandatory:** The rootfs must be journaled HFS+ (`2007-tulip-hfs-safe` + `lv_hfs_grow=1` runs with 0 errors). **Never** run Linux `fsck.hfsplus` or `mount -o rw,force` on an HFS+ volume that has already been booted by iOS.
