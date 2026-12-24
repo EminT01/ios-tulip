@@ -1,0 +1,45 @@
+name: Bug report / Hata bildirimi
+description: Boot, driver or app problem on tulip
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please read [GUIDE.md](../blob/main/docs/GUIDE.md) (EN) / [REHBER.md](../blob/main/docs/REHBER.md) (TR) troubleshooting first.
+        Questions ("does it work on my device?") belong in **Discussions**.
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      description: Model and storage (e.g. Redmi Note 6 Pro 4/64, tulip)
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: Kernel build / commit
+      description: Release tag or CI run / commit hash
+    validations:
+      required: true
+  - type: input
+    id: adt
+    attributes:
+      label: ADT
+      placeholder: tulip-mixed-gpu-cam-bt.adt
+  - type: textarea
+    id: bootargs
+    attributes:
+      label: Boot-args (cmdline)
+      render: text
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened / expected
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Output of tools/log-pull.sh, kmsg or panic log
+      render: text
