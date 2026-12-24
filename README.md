@@ -48,6 +48,22 @@ _Last updated: 2026-12-24_
 
 ✅ works · 🧪 in testing · 🟡 partial · ❌ not working
 
+## On the device
+
+<p align="center">
+  <img src="docs/images/device/lockscreen.jpg" width="24%" alt="Lock screen">
+  <img src="docs/images/device/home.jpg" width="24%" alt="Home screen with TulipIPA, iSH and sideloaded apps">
+  <img src="docs/images/device/safari-github.jpg" width="24%" alt="Safari showing this repository">
+  <img src="docs/images/device/youtube.jpg" width="24%" alt="YouTube video playback">
+</p>
+<p align="center">
+  <img src="docs/images/device/camera.jpg" width="24%" alt="Camera app, rear sensor">
+  <img src="docs/images/device/wifi.jpg" width="24%" alt="Wi-Fi settings">
+  <img src="docs/images/device/bluetooth.jpg" width="24%" alt="Bluetooth settings with paired devices">
+  <img src="docs/images/device/home-2.jpg" width="24%" alt="Home screen, stock apps">
+</p>
+<p align="center"><sub>Real photos of a Redmi Note 6 Pro running iOS 16.7.16: lock screen, SpringBoard, Safari, YouTube, camera, Wi-Fi and Bluetooth.</sub></p>
+
 ## How it boots
 
 ```mermaid
