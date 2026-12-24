@@ -31,7 +31,7 @@ diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMet
 +	if (ml_get_cpu_count() <= 4 || l < 16 || l > 105) {
  		return -1;
  	}
-@@ -340,14 +340,31 @@
+@@ -340,15 +340,32 @@
  	if (rcg == NULL) {
  		rcg = (volatile uint32_t *)ml_io_map(SILVER_RCG_PA, 0x1000);
  	}
@@ -40,6 +40,7 @@ diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMet
  		IOLog("LV SILVER: L %u not set (no mapping or out of 58..96)\n", l);
  		return;
  	}
+ 	l = silver_clamp(l);                    /* tulip: SDM636 limit */
  	uint32_t cfg = rcg[0x54 / 4], was = pll_silver[1] & 0xffff, src = (cfg >> 8) & 7;
 +	static uint32_t sv_pll_src;
 +	if (src == 3 || src == 5) {
