@@ -1,6 +1,6 @@
 # REHBER — `main` Sıfırdan Kurulum, Günlük Paketleme ve Flash Rehberi (TR)
 
-> Güncel proje durumu: [README → Status](https://www.google.com/search?q=..%2FREADME.md%23status) · İngilizce rehber: [GUIDE.md](https://www.google.com/search?q=GUIDE.md) · Mühendislik notları: [HANDOFF.md](HANDOFF.md) · Yama kuralları: [xnu/README.md](https://www.google.com/search?q=..%2Fxnu%2FREADME.md)
+> Güncel proje durumu: [README → Status](../README.md#status) · İngilizce rehber: [GUIDE.md](GUIDE.md) · Mühendislik notları: [HANDOFF.md](HANDOFF.md) · Yama kuralları: [xnu/README.md](../xnu/README.md)
 >
 > Bu rehber aktif **`main`** dalı (16K Gold + 4K Silver, Adreno 509 GPU, Wi-Fi, Bluetooth, Kamera, Ses, 3.5 mm jak, Titreşim, Safari çalışan sürüm) içindir.
 > Eski 4K `VINCE` dalı (**`old-main`**) ilk çalışan CPU-render portun hatırası/referansı olarak dokunulmadan saklanmaktadır.

@@ -1,6 +1,6 @@
 # ios-tulip — Build, Flash & Setup Guide (EN)
 
-> Current status: [README → Status](https://www.google.com/search?q=..%2FREADME.md%23status) · Turkish guide: [REHBER.md](REHBER.md) · Engineering notes: [HANDOFF.md](HANDOFF.md) · Patch rules: [xnu/README.md](https://www.google.com/search?q=..%2Fxnu%2FREADME.md)
+> Current status: [README → Status](../README.md#status) · Turkish guide: [REHBER.md](REHBER.md) · Engineering notes: [HANDOFF.md](HANDOFF.md) · Patch rules: [xnu/README.md](../xnu/README.md)
 >
 > Active branch: **`main`** (16K Gold + 4K Silver, Adreno 509 GPU, Wi-Fi, Bluetooth, Camera, Audio, 3.5 mm jack, Haptics, Safari).
 > Legacy 4K `VINCE` branch (**`old-main`**) is preserved untouched for historical reference.

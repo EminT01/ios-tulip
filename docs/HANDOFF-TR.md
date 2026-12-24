@@ -1,6 +1,6 @@
 # ios-tulip — Mühendislik Devir Teslim Notları (TR)
 
-> Güncel durum: [README → Status](https://www.google.com/search?q=..%2FREADME.md%23status) · İngilizce Devir Teslim: [HANDOFF.md](HANDOFF.md) · Türkçe Rehber: [REHBER.md](REHBER.md) · İngilizce Rehber: [GUIDE.md](GUIDE.md) · Son güncelleme: 2026-12-24
+> Güncel durum: [README → Status](../README.md#status) · İngilizce Devir Teslim: [HANDOFF.md](HANDOFF.md) · Türkçe Rehber: [REHBER.md](REHBER.md) · İngilizce Rehber: [GUIDE.md](GUIDE.md) · Son güncelleme: 2026-12-24
 
 ## Proje ve Dallar
 Xiaomi Redmi Note 6 Pro (`tulip`, Qualcomm SDM636, Adreno 509, 3 GB RAM) üzerinde doğrudan çalışan yerel **iOS 16.7.16 (`20H392`, iPhone X `D22AP`)**.

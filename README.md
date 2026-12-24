@@ -84,7 +84,7 @@ flowchart LR
 
 | Path | Contents |
 |---|---|
-| [`xnu/patches-tulip-adapted/`](xnu/) | Active kernel patch series |
+| [`xnu/patches-tulip-adapted/`](xnu/patches-tulip-adapted/) | Active kernel patch series |
 | [`shim-tulip/`](shim-tulip/) | Bare-metal loader and `boot.img` packer |
 | [`tools/`](tools/) | ADT generation, payload packing, rootfs and debug tools |
 | [`userland/`](userland/) | GPU stack (EAGL/Mesa) and LVMetal |
@@ -112,9 +112,6 @@ Not affiliated with or endorsed by Apple or Xiaomi.
 
 ### Milestone (2026-12-22): On-Device `.ipa` Installer (`TulipIPA`)
 - Native on-device `.ipa` download, extraction, and SpringBoard registration (`TulipIPA.app`) verified end-to-end on Redmi Note 6 Pro (`iSH.ipa` launches cleanly).
-
-### Milestone (2026-12-22): On-Device `.ipa` Installer (`TulipIPA`)
-- Native on-device `.ipa` install & SpringBoard registration (`TulipIPA.app`) verified end-to-end on Redmi Note 6 Pro.
 
 ### Milestone (2026-12-22): Lavender `ebaa818` Sync & Async `LVMetal`
 - Synced XNU `1545`–`1590` (mixed-granule slots, GPU pool reserve/leak fix, charging bolt, camera hold/ringwait/hotlinger), async `LVMetal` + `libOSMesa`, and `2014-tulip-migration-fix` (`tulip_fix_mig=1`).

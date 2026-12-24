@@ -1,6 +1,6 @@
 # ios-tulip — Engineering Handoff Notes
 
-> Current status: [README → Status](https://www.google.com/search?q=..%2FREADME.md%23status) · English Guide: [GUIDE.md](https://www.google.com/search?q=GUIDE.md) · Turkish Guide: [REHBER.md](REHBER.md) · Last updated: 2026-12-24
+> Current status: [README → Status](../README.md#status) · English Guide: [GUIDE.md](GUIDE.md) · Turkish Guide: [REHBER.md](REHBER.md) · Last updated: 2026-12-24
 
 ## Project & Branches
 Native **iOS 16.7.16 (`20H392`, iPhone X `D22AP`)** running directly on Xiaomi Redmi Note 6 Pro (`tulip`, Qualcomm SDM636, Adreno 509, 3 GB RAM).
