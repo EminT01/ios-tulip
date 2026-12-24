@@ -26,7 +26,7 @@ CMDLINE="debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 unentitled_i
 echo -n "$CMDLINE" | wc -c
 
 # ADT (device tree): hazırı tools/tulip-mixed-gpu-cam.adt dosyasında.
-# Kendin üretmek istersen (tools/d22ap.adt tabanından; --xr = 828x1792 @2x tuval):
+# Kendin üretmek istersen (iPhone X 16.7.16 IPSW’sinden çıkarılan d22ap.adt ile (D22AP_ADT=~/d22ap.adt); --xr = 828x1792 @2x tuval):
 #   python3 tools/mkadt_tulip.py tulip.adt --xr
 #   python3 tools/mkadt_tulip_mixed.py tulip.adt tools/tulip-mixed-gpu-cam.adt
 

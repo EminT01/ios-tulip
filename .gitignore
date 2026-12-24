@@ -47,3 +47,4 @@ tulip-payload/
 out/
 *.bin
 *.payload
+tools/d22ap.adt
