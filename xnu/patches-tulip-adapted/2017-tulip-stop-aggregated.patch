@@ -10,8 +10,8 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
  	return PROC_RETURNED;
  }
 +
-+static const char * const lv_stop_names[] = { "aggregated", "vmd", "accessoryupdater", "ReportCrash" };
-+static int lv_stop_pids[4] = { -1, -1, -1, -1 };
++static const char * const lv_stop_names[] = { "aggregated", "vmd", "accessoryupdater", "ReportCrash", "siriinferenced", "triald", "axassetsd", "CAReportingServi", "suggestd", "searchpartyd" };
++static int lv_stop_pids[10];
 +static int
 +lv_stop_agg_one(proc_t p, __unused void *arg)
 +{
@@ -21,7 +21,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 +	}
 +	char comm[MAXCOMLEN + 1];
 +	proc_name(pid, comm, sizeof(comm));
-+	for (unsigned i = 0; i < 4; i++) {
++	for (unsigned i = 0; i < sizeof(lv_stop_names) / sizeof(lv_stop_names[0]); i++) {
 +		if (strncmp(comm, lv_stop_names[i], MAXCOMLEN) == 0) {
 +			if (pid != lv_stop_pids[i]) {
 +				psignal(p, SIGSTOP);
