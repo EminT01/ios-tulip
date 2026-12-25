@@ -66,6 +66,7 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
     [log appendFormat:@"Register: %@ %@\n", ok ? @"OK" : @"FAIL", err ? err.localizedDescription : @""];
     return ok ? bid : nil;
 }
+#import "web.h"
 @interface VC : UIViewController <UIDocumentPickerDelegate>
 @property (nonatomic, strong) UITextView *tv;
 @property (nonatomic, strong) NSString *lastBid;
@@ -86,7 +87,9 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
     [b2 addTarget:self action:@selector(launch) forControlEvents:UIControlEventTouchUpInside];
     self.tv = [[UITextView alloc] initWithFrame:CGRectMake(16, 180, self.view.bounds.size.width - 32, self.view.bounds.size.height - 200)];
     self.tv.editable = NO; self.tv.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
-    self.tv.text = @"TulipIPA ready. Download an .ipa in Safari, tap Select .ipa File.\n";
+    self.tv.text = [NSString stringWithFormat:@"TulipIPA v2\nWeb UI: http://%@:8080\n\n", wifiIP()];
+    gOnLog = ^(NSString *m){ self.tv.text = [self.tv.text stringByAppendingString:m]; };
+    startWebServer();
     [self.view addSubview:b1]; [self.view addSubview:b2]; [self.view addSubview:self.tv];
 }
 - (void)pick {
