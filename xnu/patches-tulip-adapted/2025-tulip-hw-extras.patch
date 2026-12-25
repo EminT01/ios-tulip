@@ -11,11 +11,12 @@ diff --git a/iokit/Kernel/arm/SweetBattery.cpp b/iokit/Kernel/arm/SweetBattery.c
 +extern "C" void tulip_led_charge_hook(int charging, int full);
  
  /* lavender (mk_thermalhid.py): the battery thermistor for SweetHIDTemp's "PMU tdev" sensors */
-@@ -122,3 +122,4 @@
+@@ -122,4 +122,5 @@
+ 	setMaxCapacity(fDesign);
  	setExternalConnected(external);
  	setExternalChargeCapable(capable);
- 	setIsCharging(charging);
 +	tulip_led_charge_hook(charging ? 1 : 0, full ? 1 : 0);
+ 	setIsCharging(charging);
 diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
 --- a/bsd/dev/redwood_net.c
 +++ b/bsd/dev/redwood_net.c
