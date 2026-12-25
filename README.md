@@ -127,12 +127,3 @@ Built on [`zaken9090/ios-lavender`](https://github.com/zaken9090/ios-lavender) (
 build tooling from [`blacktop/darwin-xnu-build`](https://github.com/blacktop/darwin-xnu-build).
 The kernel is Apple's (APSL). This repository's own files are shared for research and education.
 Not affiliated with or endorsed by Apple or Xiaomi.
-
-### Milestone (2026-12-22): On-Device `.ipa` Installer (`TulipIPA`)
-- Native on-device `.ipa` download, extraction, and SpringBoard registration (`TulipIPA.app`) verified end-to-end on Redmi Note 6 Pro (`iSH.ipa` launches cleanly).
-
-### Milestone (2026-12-22): Lavender `ebaa818` Sync & Async `LVMetal`
-- Synced XNU `1545`–`1590` (mixed-granule slots, GPU pool reserve/leak fix, charging bolt, camera hold/ringwait/hotlinger), async `LVMetal` + `libOSMesa`, and `2014-tulip-migration-fix` (`tulip_fix_mig=1`).
-
-### Milestone (2026-12-22): Bluetooth + A2DP Audio
-- WCN3990 Bluetooth at 3.2 Mbit/s (`tools/tulip-mixed-gpu-cam-bt.adt` + `2015-tulip-bt-env.patch`) verified on Redmi Note 6 Pro: pairs with Bluetooth speaker and streams A2DP music.
