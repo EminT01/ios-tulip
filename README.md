@@ -107,6 +107,7 @@ flowchart LR
 | [`tools/`](tools/) | ADT generation, payload packing, rootfs and debug tools |
 | [`userland/`](userland/) | GPU stack (EAGL/Mesa) and LVMetal |
 | [`docs/`](docs/) | Hardware notes, plans and write-ups |
+| `userland/tulip-ipa` / `tulip-settings` / `tulip-ir` | Wi-Fi `.ipa` dashboard, live `kern.tulip.*` cockpit (`2024`), Front White LED & `GPIO 24` IR blaster (`2025`) |
 | `tools/mkadt_tulip_mixed.py` | Generates the device tree. The prebuilt result with Bluetooth is `tools/tulip-mixed-gpu-cam-bt.adt` |
 
 The `old-main` branch keeps the original 4K, CPU-rendered port for reference.

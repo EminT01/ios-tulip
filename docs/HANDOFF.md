@@ -81,4 +81,8 @@ Native **iOS 16.7.16 (`20H392`, iPhone X `D22AP`)** running directly on Xiaomi R
 - **Efficiency & Deep Idle (`2017` + `2021`):** Added `595/600 MHz` PLL-off idle step (`l=31`, `652/616 mV`), full Silver/Gold uV, screen-off-only `SIGSTOP`/`SIGCONT` (`coreduetd`, `biomed`, `dasd`, `duetexpertd`) + 10 always-stopped daemons, `sweetlog=0` safe polling. Verified: screen-off CPU `all 7–14` (18× drop), `30–31 °C`, **`76 mA`** (`sweetlog=1`) / **`~65–70 mA`** daily.
 - **Live Apple Weather & On-Device SAP (`2022`, `sapd-ios`):** Cross-built `sapd-ios` (Go + `ipatool v2.7.0` + Unicorn 2.1.4 + CoreFP) on `macos-15-intel`, installed to `/var/mobile/sapd/` via Wi-Fi `backboardd` puller (`127.0.0.1:8099/sign`, `200 OK` 501 B sig), injected `libtulip-mescal.dylib` (`mkpayload_tulip.py` updated). Live Weather verified on device.
 - **Live App Store Catalog (`tulip-store.yml`):** Bundled `inject_store.c` (TR `143480-2,29`, `arm64` `nop`/`ret` + iOS 16 encoder guard) into `libtulip-mescal.dylib`. Today/Games/Apps/Arcade/Search load live from Apple `amp-api` on device.
-- **Live App Store Catalog (`tulip-store.yml`):** Bundled `inject_store.c` (TR `143480-2,29`, `arm64` `nop`/`ret` + iOS 16 encoder guard) into `libtulip-mescal.dylib`. Today/Games/Apps/Arcade/Search load live from Apple `amp-api` on device.
+
+### 2026-12-26 — TulipIPA v2.1, TulipSettings (`2024`), LED & IR (`2025`)
+- **TulipIPA v2.1:** Wi-Fi `:8080` dashboard (`.ipa` install, uninstall, CrashReporter, dark UI, `idleTimerDisabled`, App Manager).
+- **TulipSettings (`2024`):** Live `kern.tulip.*` sysctls (Gold/Silver/GPU MHz, temp, OC/Stock, GPU, uV, `cam_tele`, `SWEETLOG`) verified live.
+- **HW Extras (`2025` + `TulipIR` v2):** PM660L front white LED (`0x3b300`/`0x3d000`, live + auto-charge); IR blaster verified on `GPIO 24` (`NORTH`, NEC TV + Mitsubishi Heavy `ir_mhi`, `GPIO 53` guarded); FP `GPIO 20` (`SOUTH`) reset / `GPIO 72` IRQ.
