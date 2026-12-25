@@ -94,3 +94,56 @@ diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
 +SYSCTL_PROC(_kern_tulip, OID_AUTO, klog, CTLTYPE_STRING|CTLFLAG_RD|CTLFLAG_LOCKED, 0, 0, tulip_sysctl_klog, "A", "");
  void
  redwood_net_init(void)
+diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
+--- a/bsd/dev/redwood_net.c
++++ b/bsd/dev/redwood_net.c
+@@ -134,5 +134,49 @@
+ SYSCTL_STRING(_kern_tulip, OID_AUTO, cell_state, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_state_buf, sizeof(tulip_cell_state_buf), "");
+ SYSCTL_STRING(_kern_tulip, OID_AUTO, cell_log, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_log_buf, sizeof(tulip_cell_log_buf), "");
+ 
++extern int tulip_get_gold_mhz(void), tulip_get_silver_mhz(void), tulip_get_cpu_profile(void), tulip_get_off_uv_mv(void), tulip_get_off_cap(void);
++extern void tulip_set_cpu_profile(int), tulip_set_off_uv_mv(int), tulip_set_off_cap(int);
++extern volatile uint32_t lv_gpu_now_mhz; extern uint32_t lv_gpu_hi_mhz, s_isp_tele;
++extern int lv_tsens_read(uint32_t mask, int max, int *tenths);
++extern uint32_t sweet_log_copy(uint64_t *pos, char *out, uint32_t max);
++static int tulip_sysctl_int(__unused struct sysctl_oid *o, __unused void *a1, int a2, struct sysctl_req *req) {
++	int v = 0, err;
++	switch (a2) {
++	case 1: v = tulip_get_gold_mhz(); break; case 2: v = tulip_get_silver_mhz(); break;
++	case 3: v = (int)lv_gpu_now_mhz; break; case 4: if (lv_tsens_read(0x3ff, 1, &v) != 0) v = 0; break;
++	case 5: v = tulip_get_cpu_profile(); break; case 6: v = (int)lv_gpu_hi_mhz; break;
++	case 7: v = tulip_get_off_uv_mv(); break; case 8: v = tulip_get_off_cap(); break;
++	case 9: v = (int)s_isp_tele; break;
++	}
++	err = SYSCTL_OUT(req, &v, sizeof(v));
++	if (err || !req->newptr) return err;
++	err = SYSCTL_IN(req, &v, sizeof(v));
++	if (err) return err;
++	if (a2 == 5) tulip_set_cpu_profile(v);
++	else if (a2 == 6 && v >= 266 && v <= 647) lv_gpu_hi_mhz = (uint32_t)v;
++	else if (a2 == 7) tulip_set_off_uv_mv(v);
++	else if (a2 == 8) tulip_set_off_cap(v);
++	else if (a2 == 9) s_isp_tele = v ? 1u : 0u;
++	return 0;
++}
++static int tulip_sysctl_klog(__unused struct sysctl_oid *o, __unused void *a1, __unused int a2, struct sysctl_req *req) {
++	static char kb[8192]; uint64_t pos = 0; uint32_t tot = 0, n; char t[1024]; int it = 0;
++	while (++it < 512 && (n = sweet_log_copy(&pos, t, sizeof(t))) > 0) {
++		if (n >= sizeof(kb) - 1) { memcpy(kb, t + n - (sizeof(kb) - 1), sizeof(kb) - 1); tot = sizeof(kb) - 1; }
++		else if (tot + n > sizeof(kb) - 1) { uint32_t d = tot + n - (sizeof(kb) - 1); memmove(kb, kb + d, tot - d); memcpy(kb + tot - d, t, n); tot = sizeof(kb) - 1; }
++		else { memcpy(kb + tot, t, n); tot += n; }
++	}
++	kb[tot] = 0; return SYSCTL_OUT(req, kb, tot + 1);
++}
++SYSCTL_PROC(_kern_tulip, OID_AUTO, gold_mhz, CTLTYPE_INT|CTLFLAG_RD|CTLFLAG_LOCKED, 0, 1, tulip_sysctl_int, "I", "");
++SYSCTL_PROC(_kern_tulip, OID_AUTO, silver_mhz, CTLTYPE_INT|CTLFLAG_RD|CTLFLAG_LOCKED, 0, 2, tulip_sysctl_int, "I", "");
++SYSCTL_PROC(_kern_tulip, OID_AUTO, gpu_mhz, CTLTYPE_INT|CTLFLAG_RD|CTLFLAG_LOCKED, 0, 3, tulip_sysctl_int, "I", "");
++SYSCTL_PROC(_kern_tulip, OID_AUTO, cpu_temp_c, CTLTYPE_INT|CTLFLAG_RD|CTLFLAG_LOCKED, 0, 4, tulip_sysctl_int, "I", "");
++SYSCTL_PROC(_kern_tulip, OID_AUTO, cpu_profile, CTLTYPE_INT|CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 5, tulip_sysctl_int, "I", "");
++SYSCTL_PROC(_kern_tulip, OID_AUTO, gpu_hi, CTLTYPE_INT|CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 6, tulip_sysctl_int, "I", "");
++SYSCTL_PROC(_kern_tulip, OID_AUTO, off_uv_mv, CTLTYPE_INT|CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 7, tulip_sysctl_int, "I", "");
++SYSCTL_PROC(_kern_tulip, OID_AUTO, off_cap, CTLTYPE_INT|CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 8, tulip_sysctl_int, "I", "");
++SYSCTL_PROC(_kern_tulip, OID_AUTO, cam_tele, CTLTYPE_INT|CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 9, tulip_sysctl_int, "I", "");
++SYSCTL_PROC(_kern_tulip, OID_AUTO, klog, CTLTYPE_STRING|CTLFLAG_RD|CTLFLAG_LOCKED, 0, 0, tulip_sysctl_klog, "A", "");
+ void
+ redwood_net_init(void)
