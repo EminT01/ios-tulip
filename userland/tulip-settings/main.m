@@ -158,43 +158,16 @@
     self.gpuL.text=[NSString stringWithFormat:@"GPU %@ (%@) | RAM %d MB | sapd:%@",
         gb0?[NSString stringWithFormat:@"%d%%",gpb]:@"--%",gp0?[NSString stringWithFormat:@"%dM",gpm]:@"--",freeRamMB(),probeSapd()?@"OK":@"OFF"];
     self.gBar.progress=gl/100.0f; self.sBar.progress=sl/100.0f; self.gpuBar.progress=gb0?gpb/100.0f:0;
-    self.topL.text=readTopProcs(); int u=0,d=0,b=0;
-    if (sysGetI("kern.tulip.cellular_up",&u)&&u) {
-        sysGetI("kern.tulip.cellular_dbm",&d); sysGetI("kern.tulip.cellular_bars",&b);
+    self.topL.text=readTopProcs(); int cu=0,cd=0,cb=0;
+    if (sysGetI("kern.tulip.cellular_up",&cu)&&cu) {
+        sysGetI("kern.tulip.cellular_dbm",&cd); sysGetI("kern.tulip.cellular_bars",&cb);
         self.sysL.text=[NSString stringWithFormat:@"4G:%@ (%db %ddBm) %@",
-            sysGetS("kern.tulip.cellular_operator")?:@"--",b,d,sysGetS("kern.tulip.cellular_ip")?:@"--"];
+            sysGetS("kern.tulip.cellular_operator")?:@"--",cb,cd,sysGetS("kern.tulip.cellular_ip")?:@"--"];
     } else self.sysL.text=@"Modem: 4G pasif | Wi-Fi aktif";
 }
 @end
 @interface AppD:UIResponder<UIApplicationDelegate>
-@property UIWindow *window;
-@end
-@implementation AppD
--(BOOL)application:(UIApplication*)a didFinishLaunchingWithOptions:(NSDictionary*)o{
-    self.window=[[UIWindow alloc]initWithFrame:UIScreen.mainScreen.bounds];
-    self.window.overrideUserInterfaceStyle=2; self.window.rootViewController=[VC new];
-    [self.window makeKeyAndVisible]; return YES;
-}
-@end
-int main(int c,char**v){@autoreleasepool{return UIApplicationMain(c,v,nil,@"AppD");}}
-    int tot=0,gl=0,sl=0,gm=0,sm=0,gpm=0,gpb=0; readCpuLoad(&tot,&gl,&sl);
-    BOOL g0=sysGetI("kern.tulip.gold_mhz",&gm), s0=sysGetI("kern.tulip.silver_mhz",&sm);
-    BOOL gp0=sysGetI("kern.tulip.gpu_mhz",&gpm), gb0=sysGetI("kern.tulip.gpu_busy",&gpb);
-    self.cpuL.text=[NSString stringWithFormat:@"CPU %d%% | Gold %d%% (%@) | Silv %d%% (%@)",
-        tot,gl,g0?[NSString stringWithFormat:@"%dM",gm]:@"--",sl,s0?[NSString stringWithFormat:@"%dM",sm]:@"--"];
-    self.gpuL.text=[NSString stringWithFormat:@"GPU %@ (%@) | RAM %d MB | sapd:%@",
-        gb0?[NSString stringWithFormat:@"%d%%",gpb]:@"--%",gp0?[NSString stringWithFormat:@"%dM",gpm]:@"--",freeRamMB(),probeSapd()?@"OK":@"OFF"];
-    self.gBar.progress=gl/100.0f; self.sBar.progress=sl/100.0f; self.gpuBar.progress=gb0?gpb/100.0f:0;
-    self.topL.text=readTopProcs(); int u=0,d=0,b=0;
-    if (sysGetI("kern.tulip.cellular_up",&u)&&u) {
-        sysGetI("kern.tulip.cellular_dbm",&d); sysGetI("kern.tulip.cellular_bars",&b);
-        self.sysL.text=[NSString stringWithFormat:@"4G:%@ (%db %ddBm) %@",
-            sysGetS("kern.tulip.cellular_operator")?:@"--",b,d,sysGetS("kern.tulip.cellular_ip")?:@"--"];
-    } else self.sysL.text=@"Modem: 4G pasif | Wi-Fi aktif";
-}
-@end
-@interface AppD:UIResponder<UIApplicationDelegate>
-@property UIWindow *window;
+@property (nonatomic,strong) UIWindow *window;
 @end
 @implementation AppD
 -(BOOL)application:(UIApplication*)a didFinishLaunchingWithOptions:(NSDictionary*)o{
