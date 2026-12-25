@@ -1,0 +1,68 @@
+From: tulip <tulip@localhost>
+Subject: [PATCH] tulip: unblock locationd & Privacy settings (libtulip-locfix) + enable lv_pds=1
+
+---
+diff --git a/bsd/dev/topaz_fw.c b/bsd/dev/topaz_fw.c
+index 0405f85..5e6eedd 100644
+--- a/bsd/dev/topaz_fw.c
++++ b/bsd/dev/topaz_fw.c
+@@ -96,6 +96,19 @@ lv_exists(const char *path)
+ 	return 1;
+ }
+ 
++int tulip_locfix_ready(void);
++int
++tulip_locfix_ready(void)
++{
++	static int en = -1;
++	if (en < 0) {
++		uint32_t v = 1;
++		(void)PE_parse_boot_argn("lv_locfix", &v, sizeof(v));
++		en = v != 0 ? 1 : 0;
++	}
++	return en && lv_exists("/usr/lib/libtulip-locfix.dylib");
++}
++
+ /* 1: same content already, 0: other content or none */
+ static int
+ lv_same(const char *path, const uint8_t *data, size_t size)
+@@ -473,7 +486,7 @@ lavender_userland_install(void)
+ {
+ 	lv_bbfw_install();
+ 	static const char *const libs[] = { "libOSMesa.8.dylib", "libtopaz-gl.dylib", "libtopaz-inject.dylib",
+-		                            "liblv-camui.dylib" };      /* lavender (mk_camui.py) */
++		                            "liblv-camui.dylib", "libtulip-locfix.dylib" };      /* lavender + tulip-locfix */
+ 	const char *real = "/usr/sbin/backboardd", *bbd = "/usr/libexec/backboardd";
+ 	uint32_t un = 0, size = 0;
+ 	int changed = 0;
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index bd01469..41f294e 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -5677,6 +5677,13 @@ exec_inject_env(struct image_params *imgp, char *env, size_t size)
+ 		strlcpy(env, "BT_HCI_TRANSPORT=H4BC:POSIX:com.apple.uart.bluetooth,3000000", size);
+ 		return true;
+ 	}
++	if (namelen == 9 && strncmp(name, "locationd", 9) == 0) {
++		extern int tulip_locfix_ready(void);
++		if (tulip_locfix_ready()) {
++			strlcpy(env, "DYLD_INSERT_LIBRARIES=/usr/lib/libtulip-locfix.dylib", size);
++			return true;
++		}
++	}
+ 	used = strlcpy(env, "DYLD_INSERT_LIBRARIES=", size);
+ 	while (*p != 0) {
+ 		const char *library;
+diff --git a/pexpert/gen/bootargs.c b/pexpert/gen/bootargs.c
+index c199de9..8398498 100644
+--- a/pexpert/gen/bootargs.c
++++ b/pexpert/gen/bootargs.c
+@@ -187,7 +187,7 @@ gotit:
+ 	return arg_found;
+ }
+ 
+-static char tulip_def[] = "debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_silver_l=91 lv_silver_dvfs=1 lv_silver_max_l=105 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=0 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_rpm_scale=1 lv_ddr_khz=1804800 lv_cpu_max_l=128 lv_cpu_mv_2208=1000 lv_therm_ios=0 lv_haptics=1 bt=1 lv_recorder=1 lv_emmc_kb=32 lv_vfe_still=0 lv_shot=0 lv_metal_plugin=LVMetal lv_metal_procs=AegirPoster,SpringBoard,mediaserverd,nebulad,Camera,assetsd lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500 lv_sleep=1 lv_sns_lphz=1 lv_pool_keep_mb=48 lv_panel_sleep=3";
++static char tulip_def[] = "debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_silver_l=91 lv_silver_dvfs=1 lv_silver_max_l=105 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=0 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_rpm_scale=1 lv_ddr_khz=1804800 lv_cpu_max_l=128 lv_cpu_mv_2208=1000 lv_therm_ios=0 lv_haptics=1 bt=1 lv_recorder=1 lv_emmc_kb=32 lv_vfe_still=0 lv_shot=0 lv_metal_plugin=LVMetal lv_metal_procs=AegirPoster,SpringBoard,mediaserverd,nebulad,Camera,assetsd lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500 lv_sleep=1 lv_sns_lphz=1 lv_pool_keep_mb=48 lv_panel_sleep=3 lv_pds=1";
+ static boolean_t tulip_def_on(char *a){int o=1;return !(PE_parse_boot_argn_internal(a,"tulip_defaults",&o,sizeof(o),FALSE)&&o==0);}
+ 
+ boolean_t

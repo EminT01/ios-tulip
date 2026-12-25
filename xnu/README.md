@@ -35,6 +35,7 @@ Everything the active `main` port changes in Apple's kernel lives in
 | `2016-tulip-aks-quiet` | `tulip` | Silences repetitive AKS `0x0` kernel log spam |
 | `2017-tulip-stop-aggregated` | `tulip` | One-shot `SIGSTOP` for idle background CPU hogs (`aggregated`, `vmd`, `ReportCrash`, etc.) |
 | `2018`–`2019-tulip-*uv*` | `tulip` | Screen-off 8-core 300 MHz (`GPLL0 ÷ 2`, CPU PLLs off), Stage 2 undervolt & gradual governor |
+| `2020-tulip-locationd-fix` | `tulip` | Injects `libtulip-locfix.dylib` into `locationd` (unblocks Privacy & Security + Location Services) & enables `lv_pds=1` GNSS bridge |
 
 Upstream `1xxx-lavender-*.patch` filenames are intentionally preserved so future syncs from
 `ios-lavender` stay clean and traceable.

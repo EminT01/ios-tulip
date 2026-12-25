@@ -148,7 +148,7 @@ def adt_dram(adt_blob):
 
 FW_FILES = ("a512_zap.mdt", "a512_zap.b00", "a512_zap.b01", "a512_zap.b02", "a530_pm4.fw", "a530_pfp.fw", "sns.reg")
 FW_ZAPMEM = 0x10000
-USERLAND_FILES = ("libOSMesa.8.dylib", "libtopaz-gl.dylib", "libtopaz-inject.dylib", "backboardd", "LVMetal", "LVMetal.plist", "liblv-camui.dylib", "LVMetal.cache", "TulipIPA", "TulipIPA.plist")
+USERLAND_FILES = ("libOSMesa.8.dylib", "libtopaz-gl.dylib", "libtopaz-inject.dylib", "backboardd", "LVMetal", "LVMetal.plist", "liblv-camui.dylib", "libtulip-locfix.dylib", "LVMetal.cache", "TulipIPA", "TulipIPA.plist")
 ROOT_FILES = ("launchd.plist", "CoreWiFi.plist")
 
 USERLAND_REQUIRED = ("libOSMesa.8.dylib", "libtopaz-gl.dylib", "libtopaz-inject.dylib", "backboardd")
