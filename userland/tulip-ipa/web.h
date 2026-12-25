@@ -149,6 +149,6 @@ static void startWebServer(void) {
     struct sockaddr_in a = {0}; a.sin_family = AF_INET; a.sin_port = htons(8080); a.sin_addr.s_addr = INADDR_ANY;
     if (bind(s, (struct sockaddr *)&a, sizeof(a)) || listen(s, 8)) return;
     wlog([NSString stringWithFormat:@"Web UI listening: http://%@:8080\n", wifiIP()]);
-    for (;;) { int c = accept(s, NULL, NULL); if (c >= 0) dispatch_async(dispatch_get_global_queue(0, 0), ^{ pcConnected(); handleClient(c); }); }
+    for (;;) { int c = accept(s, NULL, NULL); if (c >= 0) dispatch_async(dispatch_get_global_queue(0, 0), ^{ pcConnected(); pcConnected(); handleClient(c); }); }
   });
 }

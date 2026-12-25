@@ -68,6 +68,8 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
 }
 #import "ui.h"
 #import "mgr.h"
+#import "ui.h"
+#import "mgr.h"
 #import "web.h"
 @interface VC : UIViewController <UIDocumentPickerDelegate>
 @property (nonatomic, strong) UITextView *tv;
