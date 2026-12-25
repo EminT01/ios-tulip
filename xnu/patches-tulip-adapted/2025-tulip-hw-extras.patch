@@ -10,7 +10,7 @@ diff --git a/iokit/Kernel/arm/SweetBattery.cpp b/iokit/Kernel/arm/SweetBattery.c
  extern "C" int lv_pmic_byte(int write, unsigned addr, uint8_t *val);
 +extern "C" void tulip_led_charge_hook(int charging, int full);
  
- class SweetBattery : public IOPMPowerSource {
+ /* lavender (mk_thermalhid.py): the battery thermistor for SweetHIDTemp's "PMU tdev" sensors */
 @@ -122,3 +122,4 @@
  	setExternalConnected(external);
  	setExternalChargeCapable(capable);
