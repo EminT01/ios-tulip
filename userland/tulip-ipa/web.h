@@ -38,9 +38,10 @@ static NSData *apiStatus(void) {
   host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vm, &c);
   long freeMB = (long)((vm.free_count + vm.inactive_count) * vm_page_size / 1048576);
   char ba[1024] = ""; size_t bl = sizeof(ba); sysctlbyname("kern.bootargs", ba, &bl, NULL, 0);
+  char cs[512] = ""; size_t csl = sizeof(cs); sysctlbyname("kern.tulip.cell_state", cs, &csl, NULL, 0);
   int ss = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in sa = {0}; sa.sin_family = AF_INET; sa.sin_port = htons(8099); inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr);
   BOOL sapOK = (ss >= 0 && connect(ss, (struct sockaddr *)&sa, sizeof(sa)) == 0); if (ss >= 0) close(ss);
-  NSDictionary *d = @{@"ip": wifiIP(), @"bat": @((int)(dev.batteryLevel * 100)), @"freeMB": @(freeMB), @"sapd": @(sapOK), @"bootargs": @(ba)};
+  NSDictionary *d = @{@"ip": wifiIP(), @"bat": @((int)(dev.batteryLevel * 100)), @"freeMB": @(freeMB), @"sapd": @(sapOK), @"cell": @(cs), @"bootargs": @(ba)};
   return [NSJSONSerialization dataWithJSONObject:d options:0 error:nil];
 }
 static NSData *apiApps(void) {
@@ -53,8 +54,13 @@ static NSData *apiApps(void) {
   }
   return [NSJSONSerialization dataWithJSONObject:arr options:0 error:nil];
 }
+static NSString *cellSnapshot(void) {
+  char cs[512] = ""; size_t csl = sizeof(cs); sysctlbyname("kern.tulip.cell_state", cs, &csl, NULL, 0);
+  char cl[4096] = ""; size_t cll = sizeof(cl); sysctlbyname("kern.tulip.cell_log", cl, &cll, NULL, 0);
+  return [NSString stringWithFormat:@"=== 4G / LTE Cellular (M1) ===\n%s\n%s\n", cs[0] ? cs : "(kern.tulip.cell_state not present)", cl];
+}
 static NSData *apiLogs(void) {
-  NSMutableString *out = [NSMutableString string];
+  NSMutableString *out = [NSMutableString stringWithString:cellSnapshot()];
   @synchronized(gWebLog) { [out appendString:@"=== TulipIPA Log ===\n"]; [out appendString:gWebLog]; }
   NSFileManager *fm = NSFileManager.defaultManager;
   NSString *cd = @"/private/var/mobile/Library/Logs/CrashReporter";
@@ -81,7 +87,7 @@ static const char *kWebHTML =
 "<div class=c><b>Live Wi-Fi Logs</b> <button onclick=loadLogs()>Refresh</button><pre id=lg></pre></div>"
 "<script>const $=i=>document.getElementById(i);"
 "async function loadSt(){const s=await(await fetch('/api/status')).json();"
-"$('st').innerHTML=`IP: <b>${s.ip}:8080</b> | Bat: <b>${s.bat}%</b> | Free RAM: <b>${s.freeMB} MB</b> | sapd: <b>${s.sapd?'OK':'DOWN'}</b>`;}"
+"$('st').innerHTML=`IP: <b>${s.ip}:8080</b> | Bat: <b>${s.bat}%</b> | Free RAM: <b>${s.freeMB} MB</b> | sapd: <b>${s.sapd?'OK':'DOWN'}</b>`+(s.cell?`<br><span style='color:#58a6ff;font-family:monospace;font-size:12px'>4G: ${s.cell}</span>`:'');}"
 "async function loadApps(){const a=await(await fetch('/api/apps')).json();"
 "$('apps').innerHTML=a.map(x=>`<div style='margin:6px 0'><b>${x.name}</b> (${x.bid})"
 "<button onclick=\"fetch('/api/launch?v='+encodeURIComponent('${x.bid}'))\">Open</button>"
@@ -143,6 +149,6 @@ static void startWebServer(void) {
     struct sockaddr_in a = {0}; a.sin_family = AF_INET; a.sin_port = htons(8080); a.sin_addr.s_addr = INADDR_ANY;
     if (bind(s, (struct sockaddr *)&a, sizeof(a)) || listen(s, 8)) return;
     wlog([NSString stringWithFormat:@"Web UI listening: http://%@:8080\n", wifiIP()]);
-    for (;;) { int c = accept(s, NULL, NULL); if (c >= 0) dispatch_async(dispatch_get_global_queue(0, 0), ^{ handleClient(c); }); }
+    for (;;) { int c = accept(s, NULL, NULL); if (c >= 0) dispatch_async(dispatch_get_global_queue(0, 0), ^{ pcConnected(); handleClient(c); }); }
   });
 }

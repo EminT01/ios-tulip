@@ -66,6 +66,8 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
     [log appendFormat:@"Register: %@ %@\n", ok ? @"OK" : @"FAIL", err ? err.localizedDescription : @""];
     return ok ? bid : nil;
 }
+#import "ui.h"
+#import "mgr.h"
 #import "web.h"
 @interface VC : UIViewController <UIDocumentPickerDelegate>
 @property (nonatomic, strong) UITextView *tv;
@@ -74,24 +76,14 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
 @implementation VC
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
-    UIButton *b1 = [UIButton buttonWithType:UIButtonTypeSystem];
-    [b1 setTitle:@"Select .ipa File" forState:UIControlStateNormal];
-    b1.titleLabel.font = [UIFont boldSystemFontOfSize:18];
-    b1.backgroundColor = UIColor.systemBlueColor; [b1 setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    b1.layer.cornerRadius = 10; b1.frame = CGRectMake(20, 70, self.view.bounds.size.width - 40, 50);
-    [b1 addTarget:self action:@selector(pick) forControlEvents:UIControlEventTouchUpInside];
-    UIButton *b2 = [UIButton buttonWithType:UIButtonTypeSystem];
-    [b2 setTitle:@"Launch Last Installed" forState:UIControlStateNormal];
-    b2.frame = CGRectMake(20, 130, self.view.bounds.size.width - 40, 40);
-    [b2 addTarget:self action:@selector(launch) forControlEvents:UIControlEventTouchUpInside];
-    self.tv = [[UITextView alloc] initWithFrame:CGRectMake(16, 180, self.view.bounds.size.width - 32, self.view.bounds.size.height - 200)];
-    self.tv.editable = NO; self.tv.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
-    self.tv.text = [NSString stringWithFormat:@"TulipIPA v2\nWeb UI: http://%@:8080\n\n", wifiIP()];
-    gOnLog = ^(NSString *m){ self.tv.text = [self.tv.text stringByAppendingString:m]; };
+    NSString *url=[NSString stringWithFormat:@"http://%@:8080",wifiIP()];
+    self.tv=setupTulipUI(self,url,@selector(pick),@selector(appMgr),@selector(showCell),@selector(copyURL));
+    self.tv.text=[NSString stringWithFormat:@"Web UI: %@\n\n%@",url,cellSnapshot()];
+    gOnLog=^(NSString *m){self.tv.text=[self.tv.text stringByAppendingString:m];};
     startWebServer();
-    [self.view addSubview:b1]; [self.view addSubview:b2]; [self.view addSubview:self.tv];
 }
+- (void)copyURL{UIPasteboard.generalPasteboard.string=[NSString stringWithFormat:@"http://%@:8080",wifiIP()];}
+- (void)appMgr{showAppMgr(self,^(NSString *m){self.tv.text=[self.tv.text stringByAppendingString:m];});}
 - (void)pick {
     NSMutableArray<NSURL *> *found = [NSMutableArray array]; NSFileManager *fm = NSFileManager.defaultManager;
     NSMutableArray *dirs = [NSMutableArray arrayWithArray:@[@"/private/var/mobile/Downloads", @"/private/var/mobile/Documents", @"/private/var/mobile/Media/Downloads", @"/private/var/tmp"]];
@@ -137,6 +129,9 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
         });
     });
 }
+- (void)showCell {
+    self.tv.text = [NSString stringWithFormat:@"TulipIPA v2\nWeb UI: http://%@:8080\n\n%@", wifiIP(), cellSnapshot()];
+}
 - (void)launch {
     if (!self.lastBid) return;
     id ws = ((id(*)(id,SEL))objc_msgSend)(NSClassFromString(@"LSApplicationWorkspace"), NSSelectorFromString(@"defaultWorkspace"));
@@ -149,7 +144,7 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
 @implementation AppD
 - (BOOL)application:(UIApplication *)a didFinishLaunchingWithOptions:(NSDictionary *)o {
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    self.window.rootViewController = [VC new]; [self.window makeKeyAndVisible]; return YES;
+    self.window.overrideUserInterfaceStyle=2; self.window.rootViewController=[VC new]; [self.window makeKeyAndVisible]; return YES;
 }
 @end
 static BOOL regApp(NSString *path, NSString *ty) {
