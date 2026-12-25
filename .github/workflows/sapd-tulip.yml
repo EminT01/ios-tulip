@@ -24,7 +24,7 @@ jobs:
           (cd ipatool && go run ./cmd/sap-assets)
           curl -fL --retry 3 https://github.com/unicorn-engine/unicorn/archive/refs/tags/2.1.4.tar.gz -o u.tgz
           tar -xzf u.tgz && patch -d unicorn-2.1.4 -p1 < ipatool/tools/patches/unicorn-ios.patch
-          for c in clang clang++; do printf '#!/bin/sh\nexec "%s" -target arm64-apple-ios16.5 -isysroot "%s" -Qunused-arguments "$@"\n' "$(xcrun --sdk iphoneos -f $c)" "$SDK" > "$W/$c"; chmod +x "$W/$c"; done
+          for c in clang clang++; do B=$(xcrun --sdk iphoneos -f $c); printf '#!/bin/sh\nn=$#; s=0\nwhile [ $n -gt 0 ]; do a=$1; shift; n=$((n-1)); [ $s = 1 ] && { s=0; continue; }; case "$a" in -m64|-mcx16) continue;; -arch) s=1; continue;; esac; set -- "$@" "$a"; done\nexec "%s" -target arm64-apple-ios16.5 -isysroot "%s" -Qunused-arguments "$@"\n' "$B" "$SDK" > "$W/$c"; chmod +x "$W/$c"; done
           cmake -S unicorn-2.1.4 -B ub -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR=arm64 -DCMAKE_C_COMPILER="$W/clang" -DCMAKE_CXX_COMPILER="$W/clang++" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DUNICORN_ARCH=x86 -DUNICORN_BUILD_TESTS=OFF -DUNICORN_INSTALL=OFF
           cmake --build ub --parallel
           (cd ipatool && CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC="$W/clang" CGO_LDFLAGS="-Wl,-force_load,$W/ub/libunicorn.a -Wl,-export_dynamic -framework CoreFoundation -framework IOKit" go build -trimpath -ldflags='-s -w' -o "$OUT/sapd-ios" ./cmd/sapd)
