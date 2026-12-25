@@ -52,7 +52,7 @@ echo -n "$C" | wc -c   # must be <= 588
 
 python3 tools/mkpayload_tulip.py "$K" tools/tulip-mixed-gpu-cam-bt.adt /tmp/tulip.payload \
   --fw /mnt/c/vendor-fw --cmdline "$C"
-TULIP_KA=0x48000000 python3 shim-tulip/build.py "$HOME/boot.img" shim-tulip/tools /tmp/tulip.payload
+python3 shim-tulip/build.py "$HOME/boot.img" shim-tulip/tools /tmp/tulip.payload
 cp -v shim-tulip/out/tulip-boot-16k.img /mnt/c/Users/<USER>/tulip.img
 ls -lh /mnt/c/Users/<USER>/tulip.img
 ```
