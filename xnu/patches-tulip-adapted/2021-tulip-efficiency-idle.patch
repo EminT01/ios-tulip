@@ -66,9 +66,9 @@ diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMet
  	}
 +	static uint32_t sv_it;
 +	if (!touch && cd_idle_l && sv_min <= sv_step[0] && want <= sv_step[0]) {
-+		if (sv_cur == cd_idle_l && sv_top < 35) want = cd_idle_l;
-+		else if (sv_top < 15 && ++sv_it >= cd_hold) { want = cd_idle_l; sv_it = cd_hold; }
-+		else if (sv_top >= 15) sv_it = 0;
++		if (sv_cur == cd_idle_l && sv_top < 45) want = cd_idle_l;
++		else if (sv_top < 25 && ++sv_it >= cd_hold) { want = cd_idle_l; sv_it = cd_hold; }
++		else if (sv_top >= 25) sv_it = 0;
 +	} else sv_it = 0;
  	if (cd_off_cap != 0 && lv_gpu_scr_off != 0) {
  		want = cd_off_l;
@@ -84,17 +84,18 @@ diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMet
  		}
 +		static uint32_t cd_it;
 +		if (!touch && cd_idle_l && cd_min <= cd_step[0] && want <= cd_step[0] && !lv_cam_streaming()) {
-+			if (cd_cur == cd_idle_l && top < 35) want = cd_idle_l;
-+			else if (top < 15 && ++cd_it >= cd_hold) { want = cd_idle_l; cd_it = cd_hold; }
-+			else if (top >= 15) cd_it = 0;
++			if (cd_cur == cd_idle_l && top < 45) want = cd_idle_l;
++			else if (top < 25 && ++cd_it >= cd_hold) { want = cd_idle_l; cd_it = cd_hold; }
++			else if (top >= 25) cd_it = 0;
 +		} else cd_it = 0;
  		if (cd_off_cap != 0 && lv_gpu_scr_off != 0) {
 @@ -1214,2 +1214,3 @@
  	(void)PE_parse_boot_argn("lv_off_l", &cd_off_l, sizeof(cd_off_l));
 +	(void)PE_parse_boot_argn("lv_idle_l", &cd_idle_l, sizeof(cd_idle_l));
  	(void)PE_parse_boot_argn("lv_gradual", &cd_gradual, sizeof(cd_gradual));
-@@ -1278,3 +1278,3 @@
+@@ -1278,3 +1278,4 @@
  		lines++;
++		if ((lines % 10) == 1) lv_stop_agg_poll();
 -		IOSleep(period_ms);
 +		IOSleep((lv_gpu_scr_off && quiet) ? 10000u : period_ms);
  	}
