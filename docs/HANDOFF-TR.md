@@ -15,7 +15,7 @@ Xiaomi Redmi Note 6 Pro (`tulip`, Qualcomm SDM636, Adreno 509, 3 GB RAM) üzerin
 - **Açık İşler:**
   - Portre modu renderer'ı için Adreno 509 uyumlu `LVMetal.cache` gerekiyor (günlük imajlarda 24 bayt boş `LVMC0003` cache kullanılır).
   - Donanımsal S3 derin uyku yok (mevcut ~81.8 mA ort. / 73 mA min tabanı 8 çekirdek 300 MHz + uV + PLL kapalı ile elde edildi).
-  - USB `lockdownd` (port 62078), App Store (`inject_store` bekliyor) ve hücresel sesli aramalar `fairplayd.H2` DRM / Apple baseband aktivasyon biletlerine takılıyor.
+  - USB `lockdownd` (port 62078), App Store GET kurulumu (katalog/arama canlı) ve hücresel sesli aramalar `fairplayd.H2` DRM / Apple baseband aktivasyon biletlerine takılıyor.
 
 ---
 
@@ -80,3 +80,4 @@ Xiaomi Redmi Note 6 Pro (`tulip`, Qualcomm SDM636, Adreno 509, 3 GB RAM) üzerin
 - **GPS, Gizlilik ve Tarih/Saat (`2020`, `libtulip-locfix.dylib`):** `-[CLMescalSigner initInSilo:]` + `CLSilo` bypass ve `lv_pds=1` ile Konum Servisleri menüsü, GPS ve Tarih/Saat ayarları donmadan aktif çalışıyor.
 - **Verimlilik & Derin Bekleme (`2017` + `2021`):** `595/600 MHz` PLL-kapalı boşta adım (`l=31`, `652/616 mV`), tam Silver/Gold uV, yalnızca ekran kapalıyken `SIGSTOP`/`SIGCONT` (`coreduetd`, `biomed`, `dasd`, `duetexpertd`) + 10 güvenli daemon ve `sweetlog=0` uyumlu `metrics_thread` yoklaması. Doğrulandı: ekran kapalı CPU `all 7–14` (18× düşüş), `30–31 °C`, **`76 mA`** (`sweetlog=1`) / günlük **`~65–70 mA`**.
 - **Canlı Apple Hava Durumu & Cihaz İçi SAP (`2022`, `sapd-ios`):** `sapd-ios` (Go + `ipatool v2.7.0` + Unicorn 2.1.4 + CoreFP) `macos-15-intel`'de cross-build edilip Wi-Fi `backboardd` puller ile `/var/mobile/sapd/`'ye kuruldu (`127.0.0.1:8099/sign`, `200 OK` 501 B imza), `libtulip-mescal.dylib` (`mkpayload_tulip.py`) enjekte edildi. Canlı Hava Durumu cihazda doğrulandı.
+- **Canlı App Store Kataloğu (`tulip-store.yml`):** `inject_store.c` (TR `143480-2,29`, `arm64` `nop`/`ret` + iOS 16 encoder yaması) `libtulip-mescal.dylib` içine eklendi. Today/Games/Apps/Arcade/Search Apple `amp-api` üzerinden cihazda canlı açılıyor.

@@ -15,7 +15,7 @@ Native **iOS 16.7.16 (`20H392`, iPhone X `D22AP`)** running directly on Xiaomi R
 - **Open Items:**
   - Portrait mode renderer needs an Adreno 509 `LVMetal.cache` (daily builds keep a 24-byte empty `LVMC0003` cache).
   - No hardware S3 suspend (current ~81.8 mA avg / 73 mA min floor is achieved with 8-core 300 MHz + uV + PLLs off).
-  - USB `lockdownd` (port 62078), App Store (`inject_store` pending), and cellular voice calls are blocked by `fairplayd.H2` DRM / Apple baseband activation tickets.
+  - USB `lockdownd` (port 62078), App Store GET installs (catalog/search live), and cellular voice calls are blocked by `fairplayd.H2` DRM / Apple baseband activation tickets.
 
 ---
 
@@ -80,3 +80,4 @@ Native **iOS 16.7.16 (`20H392`, iPhone X `D22AP`)** running directly on Xiaomi R
 - **GPS / Privacy / Date & Time (`2020`, `libtulip-locfix.dylib`):** Bypassed `-[CLMescalSigner initInSilo:]` + `CLSilo` cohorts with `lv_pds=1`; Location Services & Date/Time menus open cleanly, GPS active.
 - **Efficiency & Deep Idle (`2017` + `2021`):** Added `595/600 MHz` PLL-off idle step (`l=31`, `652/616 mV`), full Silver/Gold uV, screen-off-only `SIGSTOP`/`SIGCONT` (`coreduetd`, `biomed`, `dasd`, `duetexpertd`) + 10 always-stopped daemons, `sweetlog=0` safe polling. Verified: screen-off CPU `all 7–14` (18× drop), `30–31 °C`, **`76 mA`** (`sweetlog=1`) / **`~65–70 mA`** daily.
 - **Live Apple Weather & On-Device SAP (`2022`, `sapd-ios`):** Cross-built `sapd-ios` (Go + `ipatool v2.7.0` + Unicorn 2.1.4 + CoreFP) on `macos-15-intel`, installed to `/var/mobile/sapd/` via Wi-Fi `backboardd` puller (`127.0.0.1:8099/sign`, `200 OK` 501 B sig), injected `libtulip-mescal.dylib` (`mkpayload_tulip.py` updated). Live Weather verified on device.
+- **Live App Store Catalog (`tulip-store.yml`):** Bundled `inject_store.c` (TR `143480-2,29`, `arm64` `nop`/`ret` + iOS 16 encoder guard) into `libtulip-mescal.dylib`. Today/Games/Apps/Arcade/Search load live from Apple `amp-api` on device.

@@ -45,8 +45,8 @@ _Last updated: 2026-12-25_
 | ✅ | Power & standby | 300 MHz + 600 MHz PLL-off + uV (`2018`/`2019`/`2021`), idle `SIGSTOP` (`2012`/`2017`) → **~65–70 mA** daily (`76 mA` w/ log) & **~297 mA** active; Power Off/Restart (`1609`) |
 | 🧪 | Portrait mode | Dual rear + depth verified (`lv_cam_tele=1`); renderer needs A509 `LVMetal.cache` |
 | ✅ | GPS / Location, Privacy & Date/Time | `libtulip-locfix.dylib` (`2020`) + `lv_pds=1` — Location Services & Date/Time work |
-| ✅ | Apple Weather & on-device SAP | Live forecasts via `sapd-ios` (Unicorn+CoreFP) + `libtulip-mescal.dylib` (`2022`) |
-| ❌ | Cellular calls, App Store, USB `lockdownd` | Baseband activation / `fairplayd.H2` (App Store needs `inject_store`) |
+| ✅ | Apple Weather & App Store (on-device SAP) | Live Weather & App Store catalog/search via `sapd-ios` (Unicorn+CoreFP) + `libtulip-mescal.dylib` (`inject_mescal` + `inject_store`, TR `143480-2,29`) |
+| ❌ | Cellular calls, App Store GET, USB `lockdownd` | Baseband activation / `fairplayd.H2` (use `TulipIPA` for `.ipa` installs) |
 
 ✅ works · 🧪 in testing · 🟡 partial · ❌ not working
 
