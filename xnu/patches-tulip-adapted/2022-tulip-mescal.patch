@@ -35,7 +35,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +			extern int tulip_mescal_ready(void);
 +			uint32_t msz = 0;
 +			if (tulip_mescal_ready() || lavender_fw("libtulip-mescal.dylib", &msz) != NULL) {
-+				strlcat(exec_inject_conf, "; /usr/lib/libtulip-mescal.dylib weatherd com.apple.weatherkit.authservice Weather WeatherWidget AppStore appstored itunesstored", sizeof(exec_inject_conf));
++				strlcat(exec_inject_conf, "; /usr/lib/libtulip-mescal.dylib weatherd com.apple.weatherkit.authservice Weather WeatherWidget AppStore appstored itunesstored amsaccountsd jetpackassetd storekitd", sizeof(exec_inject_conf));
 +			}
 +		}
  		exec_inject_loaded = 1;

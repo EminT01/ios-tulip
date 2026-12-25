@@ -1,0 +1,17 @@
+name: Build tulip-mescal+store
+on: [workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          CC="$(xcrun --sdk iphoneos -f clang) -target arm64-apple-ios16.0 -isysroot $SDK -O2"
+          D=userland/tulip-mescal
+          $CC -fobjc-arc -c $D/inject_mescal.m -o m.o
+          $CC -fblocks -I$D -c $D/inject_store.c -o s.o
+          $CC -dynamiclib -install_name /usr/lib/libtulip-mescal.dylib -framework Foundation -framework CoreFoundation -lobjc -lc++abi m.o s.o -o libtulip-mescal.dylib
+          codesign -f -s - libtulip-mescal.dylib
+      - uses: actions/upload-artifact@v4
+        with: { name: tulip-mescal-store, path: libtulip-mescal.dylib }
