@@ -1,61 +1,92 @@
 #import <UIKit/UIKit.h>
-#import <sys/sysctl.h>
-#define RGB(r,g,b) [UIColor colorWithRed:(r)/255.0 green:(g)/255.0 blue:(b)/255.0 alpha:1]
-static BOOL sGet(const char *k,int *o){size_t l=sizeof(*o);return sysctlbyname(k,o,&l,NULL,0)==0;}
-static BOOL sSet(const char *k,int v){return sysctlbyname(k,NULL,NULL,&v,sizeof(v))==0;}
-static const uint32_t kIR[4][12]={
- {0x20DF10EF,0x20DF906F,0x20DFD02F,0x20DF40BF,0x20DFC03F,0x20DF00FF,0x20DF807F,0x20DF02FD,0x20DF827D,0x20DFE01F,0x20DF609F,0x20DF22DD},
- {0xE0E040BF,0xE0E0F00F,0xE0E0807F,0xE0E0E01F,0xE0E0D02F,0xE0E048B7,0xE0E008F7,0xE0E006F9,0xE0E08679,0xE0E0A659,0xE0E046B9,0xE0E016E9},
- {0x04FB40BF,0x04FBC03F,0x04FB30CF,0x04FB50AF,0x04FBD02F,0x04FB10EF,0x04FB906F,0x04FB08F7,0x04FB8877,0x04FB48B7,0x04FBC837,0x04FB28D7},
- {0x00FF02FD,0x00FF22DD,0x00FF629D,0x00FFA857,0x00FFE01F,0x00FF906F,0x00FF6897,0x00FF18E7,0x00FF4AB5,0x00FF10EF,0x00FF5AA5,0x00FF38C7}
-};
-@interface VC : UIViewController
-@property UISegmentedControl *brS;
-@property UILabel *stL,*pinL,*ledL,*fpL;
-@property UISlider *ledSl;
-@end
-@implementation VC
-- (UIButton*)btn:(NSString*)t bg:(UIColor*)c tag:(NSInteger)tg act:(SEL)a {
-    UIButton *b=[UIButton buttonWithType:1]; [b setTitle:t forState:0]; b.tag=tg;
-    b.backgroundColor=c; [b setTitleColor:UIColor.whiteColor forState:0];
-    b.titleLabel.font=[UIFont boldSystemFontOfSize:13]; b.layer.cornerRadius=11;
-    [b.heightAnchor constraintEqualToConstant:44].active=YES; [b addTarget:self action:a forControlEvents:64]; return b;
+#include <sys/sysctl.h>
+#include <string.h>
+static int sget(const char *k){int v=-1;size_t l=sizeof(v);return sysctlbyname(k,&v,&l,NULL,0)==0?v:-1;}
+static void sset(const char *k,int v){sysctlbyname(k,NULL,NULL,&v,sizeof(v));}
+static void sstr(const char *k,const char *s){sysctlbyname(k,NULL,NULL,(void*)s,strlen(s));}
+static const uint32_t kTV[4][8]={
+ {0x20DF10EF,0x20DF906F,0x20DF40BF,0x20DFC03F,0x20DF00FF,0x20DF807F,0x20DFD02F,0x20DF22DD},
+ {0xE0E040BF,0xE0E0F00F,0xE0E0E01F,0xE0E0D02F,0xE0E048B7,0xE0E008F7,0xE0E0807F,0xE0E016E9},
+ {0x00FF10EF,0x00FF08F7,0x00FF20DF,0x00FFA05F,0x00FF609F,0x00FFE01F,0x00FF50AF,0x00FF906F},
+ {0x00FF00FF,0x00FF807F,0x00FF40BF,0x00FFC03F,0x00FF20DF,0x00FFA05F,0x00FF609F,0x00FFE01F}};
+static void sendMHI(int is88,int pwr,int mode,int temp){
+ uint8_t b[19]; memset(b,0,sizeof(b)); int n=is88?11:19;
+ b[0]=0xAD; b[1]=0x51; b[2]=0x3C;
+ if(is88){b[3]=0xD9;b[4]=0x26;b[9]=(uint8_t)((mode&7)|((pwr&1)<<3)|(((31-temp)&15)<<4));}
+ else{b[3]=0xE5;b[4]=0x1A;b[5]=(uint8_t)((mode&7)|((pwr&1)<<3));b[7]=(uint8_t)((temp-17)&15);}
+ for(int i=5;i<n-1;i+=2) b[i+1]=(uint8_t)~b[i];
+ char hx[44]; for(int i=0;i<n;i++) sprintf(hx+i*2,"%02X",b[i]);
+ sset("kern.tulip.ir_gpio",24); sstr("kern.tulip.ir_mhi",hx);
 }
-- (UIStackView*)row:(NSArray*)v { UIStackView *r=[[UIStackView alloc] initWithArrangedSubviews:v]; r.distribution=1; r.spacing=8; return r; }
-- (void)viewDidLoad {
-    [super viewDidLoad]; self.view.backgroundColor=RGB(10,10,14);
-    UIStackView *st=[UIStackView new]; st.axis=1; st.spacing=10; st.translatesAutoresizingMaskIntoConstraints=NO; [self.view addSubview:st];
-    UILayoutGuide *g=self.view.safeAreaLayoutGuide;
-    [NSLayoutConstraint activateConstraints:@[[st.topAnchor constraintEqualToAnchor:g.topAnchor constant:8],[st.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:14],[st.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-14]]];
-    self.stL=[UILabel new]; self.stL.text=@"TulipIR  •  LED & FP Panel"; self.stL.textColor=RGB(100,210,255);
-    self.stL.font=[UIFont monospacedSystemFontOfSize:16 weight:UIFontWeightBold]; [st addArrangedSubview:self.stL];
-    self.brS=[[UISegmentedControl alloc] initWithItems:@[@"LG",@"Samsung",@"Vestel",@"Mi/Genel"]]; self.brS.selectedSegmentIndex=0; [st addArrangedSubview:self.brS];
-    UIColor *d=RGB(28,30,38),*rd=RGB(220,45,45),*bl=RGB(10,132,255);
-    NSArray *nm=@[@"POWER",@"MUTE",@"KAYNAK",@"VOL +",@"VOL -",@"CH +",@"CH -",@"▲",@"▼",@"◀",@"▶",@"OK"];
-    for (int i=0;i<12;i+=3) [st addArrangedSubview:[self row:@[[self btn:nm[i] bg:i==0?rd:d tag:i act:@selector(tx:)],[self btn:nm[i+1] bg:d tag:i+1 act:@selector(tx:)],[self btn:nm[i+2] bg:i==9?bl:d tag:i+2 act:@selector(tx:)]]]];
-    self.pinL=[UILabel new]; self.pinL.textColor=RGB(255,214,10); self.pinL.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightSemibold];
-    [st addArrangedSubview:[self row:@[[self btn:@"GPIO -" bg:d tag:-1 act:@selector(pin:)],[self btn:@"GPIO +" bg:d tag:1 act:@selector(pin:)],[self btn:@"Tile" bg:d tag:1000 act:@selector(pin:)]]]];
-    [st addArrangedSubview:self.pinL];
-    self.ledL=[UILabel new]; self.ledL.text=@"On Beyaz LED: 0"; self.ledL.textColor=UIColor.whiteColor; self.ledL.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightBold];
-    self.ledSl=[UISlider new]; self.ledSl.maximumValue=255; [self.ledSl addTarget:self action:@selector(led) forControlEvents:4096];
-    self.fpL=[UILabel new]; self.fpL.textColor=RGB(48,209,88); self.fpL.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightBold];
-    for (id v in @[self.ledL,self.ledSl,[self row:@[[self btn:@"LED Kapat" bg:d tag:0 act:@selector(ledB:)],[self btn:@"LED Tam" bg:bl tag:255 act:@selector(ledB:)]]],self.fpL]) [st addArrangedSubview:v];
-    [self updPin]; [NSTimer scheduledTimerWithTimeInterval:0.25 target:self selector:@selector(tick) userInfo:nil repeats:YES];
+@interface IRVC:UIViewController
+@property(nonatomic,strong)UILabel *st,*tpL,*ledL,*fpL;
+@property(nonatomic,strong)UISegmentedControl *mhiS,*tvS;
+@property(nonatomic,strong)UISlider *ledS;
+@property(nonatomic)int temp;
+@end
+@implementation IRVC
+-(UIButton*)mkB:(NSString*)t f:(CGRect)f c:(UIColor*)c tg:(NSInteger)tg a:(SEL)a{
+ UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem]; b.frame=f; b.tag=tg;
+ [b setTitle:t forState:0]; [b setTitleColor:UIColor.whiteColor forState:0];
+ b.titleLabel.font=[UIFont boldSystemFontOfSize:13]; b.backgroundColor=c; b.layer.cornerRadius=10;
+ [b addTarget:self action:a forControlEvents:UIControlEventTouchUpInside]; return b;
 }
-- (void)updPin { int p=53; sGet("kern.tulip.ir_gpio",&p); self.pinL.text=[NSString stringWithFormat:@"IR Pin: %s GPIO %d (val=%d)",p>=2000?"SOUTH":(p>=1000?"CENTER":"NORTH"),p%1000,p]; }
-- (void)pin:(UIButton*)b { int p=53; sGet("kern.tulip.ir_gpio",&p); p=(p+(int)b.tag+3000)%3000; sSet("kern.tulip.ir_gpio",p); [self updPin]; }
-- (void)tx:(UIButton*)b { uint32_t c=kIR[self.brS.selectedSegmentIndex][b.tag]; sSet("kern.tulip.ir_tx",(int)c); self.stL.text=[NSString stringWithFormat:@"IR Gonderildi: 0x%08X",c]; }
-- (void)led { int v=(int)self.ledSl.value; sSet("kern.tulip.led",v); self.ledL.text=[NSString stringWithFormat:@"On Beyaz LED: %d / 255",v]; }
-- (void)ledB:(UIButton*)b { self.ledSl.value=(float)b.tag; [self led]; }
-- (void)tick { int f=-1; sGet("kern.tulip.fp_irq",&f); self.fpL.text=[NSString stringWithFormat:@"Parmak Izi GPIO 72: %s (%d)",f==1?"DOKUNULDU":(f==0?"BOS":"2025 kernel bekleniyor"),f]; }
+-(void)viewDidLoad{
+ [super viewDidLoad]; self.temp=24; self.view.backgroundColor=[UIColor colorWithWhite:0.06 alpha:1];
+ CGFloat W=self.view.bounds.size.width, y=48;
+ UIScrollView *sv=[[UIScrollView alloc]initWithFrame:self.view.bounds]; [self.view addSubview:sv];
+ UILabel *h=[[UILabel alloc]initWithFrame:CGRectMake(16,y,W-32,26)];
+ h.text=@"TulipIR v2 (GPIO 24)"; h.textColor=UIColor.whiteColor; h.font=[UIFont boldSystemFontOfSize:20];
+ [sv addSubview:h]; y+=28;
+ self.st=[[UILabel alloc]initWithFrame:CGRectMake(16,y,W-32,18)];
+ self.st.text=@"MHI Klima + TV + Oto LED"; self.st.textColor=[UIColor colorWithRed:0.3 green:0.95 blue:0.5 alpha:1];
+ self.st.font=[UIFont systemFontOfSize:12]; [sv addSubview:self.st]; y+=26;
+ self.mhiS=[[UISegmentedControl alloc]initWithItems:@[@"MHI-152 (ZMS)",@"MHI-88 (ZJS)"]];
+ self.mhiS.frame=CGRectMake(16,y,W-32,32); self.mhiS.selectedSegmentIndex=0; [sv addSubview:self.mhiS]; y+=40;
+ [sv addSubview:[self mkB:@"-" f:CGRectMake(16,y,70,40) c:[UIColor colorWithWhite:0.2 alpha:1] tg:-1 a:@selector(mhiT:)]];
+ self.tpL=[[UILabel alloc]initWithFrame:CGRectMake(94,y,W-188,40)]; self.tpL.text=@"24 C";
+ self.tpL.textColor=UIColor.whiteColor; self.tpL.textAlignment=NSTextAlignmentCenter;
+ self.tpL.font=[UIFont boldSystemFontOfSize:22]; [sv addSubview:self.tpL];
+ [sv addSubview:[self mkB:@"+" f:CGRectMake(W-86,y,70,40) c:[UIColor colorWithWhite:0.2 alpha:1] tg:1 a:@selector(mhiT:)]]; y+=48;
+ CGFloat bw=(W-44)/4;
+ [sv addSubview:[self mkB:@"Sogut" f:CGRectMake(16,y,bw,42) c:[UIColor colorWithRed:0.1 green:0.45 blue:0.85 alpha:1] tg:1 a:@selector(mhiB:)]];
+ [sv addSubview:[self mkB:@"Isit" f:CGRectMake(20+bw,y,bw,42) c:[UIColor colorWithRed:0.85 green:0.4 blue:0.1 alpha:1] tg:4 a:@selector(mhiB:)]];
+ [sv addSubview:[self mkB:@"Oto" f:CGRectMake(24+bw*2,y,bw,42) c:[UIColor colorWithRed:0.15 green:0.6 blue:0.55 alpha:1] tg:0 a:@selector(mhiB:)]];
+ [sv addSubview:[self mkB:@"Kapa" f:CGRectMake(28+bw*3,y,bw,42) c:[UIColor colorWithRed:0.75 green:0.15 blue:0.15 alpha:1] tg:9 a:@selector(mhiB:)]]; y+=56;
+ self.tvS=[[UISegmentedControl alloc]initWithItems:@[@"LG",@"Samsung",@"Vestel",@"Mi"]];
+ self.tvS.frame=CGRectMake(16,y,W-32,32); self.tvS.selectedSegmentIndex=0; [sv addSubview:self.tvS]; y+=40;
+ NSArray *tn=@[@"GUC",@"SESSIZ",@"SES+",@"SES-",@"KNL+",@"KNL-",@"KAYNAK",@"OK"];
+ for(int i=0;i<8;i++) [sv addSubview:[self mkB:tn[i] f:CGRectMake(16+(i%4)*(bw+4),y+(i/4)*46,bw,40) c:(i==0?[UIColor colorWithRed:0.7 green:0.15 blue:0.15 alpha:1]:[UIColor colorWithWhite:0.18 alpha:1]) tg:i a:@selector(tvB:)]];
+ y+=104;
+ self.ledL=[[UILabel alloc]initWithFrame:CGRectMake(16,y,W-32,20)]; self.ledL.text=@"On Beyaz LED (Oto Sarj)";
+ self.ledL.textColor=UIColor.whiteColor; self.ledL.font=[UIFont boldSystemFontOfSize:14]; [sv addSubview:self.ledL]; y+=24;
+ self.ledS=[[UISlider alloc]initWithFrame:CGRectMake(16,y,W-32,32)]; self.ledS.maximumValue=255;
+ [self.ledS addTarget:self action:@selector(ledC:) forControlEvents:UIControlEventValueChanged]; [sv addSubview:self.ledS]; y+=38;
+ CGFloat lw=(W-40)/3;
+ [sv addSubview:[self mkB:@"Oto (Sarj)" f:CGRectMake(16,y,lw,36) c:[UIColor colorWithRed:0.15 green:0.55 blue:0.3 alpha:1] tg:-1 a:@selector(ledB:)]];
+ [sv addSubview:[self mkB:@"Kapa" f:CGRectMake(20+lw,y,lw,36) c:[UIColor colorWithWhite:0.2 alpha:1] tg:0 a:@selector(ledB:)]];
+ [sv addSubview:[self mkB:@"%100" f:CGRectMake(24+lw*2,y,lw,36) c:[UIColor colorWithRed:0.35 green:0.45 blue:0.75 alpha:1] tg:255 a:@selector(ledB:)]]; y+=50;
+ self.fpL=[[UILabel alloc]initWithFrame:CGRectMake(16,y,W-140,36)]; self.fpL.text=@"Parmak Izi: --";
+ self.fpL.textColor=UIColor.whiteColor; self.fpL.font=[UIFont systemFontOfSize:13]; [sv addSubview:self.fpL];
+ [sv addSubview:[self mkB:@"Uyandir" f:CGRectMake(W-116,y,100,36) c:[UIColor colorWithRed:0.45 green:0.25 blue:0.75 alpha:1] tg:2 a:@selector(fpR:)]]; y+=56;
+ sv.contentSize=CGSizeMake(W,y);
+ [NSTimer scheduledTimerWithTimeInterval:0.35 target:self selector:@selector(tick) userInfo:nil repeats:YES];
+}
+-(void)mhiT:(UIButton*)b{self.temp=MAX(17,MIN(31,self.temp+(int)b.tag));self.tpL.text=[NSString stringWithFormat:@"%d C",self.temp];}
+-(void)mhiB:(UIButton*)b{int p=(b.tag!=9),m=(p?(int)b.tag:1),s=(int)self.mhiS.selectedSegmentIndex;sendMHI(s,p,m,self.temp);self.st.text=[NSString stringWithFormat:@"MHI-%d %@ %dC",s?88:152,p?@"ACIK":@"KAPALI",self.temp];}
+-(void)tvB:(UIButton*)b{sset("kern.tulip.ir_gpio",24);sset("kern.tulip.ir_tx",(int)kTV[self.tvS.selectedSegmentIndex][b.tag]);self.st.text=@"TV NEC gonderildi (GPIO 24)";}
+-(void)ledC:(UISlider*)s{int v=(int)s.value;sset("kern.tulip.led",v);self.ledL.text=[NSString stringWithFormat:@"On Beyaz LED: %d/255",v];}
+-(void)ledB:(UIButton*)b{int v=(int)b.tag;sset("kern.tulip.led",v);if(v>=0)self.ledS.value=v;self.ledL.text=v<0?@"On Beyaz LED: Oto (Sarj)":[NSString stringWithFormat:@"On Beyaz LED: %d/255",v];}
+-(void)fpR:(UIButton*)b{sset("kern.tulip.fp_mode",2);self.st.text=@"FP GPIO 20 reset atildi";}
+-(void)tick{int v=sget("kern.tulip.fp_irq");self.fpL.text=[NSString stringWithFormat:@"Parmak Izi IRQ72: %d",v];}
 @end
-@interface AppD:UIResponder<UIApplicationDelegate>
-@property (nonatomic,strong) UIWindow *window;
+@interface AD:UIResponder<UIApplicationDelegate>
+@property(nonatomic,strong)UIWindow *window;
 @end
-@implementation AppD
+@implementation AD
 -(BOOL)application:(UIApplication*)a didFinishLaunchingWithOptions:(NSDictionary*)o{
- self.window=[[UIWindow alloc]initWithFrame:UIScreen.mainScreen.bounds]; self.window.overrideUserInterfaceStyle=2;
- self.window.rootViewController=[VC new]; [self.window makeKeyAndVisible]; return YES;
+ self.window=[[UIWindow alloc]initWithFrame:UIScreen.mainScreen.bounds];
+ self.window.rootViewController=[IRVC new]; [self.window makeKeyAndVisible]; return YES;
 }
 @end
-int main(int c,char**v){@autoreleasepool{return UIApplicationMain(c,v,nil,@"AppD");}}
+int main(int c,char **v){@autoreleasepool{return UIApplicationMain(c,v,nil,NSStringFromClass([AD class]));}}
