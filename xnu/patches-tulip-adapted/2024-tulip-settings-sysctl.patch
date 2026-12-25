@@ -44,10 +44,9 @@ diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMet
 diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
 --- a/bsd/dev/redwood_net.c
 +++ b/bsd/dev/redwood_net.c
-@@ -134,5 +134,49 @@
- SYSCTL_STRING(_kern_tulip, OID_AUTO, cell_state, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_state_buf, sizeof(tulip_cell_state_buf), "");
- SYSCTL_STRING(_kern_tulip, OID_AUTO, cell_log, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_log_buf, sizeof(tulip_cell_log_buf), "");
- 
+@@ -90,6 +90,52 @@
++#include <sys/sysctl.h>
++SYSCTL_NODE(_kern, OID_AUTO, tulip, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "tulip");
 +extern int tulip_get_gold_mhz(void), tulip_get_silver_mhz(void), tulip_get_cpu_profile(void), tulip_get_off_uv_mv(void), tulip_get_off_cap(void);
 +extern void tulip_set_cpu_profile(int), tulip_set_off_uv_mv(int), tulip_set_off_cap(int);
 +extern volatile uint32_t lv_gpu_now_mhz; extern uint32_t lv_gpu_hi_mhz, s_isp_tele;
@@ -147,3 +146,7 @@ diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
 +SYSCTL_PROC(_kern_tulip, OID_AUTO, klog, CTLTYPE_STRING|CTLFLAG_RD|CTLFLAG_LOCKED, 0, 0, tulip_sysctl_klog, "A", "");
  void
  redwood_net_init(void)
+ {
+ 	PE_parse_boot_argn("net_trace", &net_trace, sizeof(net_trace));
+ 	PE_parse_boot_argn("net_names", &net_names, sizeof(net_names));
+ }
