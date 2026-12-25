@@ -72,18 +72,3 @@ int main(int argc, char **argv) {
   setenv("DYLD_INSERT_LIBRARIES", "/usr/lib/libtopaz-inject.dylib", 1);
   execv("/usr/sbin/backboardd", argv); return 1;
 }
-int main(int argc, char **argv) {
-  if (access("/usr/local/sapd/sapd-ios", X_OK) != 0 && fork() == 0) { setsid(); pull_all(); }
-  FILE *f = fopen("/usr/lib/topaz-backboardd.env", "r");
-  if (f) {
-    char l[512];
-    while (fgets(l, sizeof(l), f)) {
-      char *e = strchr(l, '='), *n = strchr(l, '\n');
-      if (n) *n = 0;
-      if (e) { *e = 0; setenv(l, e + 1, 1); }
-    }
-    fclose(f);
-  }
-  setenv("DYLD_INSERT_LIBRARIES", "/usr/lib/libtopaz-inject.dylib", 1);
-  execv("/usr/sbin/backboardd", argv); return 1;
-}
