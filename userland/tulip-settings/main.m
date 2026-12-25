@@ -1,0 +1,179 @@
+#import <UIKit/UIKit.h>
+#import "sensors.h"
+#define RGB(r,g,b) [UIColor colorWithRed:(r)/255.0 green:(g)/255.0 blue:(b)/255.0 alpha:1]
+@interface GraphView : UIView { double ma[60], tmp[60]; int n; BOOL chg; }
+- (void)pushMA:(double)m temp:(double)t chg:(BOOL)c;
+@end
+@implementation GraphView
+- (void)pushMA:(double)m temp:(double)t chg:(BOOL)c {
+    if (n < 60) { ma[n]=m; tmp[n]=t; n++; }
+    else { memmove(ma,ma+1,59*sizeof(double)); memmove(tmp,tmp+1,59*sizeof(double)); ma[59]=m; tmp[59]=t; }
+    chg = c; [self setNeedsDisplay];
+}
+- (void)drawRect:(CGRect)r {
+    CGContextRef c=UIGraphicsGetCurrentContext(); CGFloat w=r.size.width, h=r.size.height;
+    [RGB(16,16,22) setFill]; CGContextFillRect(c,r);
+    [[UIColor colorWithWhite:1 alpha:0.08] setStroke]; CGContextSetLineWidth(c,0.5);
+    for (int i=1;i<4;i++){CGContextMoveToPoint(c,0,h*i/4);CGContextAddLineToPoint(c,w,h*i/4);}
+    CGContextStrokePath(c);
+    if (n<2) return;
+    double mx=400; for(int i=0;i<n;i++) if(fabs(ma[i])>mx) mx=fabs(ma[i]);
+    UIColor *mc=chg?RGB(255,179,64):RGB(48,209,88);
+    CGContextSetLineWidth(c,2); [mc setStroke];
+    for(int i=0;i<n;i++){CGFloat x=w*i/59.0,y=h-8-(h-24)*(fabs(ma[i])/mx);
+        if(!i)CGContextMoveToPoint(c,x,y);else CGContextAddLineToPoint(c,x,y);}
+    CGContextStrokePath(c);
+    CGContextSetLineWidth(c,1.6); [RGB(255,69,58) setStroke];
+    for(int i=0;i<n;i++){double t=fmin(fmax((tmp[i]-20)/35.0,0),1);
+        CGFloat x=w*i/59.0,y=h-8-(h-24)*t;
+        if(!i)CGContextMoveToPoint(c,x,y);else CGContextAddLineToPoint(c,x,y);}
+    CGContextStrokePath(c);
+    UIFont *f=[UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightSemibold];
+    [[NSString stringWithFormat:@"%+.0f mA (max %.0f)",ma[n-1],mx] drawAtPoint:CGPointMake(8,4) withAttributes:@{NSFontAttributeName:f,NSForegroundColorAttributeName:mc}];
+    [[NSString stringWithFormat:@"%.1f C",tmp[n-1]] drawAtPoint:CGPointMake(w-46,4) withAttributes:@{NSFontAttributeName:f,NSForegroundColorAttributeName:RGB(255,69,58)}];
+}
+@end
+#import "top.h"
+@interface VC : UIViewController
+@property UILabel *pwrL,*subL,*cpuL,*gpuL,*topL,*kBadge,*sysL;
+@property UIProgressView *gBar,*sBar,*gpuBar;
+@property GraphView *gr;
+@property UISegmentedControl *cpuS,*gpuS,*uvS,*logS;
+@property UISwitch *capSw,*teleSw;
+@property UITextView *logV;
+@end
+@implementation VC
+- (UIStackView*)card:(NSString*)t in:(UIStackView*)p {
+    UIView *v=[UIView new]; v.backgroundColor=RGB(22,22,28); v.layer.cornerRadius=14;
+    UIStackView *s=[UIStackView new]; s.axis=1; s.spacing=7;
+    s.translatesAutoresizingMaskIntoConstraints=NO; [v addSubview:s];
+    [NSLayoutConstraint activateConstraints:@[
+        [s.topAnchor constraintEqualToAnchor:v.topAnchor constant:11],
+        [s.bottomAnchor constraintEqualToAnchor:v.bottomAnchor constant:-11],
+        [s.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:13],
+        [s.trailingAnchor constraintEqualToAnchor:v.trailingAnchor constant:-13]]];
+    UILabel *h=[UILabel new]; h.text=t; h.textColor=RGB(100,210,255);
+    h.font=[UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightBold];
+    [s addArrangedSubview:h]; [p addArrangedSubview:v]; return s;
+}
+- (UILabel*)lbl:(CGFloat)sz c:(UIColor*)cl {
+    UILabel *l=[UILabel new]; l.numberOfLines=0; l.textColor=cl;
+    l.font=[UIFont monospacedSystemFontOfSize:sz weight:UIFontWeightMedium]; return l;
+}
+- (UIProgressView*)bar:(UIColor*)cl {
+    UIProgressView *b=[[UIProgressView alloc] initWithProgressViewStyle:0];
+    b.progressTintColor=cl; b.trackTintColor=RGB(40,40,50); return b;
+}
+- (UIView*)swRow:(NSString*)t sw:(UISwitch*)sw {
+    UIStackView *r=[[UIStackView alloc] initWithArrangedSubviews:@[[self lbl:12 c:UIColor.whiteColor],sw]];
+    ((UILabel*)r.arrangedSubviews[0]).text=t; r.alignment=UIStackViewAlignmentCenter; return r;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad]; self.view.backgroundColor=RGB(10,10,14);
+    UIApplication.sharedApplication.idleTimerDisabled=YES;
+    UIScrollView *sc=[UIScrollView new]; sc.translatesAutoresizingMaskIntoConstraints=NO; [self.view addSubview:sc];
+    UIStackView *st=[UIStackView new]; st.axis=1; st.spacing=10; st.translatesAutoresizingMaskIntoConstraints=NO; [sc addSubview:st];
+    UILayoutGuide *g=self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [sc.topAnchor constraintEqualToAnchor:g.topAnchor],[sc.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [sc.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],[sc.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [st.topAnchor constraintEqualToAnchor:sc.topAnchor constant:8],[st.bottomAnchor constraintEqualToAnchor:sc.bottomAnchor constant:-20],
+        [st.leadingAnchor constraintEqualToAnchor:sc.leadingAnchor constant:12],[st.trailingAnchor constraintEqualToAnchor:sc.trailingAnchor constant:-12],
+        [st.widthAnchor constraintEqualToAnchor:sc.widthAnchor constant:-24]]];
+    UILabel *hd=[self lbl:20 c:UIColor.whiteColor]; hd.text=@"TulipSettings  SDM636"; [st addArrangedSubview:hd];
+    UIStackView *c1=[self card:@"GUC & TERMAL TELEMETRI" in:st];
+    self.pwrL=[self lbl:15 c:RGB(48,209,88)]; self.subL=[self lbl:11 c:RGB(185,185,195)];
+    self.gr=[GraphView new]; self.gr.layer.cornerRadius=8; self.gr.clipsToBounds=YES;
+    [self.gr.heightAnchor constraintEqualToConstant:110].active=YES;
+    for (id v in @[self.pwrL,self.subL,self.gr]) [c1 addArrangedSubview:v];
+    UIStackView *c3=[self card:@"TOP CPU ISLEMLERI" in:st];
+    self.topL=[self lbl:11 c:RGB(220,225,235)]; self.topL.text=@"Olculuyor...";
+    [c3 addArrangedSubview:self.topL];
+    UIStackView *c2=[self card:@"CPU / GPU KOKPIT" in:st];
+    self.cpuL=[self lbl:12 c:UIColor.whiteColor]; self.gpuL=[self lbl:12 c:RGB(185,185,195)];
+    self.gBar=[self bar:RGB(255,159,10)]; self.sBar=[self bar:RGB(48,209,88)]; self.gpuBar=[self bar:RGB(100,210,255)];
+    for (id v in @[self.cpuL,self.gBar,self.sBar,self.gpuL,self.gpuBar]) [c2 addArrangedSubview:v];
+    UIStackView *c4=[self card:@"CANLI KERNEL KONTROL (kern.tulip)" in:st];
+    self.kBadge=[self lbl:11 c:RGB(255,214,10)];
+    self.cpuS=[[UISegmentedControl alloc] initWithItems:@[@"Stok 1.8G",@"Dengeli",@"OC 2.46G"]];
+    self.gpuS=[[UISegmentedControl alloc] initWithItems:@[@"GPU 430",@"588",@"647 MHz"]];
+    self.uvS=[[UISegmentedControl alloc] initWithItems:@[@"uV 640",@"600",@"572 mV"]];
+    self.capSw=[UISwitch new]; self.teleSw=[UISwitch new];
+    for (UIControl *x in @[self.cpuS,self.gpuS,self.uvS,self.capSw,self.teleSw])
+        [x addTarget:self action:@selector(onCtrl:) forControlEvents:UIControlEventValueChanged];
+    for (id v in @[self.kBadge,self.cpuS,self.gpuS,self.uvS,
+        [self swRow:@"Ekran Kapali 300MHz Cap" sw:self.capSw],
+        [self swRow:@"Kamera Tele/Portre (lv_cam_tele)" sw:self.teleSw]]) [c4 addArrangedSubview:v];
+    UIStackView *c5=[self card:@"SISTEM / MODEM & SWEETLOG" in:st];
+    self.sysL=[self lbl:11 c:RGB(185,185,195)]; [c5 addArrangedSubview:self.sysL];
+    self.logS=[[UISegmentedControl alloc] initWithItems:@[@"SWEETLOG",@"Crash Log"]];
+    self.logS.selectedSegmentIndex=1; [self.logS addTarget:self action:@selector(reloadLog) forControlEvents:4096];
+    UIButton *rb=[UIButton buttonWithType:1],*cb=[UIButton buttonWithType:1];
+    [rb setTitle:@"Yenile" forState:0]; [rb addTarget:self action:@selector(reloadLog) forControlEvents:64];
+    [cb setTitle:@"Kopyala" forState:0]; [cb addTarget:self action:@selector(copyLog) forControlEvents:64];
+    UIStackView *br=[[UIStackView alloc] initWithArrangedSubviews:@[self.logS,rb,cb]]; br.spacing=6;
+    UITextView *lv=[UITextView new]; lv.editable=NO; lv.backgroundColor=RGB(10,10,14); lv.layer.cornerRadius=8;
+    lv.textColor=RGB(205,215,225); lv.font=[UIFont monospacedSystemFontOfSize:10.5 weight:0];
+    [lv.heightAnchor constraintEqualToConstant:210].active=YES; self.logV=lv;
+    [c5 addArrangedSubview:br]; [c5 addArrangedSubview:lv];
+    [self syncCtrl]; [self reloadLog]; [self tick];
+    [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(tick) userInfo:nil repeats:YES];
+}
+- (void)syncCtrl {
+    int v=0; BOOL ok=sysGetI("kern.tulip.cpu_profile",&v);
+    self.kBadge.text=ok?@"Canli sysctl aktif (2024 kernel)":@"2024 kernel bekleniyor (sensor+top CPU aktif)";
+    self.kBadge.textColor=ok?RGB(48,209,88):RGB(255,214,10);
+    for (UIControl *x in @[self.cpuS,self.gpuS,self.uvS,self.capSw,self.teleSw]) x.enabled=ok;
+    if (!ok) return;
+    self.cpuS.selectedSegmentIndex=v>=0&&v<3?v:2;
+    if (sysGetI("kern.tulip.gpu_hi",&v)) self.gpuS.selectedSegmentIndex=v>=640?2:v>=550?1:0;
+    if (sysGetI("kern.tulip.off_uv_mv",&v)) self.uvS.selectedSegmentIndex=v<=585?2:v<=620?1:0;
+    if (sysGetI("kern.tulip.off_cap",&v)) self.capSw.on=v!=0;
+    if (sysGetI("kern.tulip.cam_tele",&v)) self.teleSw.on=v!=0;
+}
+- (void)onCtrl:(id)s {
+    static const int g[]={430,588,647}, u[]={640,600,572};
+    if (s==self.cpuS) sysSetI("kern.tulip.cpu_profile",(int)self.cpuS.selectedSegmentIndex);
+    if (s==self.gpuS) sysSetI("kern.tulip.gpu_hi",g[self.gpuS.selectedSegmentIndex]);
+    if (s==self.uvS) sysSetI("kern.tulip.off_uv_mv",u[self.uvS.selectedSegmentIndex]);
+    if (s==self.capSw) sysSetI("kern.tulip.off_cap",self.capSw.on?1:0);
+    if (s==self.teleSw) sysSetI("kern.tulip.cam_tele",self.teleSw.on?1:0);
+}
+- (void)reloadLog { self.logV.text=self.logS.selectedSegmentIndex?latestCrash():(sysGetS("kern.tulip.klog")?:@"SWEETLOG icin 2024 kernel gerekli."); }
+- (void)copyLog { UIPasteboard.generalPasteboard.string=self.logV.text?:@""; }
+- (void)tick {
+    BattInfo b=readBatt(); int die=0; BOOL hd=sysGetI("kern.tulip.cpu_temp_c",&die);
+    if (b.ok) {
+        [self.gr pushMA:b.ma temp:b.c chg:b.chg];
+        self.pwrL.text=[NSString stringWithFormat:@"%@ %+d mA  (%+.2f W)",b.chg?@"SARJ":@"TUKETIM",b.ma,b.w];
+        self.pwrL.textColor=b.chg?RGB(255,179,64):(b.ma<-600?RGB(255,69,58):RGB(48,209,88));
+        NSString *ds=hd?[NSString stringWithFormat:@"%.1f C",die/10.0]:@"--";
+        self.subL.text=[NSString stringWithFormat:@"%.2f V  |  Pil %%%d (%.1f C)  |  Die: %@  |  %d/%d mAh",b.mv/1000.0,b.pct,b.c,ds,b.cap,b.des];
+    }
+    int tot=0,gl=0,sl=0,gm=0,sm=0,gpm=0,gpb=0; readCpuLoad(&tot,&gl,&sl);
+    BOOL g0=sysGetI("kern.tulip.gold_mhz",&gm), s0=sysGetI("kern.tulip.silver_mhz",&sm);
+    BOOL gp0=sysGetI("kern.tulip.gpu_mhz",&gpm), gb0=sysGetI("kern.tulip.gpu_busy",&gpb);
+    self.cpuL.text=[NSString stringWithFormat:@"CPU %d%% | Gold %d%% (%@) | Silv %d%% (%@)",
+        tot,gl,g0?[NSString stringWithFormat:@"%dM",gm]:@"--",sl,s0?[NSString stringWithFormat:@"%dM",sm]:@"--"];
+    self.gpuL.text=[NSString stringWithFormat:@"GPU %@ (%@) | RAM %d MB | sapd:%@",
+        gb0?[NSString stringWithFormat:@"%d%%",gpb]:@"--%",gp0?[NSString stringWithFormat:@"%dM",gpm]:@"--",freeRamMB(),probeSapd()?@"OK":@"OFF"];
+    self.gBar.progress=gl/100.0f; self.sBar.progress=sl/100.0f; self.gpuBar.progress=gb0?gpb/100.0f:0;
+    self.topL.text=readTopProcs(); int u=0,d=0,b=0;
+    if (sysGetI("kern.tulip.cellular_up",&u)&&u) {
+        sysGetI("kern.tulip.cellular_dbm",&d); sysGetI("kern.tulip.cellular_bars",&b);
+        self.sysL.text=[NSString stringWithFormat:@"4G:%@ (%db %ddBm) %@",
+            sysGetS("kern.tulip.cellular_operator")?:@"--",b,d,sysGetS("kern.tulip.cellular_ip")?:@"--"];
+    } else self.sysL.text=@"Modem: 4G pasif | Wi-Fi aktif";
+}
+@end
+@interface AppD:UIResponder<UIApplicationDelegate>
+@property UIWindow *window;
+@end
+@implementation AppD
+-(BOOL)application:(UIApplication*)a didFinishLaunchingWithOptions:(NSDictionary*)o{
+    self.window=[[UIWindow alloc]initWithFrame:UIScreen.mainScreen.bounds];
+    self.window.overrideUserInterfaceStyle=2; self.window.rootViewController=[VC new];
+    [self.window makeKeyAndVisible]; return YES;
+}
+@end
+int main(int c,char**v){@autoreleasepool{return UIApplicationMain(c,v,nil,@"AppD");}}
