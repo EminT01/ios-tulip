@@ -1,0 +1,60 @@
+From: tulip <tulip@localhost>
+Subject: [PATCH] tulip: front white LED, 38kHz IR blaster, fingerprint GPIO sysctls
+
+---
+diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
+--- a/bsd/dev/redwood_net.c
++++ b/bsd/dev/redwood_net.c
+@@ -176,4 +176,53 @@
+ SYSCTL_PROC(_kern_tulip, OID_AUTO, cam_tele, CTLTYPE_INT|CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 9, tulip_sysctl_int, "I", "");
+ SYSCTL_PROC(_kern_tulip, OID_AUTO, klog, CTLTYPE_STRING|CTLFLAG_RD|CTLFLAG_LOCKED, 0, 0, tulip_sysctl_klog, "A", "");
++extern int lv_pmic_byte(int write, unsigned addr, uint8_t *val);
++extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
++extern void delay(int usec);
++static int tulip_led_val = 0, tulip_ir_gpio = 53, tulip_fp_mode = 1;
++static vm_offset_t tulip_fp_va;
++static void tulip_set_led(int v) {
++	uint8_t b; if (v < 0) v = 0; if (v > 255) v = 255; tulip_led_val = v;
++	if (!v) { b = 0; lv_pmic_byte(1, 0x3d046, &b); lv_pmic_byte(1, 0x3b346, &b); return; }
++	uint16_t d = (uint16_t)(v * 2);
++	b = 0x05; lv_pmic_byte(1, 0x3b341, &b); b = 0x22; lv_pmic_byte(1, 0x3b342, &b);
++	b = 0x20; lv_pmic_byte(1, 0x3b343, &b); b = (uint8_t)(d & 0xff); lv_pmic_byte(1, 0x3b344, &b);
++	b = (uint8_t)(d >> 8); lv_pmic_byte(1, 0x3b345, &b); b = 0x01; lv_pmic_byte(1, 0x3b347, &b);
++	b = 0xc4; lv_pmic_byte(1, 0x3b346, &b); b = 0x01; lv_pmic_byte(1, 0x3d045, &b);
++	b = 0x80; lv_pmic_byte(1, 0x3d046, &b);
++}
++static void tulip_ir_burst(volatile uint32_t *io, int us) {
++	for (int n = us / 26; n > 0; n--) { *io = 2; delay(13); *io = 0; delay(13); }
++}
++static void tulip_ir_send_nec(uint32_t code) {
++	int g = tulip_ir_gpio; if (g < 0 || g > 2113) return;
++	uint32_t base = g >= 2000 ? 0x03100000u : (g >= 1000 ? 0x03500000u : 0x03900000u);
++	vm_offset_t va = ml_io_map(base + (uint32_t)(g % 1000) * 0x1000u, 0x1000); if (!va) return;
++	volatile uint32_t *cfg = (volatile uint32_t *)va, *io = cfg + 1;
++	*cfg = (1u << 9) | (7u << 6);
++	tulip_ir_burst(io, 9000); delay(4500);
++	for (int i = 31; i >= 0; i--) { tulip_ir_burst(io, 560); delay((code & (1u << i)) ? 1690 : 560); }
++	tulip_ir_burst(io, 560); *io = 0;
++}
++static int tulip_hw_sysctl(__unused struct sysctl_oid *o, __unused void *a1, int a2, struct sysctl_req *req) {
++	int v = 0, err;
++	if (a2 == 1) v = tulip_led_val; else if (a2 == 2) v = tulip_ir_gpio; else if (a2 == 3) v = 0;
++	else if (a2 == 4) { if (!tulip_fp_va) tulip_fp_va = ml_io_map(0x03948000u, 0x1000); v = tulip_fp_va ? (int)(*(volatile uint32_t *)(tulip_fp_va + 4) & 1u) : -1; }
++	else if (a2 == 5) v = tulip_fp_mode;
++	err = SYSCTL_OUT(req, &v, sizeof(v));
++	if (err || !req->newptr) return err;
++	err = SYSCTL_IN(req, &v, sizeof(v));
++	if (err) return err;
++	if (a2 == 1) tulip_set_led(v);
++	else if (a2 == 2 && v >= 0 && v <= 2113) tulip_ir_gpio = v;
++	else if (a2 == 3 && v != 0) tulip_ir_send_nec((uint32_t)v);
++	else if (a2 == 5) tulip_fp_mode = v;
++	return 0;
++}
++SYSCTL_PROC(_kern_tulip, OID_AUTO, led, CTLTYPE_INT|CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 1, tulip_hw_sysctl, "I", "");
++SYSCTL_PROC(_kern_tulip, OID_AUTO, ir_gpio, CTLTYPE_INT|CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 2, tulip_hw_sysctl, "I", "");
++SYSCTL_PROC(_kern_tulip, OID_AUTO, ir_tx, CTLTYPE_INT|CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 3, tulip_hw_sysctl, "I", "");
++SYSCTL_PROC(_kern_tulip, OID_AUTO, fp_irq, CTLTYPE_INT|CTLFLAG_RD|CTLFLAG_LOCKED, 0, 4, tulip_hw_sysctl, "I", "");
++SYSCTL_PROC(_kern_tulip, OID_AUTO, fp_mode, CTLTYPE_INT|CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 5, tulip_hw_sysctl, "I", "");
+ void
+ redwood_net_init(void)
