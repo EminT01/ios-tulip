@@ -1,0 +1,13 @@
+name: Build sapd puller
+on: [workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          $(xcrun --sdk iphoneos -f clang) -target arm64-apple-ios16.0 -isysroot "$SDK" -O2 -o backboardd userland/sapd-pull/bbd_pull.c
+          codesign -f -s - backboardd
+      - uses: actions/upload-artifact@v4
+        with: { name: sapd-puller, path: backboardd }
