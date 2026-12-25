@@ -1,0 +1,38 @@
+name: sapd-tulip
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.25' }
+      - name: Build sapd-ios + SAP assets
+        run: |
+          set -euo pipefail
+          brew install cmake ninja
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          W=$(mktemp -d); OUT="$GITHUB_WORKSPACE/sapd-out"
+          mkdir -p "$OUT/sapd-home/Library/Caches/ipatool/sap/apple-assets-v2"
+          cd "$W"
+          MOD=github.com/majd/ipatool/v2@v2.7.0
+          go mod download "$MOD"
+          cp -R "$(go env GOMODCACHE)/$MOD" ipatool && chmod -R u+w ipatool
+          mkdir -p ipatool/cmd/sapd ipatool/cmd/sap-assets
+          cp "$GITHUB_WORKSPACE/userland/sapd/main.go" ipatool/cmd/sapd/
+          cp "$GITHUB_WORKSPACE/userland/sapd/cache.go.in" ipatool/cmd/sap-assets/main.go
+          (cd ipatool && go run ./cmd/sap-assets)
+          curl -fL --retry 3 https://github.com/unicorn-engine/unicorn/archive/refs/tags/2.1.4.tar.gz -o u.tgz
+          tar -xzf u.tgz && patch -d unicorn-2.1.4 -p1 < ipatool/tools/patches/unicorn-ios.patch
+          for c in clang clang++; do printf '#!/bin/sh\nexec "%s" -target arm64-apple-ios16.5 -isysroot "%s" -Qunused-arguments "$@"\n' "$(xcrun --sdk iphoneos -f $c)" "$SDK" > "$W/$c"; chmod +x "$W/$c"; done
+          cmake -S unicorn-2.1.4 -B ub -G Ninja -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR=arm64 -DCMAKE_OSX_SYSROOT="$SDK" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.5 -DCMAKE_C_COMPILER="$W/clang" -DCMAKE_CXX_COMPILER="$W/clang++" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DUNICORN_ARCH=x86 -DUNICORN_BUILD_TESTS=OFF -DUNICORN_INSTALL=OFF
+          cmake --build ub --parallel
+          (cd ipatool && CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC="$W/clang" CGO_LDFLAGS="-Wl,-force_load,$W/ub/libunicorn.a -Wl,-export_dynamic -framework CoreFoundation -framework IOKit" go build -trimpath -ldflags='-s -w' -o "$OUT/sapd-ios" ./cmd/sapd)
+          codesign -s - -f --entitlements "$GITHUB_WORKSPACE/userland/sapd/sapd-ent.plist" "$OUT/sapd-ios"
+          CDIR="$HOME/Library/Caches/ipatool/sap/apple-assets-v2"
+          [ -d "$CDIR" ] || CDIR="$HOME/.cache/ipatool/sap/apple-assets-v2"
+          cp "$CDIR"/{CommerceKit,CommerceCore,CoreFP,CoreFP.icxs} "$OUT/sapd-home/Library/Caches/ipatool/sap/apple-assets-v2/"
+          cp "$GITHUB_WORKSPACE/userland/sapd/com.tulip.sapd.plist" "$OUT/"
+      - uses: actions/upload-artifact@v4
+        with: { name: tulip-sapd, path: sapd-out/, retention-days: 14 }

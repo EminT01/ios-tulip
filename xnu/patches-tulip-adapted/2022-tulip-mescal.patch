@@ -1,0 +1,41 @@
+From: tulip <tulip@localhost>
+Subject: [PATCH] tulip: install & inject libtulip-mescal.dylib for Weather/AppStore
+
+---
+diff --git a/bsd/dev/topaz_fw.c b/bsd/dev/topaz_fw.c
+--- a/bsd/dev/topaz_fw.c
++++ b/bsd/dev/topaz_fw.c
+@@ -107,4 +107,12 @@
+ 	return en && lv_exists("/usr/lib/libtulip-locfix.dylib");
+ }
++int tulip_mescal_ready(void);
++int
++tulip_mescal_ready(void)
++{
++	static int en = -1;
++	if (en < 0) { uint32_t v = 1; (void)PE_parse_boot_argn("lv_mescal", &v, sizeof(v)); en = v != 0 ? 1 : 0; }
++	return en && lv_exists("/usr/lib/libtulip-mescal.dylib");
++}
+ 
+ /* 1: same content already, 0: other content or none */
+@@ -485,3 +485,3 @@
+ 	static const char *const libs[] = { "libOSMesa.8.dylib", "libtopaz-gl.dylib", "libtopaz-inject.dylib",
+-		                            "liblv-camui.dylib", "libtulip-locfix.dylib" };      /* lavender + tulip-locfix */
++		                            "liblv-camui.dylib", "libtulip-locfix.dylib", "libtulip-mescal.dylib" };      /* lavender + tulip-locfix */
+ 	const char *real = "/usr/sbin/backboardd", *bbd = "/usr/libexec/backboardd";
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -5670,4 +5670,12 @@
+ 				strlcat(exec_inject_conf, "; /usr/lib/libtulip-locfix.dylib locationd Preferences", sizeof(exec_inject_conf));
+ 			}
+ 		}
++		{
++			extern const uint8_t *lavender_fw(const char *name, uint32_t *size);
++			extern int tulip_mescal_ready(void);
++			uint32_t msz = 0;
++			if (tulip_mescal_ready() || lavender_fw("libtulip-mescal.dylib", &msz) != NULL) {
++				strlcat(exec_inject_conf, "; /usr/lib/libtulip-mescal.dylib weatherd com.apple.weatherkit.authservice Weather WeatherWidget AppStore appstored itunesstored", sizeof(exec_inject_conf));
++			}
++		}
+ 		exec_inject_loaded = 1;

@@ -170,6 +170,7 @@ jobs:
           cp ../userland/lavender-metal/Info.plist out/LVMetal.plist
           $CC -fobjc-arc -dynamiclib -install_name /usr/lib/liblv-camui.dylib -framework Foundation -framework UIKit -framework QuartzCore -framework CoreGraphics -o out/liblv-camui.dylib ../userland/lavender-camera/lvcamui.m
           $CC -dynamiclib -install_name /usr/lib/libtulip-locfix.dylib -Wall -Wextra -framework Foundation -lobjc -o out/libtulip-locfix.dylib ../userland/tulip-locfix/locfix.c
+          $CC -fobjc-arc -dynamiclib -install_name /usr/lib/libtulip-mescal.dylib -framework Foundation -lobjc -o out/libtulip-mescal.dylib ../userland/tulip-mescal/inject_mescal.m
           cp $M/libOSMesa.8.dylib out/
           for f in out/*.dylib out/backboardd out/LVMetal; do codesign -s - -f "$f"; done
           ls -la out
