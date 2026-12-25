@@ -64,7 +64,11 @@ _Last updated: 2026-12-25_
   <img src="docs/images/device/bluetooth.jpg" width="24%" alt="Bluetooth settings with paired devices">
   <img src="docs/images/device/home-2.jpg" width="24%" alt="Home screen, stock apps">
 </p>
-<p align="center"><sub>Real photos of a Redmi Note 6 Pro running iOS 16.7.16: lock screen, SpringBoard, Safari, YouTube, camera, Wi-Fi and Bluetooth.</sub></p>
+<p align="center">
+  <img src="docs/images/device/appstore.jpg" width="24%" alt="Live Apple App Store catalog">
+  <img src="docs/images/device/weather.jpg" width="24%" alt="Live Apple Weather forecast">
+</p>
+<p align="center"><sub>Real photos of a Redmi Note 6 Pro running iOS 16.7.16: lock screen, SpringBoard, Safari, YouTube, camera, Wi-Fi, Bluetooth, App Store and Weather.</sub></p>
 
 ## How it boots
 
