@@ -4074,8 +4074,8 @@ new_enc_req(id self, SEL cmd, id r, id params)
 	long long an = ((long long (*)(id, SEL))objc_msgSend)(self, sel_registerName("anisetteType"));
 	long long me = ((long long (*)(id, SEL))objc_msgSend)(self, sel_registerName("mescalType"));
 	bool rss = ((bool (*)(id, SEL))objc_msgSend)(self, sel_registerName("enableRemoteSecuritySigning"));
-	bool ak = ((bool (*)(id, SEL))objc_msgSend)(self, sel_registerName("alwaysIncludeAuthKitHeaders"));
-	id fpdi = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("fpdiNetworkProvider"));
+	bool ak = false;
+	id fpdi = NULL;
 
 	snprintf(step, sizeof(step), "encoder[anisette=%lld mescal=%lld rss=%d authkit=%d fpdi=%s]", an, me, rss, ak,
 	    fpdi != NULL ? "yes" : "no");
