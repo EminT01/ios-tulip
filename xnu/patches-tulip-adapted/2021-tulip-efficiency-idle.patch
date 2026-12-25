@@ -5,21 +5,11 @@ Subject: [PATCH] tulip: 600MHz idle + UV + screen-off deep idle
 diff --git a/pexpert/gen/bootargs.c b/pexpert/gen/bootargs.c
 --- a/pexpert/gen/bootargs.c
 +++ b/pexpert/gen/bootargs.c
-@@ -188,2 +188,2 @@
--static char tulip_def[] = "debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_silver_l=91 lv_silver_dvfs=1 lv_silver_max_l=105 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=0 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_rpm_scale=1 lv_ddr_khz=1804800 lv_cpu_max_l=128 lv_cpu_mv_2208=1000 lv_therm_ios=0 lv_haptics=1 bt=1 lv_recorder=1 lv_emmc_kb=32 lv_vfe_still=0 lv_shot=0 lv_metal_plugin=LVMetal lv_metal_procs=AegirPoster,SpringBoard,mediaserverd,nebulad,Camera,assetsd lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500 lv_sleep=1 lv_sns_lphz=1 lv_pool_keep_mb=48 lv_panel_sleep=3";
-+static char tulip_def[] = "debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_silver_l=91 lv_silver_dvfs=1 lv_silver_max_l=105 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=0 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_rpm_scale=1 lv_ddr_khz=1804800 lv_cpu_max_l=128 lv_therm_ios=0 lv_haptics=1 bt=1 lv_recorder=1 lv_emmc_kb=32 lv_vfe_still=0 lv_shot=0 lv_metal_plugin=LVMetal lv_metal_procs=AegirPoster,SpringBoard,mediaserverd,nebulad,Camera,assetsd lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500 lv_sleep=1 lv_sns_lphz=1 lv_pool_keep_mb=48 lv_panel_sleep=3 lv_usb_irq_ms=200 lv_bt_idle_ms=50";
+@@ -187,3 +187,3 @@
+ 
+-static char tulip_def[] = "debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_silver_l=91 lv_silver_dvfs=1 lv_silver_max_l=105 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=0 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_rpm_scale=1 lv_ddr_khz=1804800 lv_cpu_max_l=128 lv_cpu_mv_2208=1000 lv_therm_ios=0 lv_haptics=1 bt=1 lv_recorder=1 lv_emmc_kb=32 lv_vfe_still=0 lv_shot=0 lv_metal_plugin=LVMetal lv_metal_procs=AegirPoster,SpringBoard,mediaserverd,nebulad,Camera,assetsd lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500 lv_sleep=1 lv_sns_lphz=1 lv_pool_keep_mb=48 lv_panel_sleep=3 lv_pds=1";
++static char tulip_def[] = "debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_silver_l=91 lv_silver_dvfs=1 lv_silver_max_l=105 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=0 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_rpm_scale=1 lv_ddr_khz=1804800 lv_cpu_max_l=128 lv_therm_ios=0 lv_haptics=1 bt=1 lv_recorder=1 lv_emmc_kb=32 lv_vfe_still=0 lv_shot=0 lv_metal_plugin=LVMetal lv_metal_procs=AegirPoster,SpringBoard,mediaserverd,nebulad,Camera,assetsd,Maps,Weather lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500 lv_sleep=1 lv_sns_lphz=1 lv_pool_keep_mb=48 lv_panel_sleep=3 lv_pds=1 lv_usb_irq_ms=200 lv_bt_idle_ms=50 lv_cpu_touch_ms=600";
  static boolean_t tulip_def_on(char *a){int o=1;return !(PE_parse_boot_argn_internal(a,"tulip_defaults",&o,sizeof(o),FALSE)&&o==0);}
-diff --git a/iokit/Kernel/arm/LavenderBT.cpp b/iokit/Kernel/arm/LavenderBT.cpp
---- a/iokit/Kernel/arm/LavenderBT.cpp
-+++ b/iokit/Kernel/arm/LavenderBT.cpp
-@@ -144,2 +144,3 @@
- static volatile bool bt_tx_kick;
- static uint32_t bt_idle_ms = 10;
-+extern "C" volatile uint32_t lv_gpu_scr_off;
-@@ -948,2 +948,2 @@
--				assert_wait_timeout((event_t)&bt_rx_wake, THREAD_UNINT, bt_idle_ms, 1000 * NSEC_PER_USEC);
-+				assert_wait_timeout((event_t)&bt_rx_wake, THREAD_UNINT, lv_gpu_scr_off ? 100u : bt_idle_ms, 1000 * NSEC_PER_USEC);
- 				thread_block(THREAD_CONTINUE_NULL);
 diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMetrics.cpp
 --- a/iokit/Kernel/arm/LavenderMetrics.cpp
 +++ b/iokit/Kernel/arm/LavenderMetrics.cpp
@@ -47,31 +37,33 @@ diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMet
 -		pll_gold[1] = 16;
 +		pll_gold[1] = l;
  		__asm__ volatile ("dsb sy" ::: "memory");
-@@ -518,2 +518,2 @@
- #define CD_STEPS        ((unsigned)sizeof(cd_step))
--static uint32_t cd_on = 1, cd_ms = 100, cd_up = 70, cd_hold = 3, cd_touch_ms = 1500, cd_min = 58, cd_max = 115;
-+static uint32_t cd_on = 1, cd_ms = 100, cd_up = 70, cd_hold = 3, cd_touch_ms = 600, cd_min = 58, cd_max = 115;
-@@ -533,2 +533,2 @@
+@@ -533,3 +533,3 @@
  static volatile uint32_t *cv_apm;               /* 0x179d0000: +0x10 mode (2 = APC, 0 = MX), +0x18 status (& 0x1f: 3 / 0) */
 -static uint32_t cv_hi = 1, cv_top, cv_1958 = 885, cv_2150 = 937, cv_2208 = 948, cv_2457 = 964;
 +static uint32_t cv_hi = 1, cv_top, cv_1958 = 844, cv_2150 = 892, cv_2208 = 916, cv_2457 = 964;
-@@ -656,2 +656,2 @@
+ static bool cv_apc;                             /* the arrays are on the APC rail */
+@@ -656,3 +656,3 @@
  {
 -	uint32_t mv = l <= 16 ? cv_300 : l <= 73 ? cv_lo : l <= 91 ? cv_mid : !cv_hi ? cv_boot : l <= 102 ? cv_1958 : l <= 112 ? cv_2150 : l <= 115 ? cv_2208 : cv_2457;
 +	uint32_t mv = l <= 16 ? cv_300 : l <= 31 ? (cv_300 + 12) : l <= 73 ? cv_lo : l <= 91 ? cv_mid : !cv_hi ? cv_boot : l <= 102 ? cv_1958 : l <= 112 ? cv_2150 : l <= 115 ? cv_2208 : cv_2457;
-@@ -770,2 +770,2 @@
+ 
+@@ -770,3 +770,3 @@
  static uint32_t cd_off_cap = 1;
 -static uint32_t cd_off_l = 16, cd_gradual = 1, cd_touch_l = 91, sv_touch_l = 73, sv_mv_300 = 600;
 +static uint32_t cd_off_l = 16, cd_idle_l = 31, cd_gradual = 1, cd_touch_l = 91, sv_touch_l = 73, sv_mv_300 = 600;
-@@ -778,2 +778,2 @@
+ 
+@@ -777,3 +777,3 @@
+ static const uint32_t sv_step[SV_STEPS] = { 58, 73, 91, 96, 105 };       /* 1113.6, 1401.6, 1747.2 MHz */
 -static uint32_t sv_on = 1, sv_volt = 1, sv_mv_lo = 768, sv_mv_mid = 768, sv_min = 58, sv_mv_1843 = 880, sv_mv_2016 = 948, sv_max_arg = 0, sv_lvl = 2;
 +static uint32_t sv_on = 1, sv_volt = 1, sv_mv_lo = 668, sv_mv_mid = 720, sv_min = 58, sv_mv_1843 = 844, sv_mv_2016 = 912, sv_max_arg = 0, sv_lvl = 2;
  static bool sv_apc;
-@@ -800,2 +800,2 @@
+@@ -800,3 +800,3 @@
  {
 -	uint32_t mv = l <= 16 ? sv_mv_300 : l <= 58 ? sv_mv_lo : l <= 73 ? sv_mv_mid : l <= 91 ? sv_boot_mv : l <= 96 ? sv_mv_1843 : sv_mv_2016;
 +	uint32_t mv = l <= 16 ? sv_mv_300 : l <= 31 ? (sv_mv_300 + 16) : l <= 58 ? sv_mv_lo : l <= 73 ? sv_mv_mid : l <= 91 ? sv_boot_mv : l <= 96 ? sv_mv_1843 : sv_mv_2016;
-@@ -1006,3 +1006,9 @@
+ 	uint32_t cap = (cv_apm != NULL && apcs_common != NULL) ? SV_TOP_MV : sv_boot_mv;
+@@ -1005,4 +1005,10 @@
+ 	}
 +	static uint32_t sv_it;
 +	if (!touch && cd_idle_l && sv_min <= sv_step[0] && want <= sv_step[0]) {
 +		if (sv_cur == cd_idle_l && sv_top < 35) want = cd_idle_l;
@@ -81,7 +73,8 @@ diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMet
  	if (cd_off_cap != 0 && lv_gpu_scr_off != 0) {
  		want = cd_off_l;
  		sv_below = 0;
-@@ -1070,2 +1070,2 @@
+@@ -1069,3 +1069,3 @@
+ 		AbsoluteTime deadline;
 -		clock_interval_to_deadline(cd_ms, kMillisecondScale, &deadline);
 +		clock_interval_to_deadline((cd_off_cap && lv_gpu_scr_off && cd_cur <= cd_off_l) ? 500u : cd_ms, kMillisecondScale, &deadline);
  		IOLockLock(cd_lock);
@@ -100,7 +93,8 @@ diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMet
  	(void)PE_parse_boot_argn("lv_off_l", &cd_off_l, sizeof(cd_off_l));
 +	(void)PE_parse_boot_argn("lv_idle_l", &cd_idle_l, sizeof(cd_idle_l));
  	(void)PE_parse_boot_argn("lv_gradual", &cd_gradual, sizeof(cd_gradual));
-@@ -1278,2 +1278,2 @@
+@@ -1278,3 +1278,3 @@
  		lines++;
 -		IOSleep(period_ms);
 +		IOSleep((lv_gpu_scr_off && quiet) ? 10000u : period_ms);
+ 	}

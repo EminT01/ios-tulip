@@ -39,20 +39,21 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 index bd01469..41f294e 100644
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -5677,6 +5677,13 @@ exec_inject_env(struct image_params *imgp, char *env, size_t size)
- 		strlcpy(env, "BT_HCI_TRANSPORT=H4BC:POSIX:com.apple.uart.bluetooth,3000000", size);
- 		return true;
- 	}
-+	if (namelen == 9 && strncmp(name, "locationd", 9) == 0) {
-+		extern int tulip_locfix_ready(void);
-+		if (tulip_locfix_ready()) {
-+			strlcpy(env, "DYLD_INSERT_LIBRARIES=/usr/lib/libtulip-locfix.dylib", size);
-+			return true;
+@@ -5665,6 +5665,14 @@ exec_inject_env(struct image_params *imgp, char *env, size_t size)
+ 				strlcat(exec_inject_conf, "; /usr/lib/liblv-camui.dylib Camera", sizeof(exec_inject_conf));
+ 			}
+ 		}
++		{
++			extern const uint8_t *lavender_fw(const char *name, uint32_t *size);
++			extern int tulip_locfix_ready(void);
++			uint32_t lsz = 0;
++			if (tulip_locfix_ready() || lavender_fw("libtulip-locfix.dylib", &lsz) != NULL) {
++				strlcat(exec_inject_conf, "; /usr/lib/libtulip-locfix.dylib locationd Preferences", sizeof(exec_inject_conf));
++			}
 +		}
-+	}
- 	used = strlcpy(env, "DYLD_INSERT_LIBRARIES=", size);
- 	while (*p != 0) {
- 		const char *library;
+ 		exec_inject_loaded = 1;
+ 	}
+ 	p = exec_inject_conf;
 diff --git a/pexpert/gen/bootargs.c b/pexpert/gen/bootargs.c
 index c199de9..8398498 100644
 --- a/pexpert/gen/bootargs.c

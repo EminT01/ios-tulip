@@ -1,14 +1,20 @@
 /*
  * SPDX-License-Identifier: MIT
  *
- * libtulip-locfix.dylib — unblock locationd, Privacy & Security -> Location Services,
- * and seed initial LocationServicesEnabledIn8.0 + MobileGestalt capabilities on ios-tulip (iOS 16.7.16).
+ * libtulip-locfix.dylib — unblock locationd & restore Settings -> Privacy & Security -> Location Services
+ * on ios-tulip (iOS 16.7.16).
  *
- * Adapted from frxncyyy/ios-denniz (locfix2, MIT) and melvincarroz/ios-hyper
- * (components/location/inject_locationd.c & darwin/userland/mg_extra.c, MIT).
- *
- * Uses only libobjc + Foundation classes (linked via -framework Foundation -lobjc) so no extra
- * link flags are required.
+ * Roles (strictly gated by getprogname()):
+ *   1. locationd:
+ *        - Bypasses -[CLMescalSigner initInSilo:] FairPlay SAP deadlock (releases self, returns nil).
+ *        - Guards broken directory symlinks in -[NSURL checkResourceIsReachableAndReturnError:].
+ *        - Disables CLSilo shared cohorts if CLAutoCohortUtilities exists.
+ *        - Seeds initial LocationServicesEnabledIn8.0 = true (when unset) & MobileGestalt CacheExtra.
+ *   2. Preferences (Settings.app):
+ *        - Overrides PSCapabilityManager "location-services" & "gps" -> YES.
+ *        - Hooks PUIPrivacyController / PSUIPrivacyController so missing CommCenter subscription info
+ *          does not set _cachedLocationServicesAvailableValue = NO and strip _locationSpecifier from
+ *          Settings -> Privacy & Security.
  */
 
 #include <errno.h>
@@ -40,16 +46,14 @@
 #define NO_SUCH_FILE       260
 
 #define MG_CACHE_PATH "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist"
-/* base64(MD5("MGCopyAnswer" + name))[:22] */
 #define MG_KEY_LOCATION_SERVICES "0pY9r1XBV1duZ8HO3tBvFg"
 #define MG_KEY_GPS               "ZiSlYxYSkyaYImU3lrSXWw"
 
 #define LOCD_PREF_PATH "/private/var/mobile/Library/Preferences/com.apple.locationd.plist"
 #define MOBILE_UID     501
 
-/* NSPropertyListBinaryFormat_v1_0 = 200, NSPropertyListMutableContainersAndLeaves = 2 */
-#define NS_PLIST_BINARY_V1       200UL
-#define NS_PLIST_MUTABLE_ALL     2UL
+#define NS_PLIST_BINARY_V1   200UL
+#define NS_PLIST_MUTABLE_ALL 2UL
 
 static int g_console = -1;
 static IMP g_orig_init_in_silo = NULL;
@@ -83,8 +87,6 @@ locfix_say(const char *fmt, ...)
 	}
 }
 
-/* ---- Helpers using Objective-C runtime on Foundation classes ---- */
-
 static id
 nsstr(const char *s)
 {
@@ -106,6 +108,164 @@ nsbool_true(void)
 	return ((id (*)(Class, SEL, bool))objc_msgSend)(cls,
 	    sel_registerName("numberWithBool:"), true);
 }
+
+/* ================================================================================================
+ * ROLE A: Preferences (Settings.app) — restore Privacy & Security -> Location Services row
+ * ================================================================================================ */
+
+static volatile int g_pscap_done = 0;
+static volatile int g_pui_hooked = 0;
+static IMP g_orig_pui_specifiers = NULL;
+static IMP g_orig_pui_update_vis = NULL;
+
+static void
+ms_hook(Class cls, SEL sel, IMP repl, IMP *orig_out)
+{
+	Method m = cls != Nil ? class_getInstanceMethod(cls, sel) : NULL;
+	if (m == NULL) {
+		return;
+	}
+	IMP old = method_getImplementation(m);
+	if (!class_addMethod(cls, sel, repl, method_getTypeEncoding(m))) {
+		old = method_setImplementation(class_getInstanceMethod(cls, sel), repl);
+	}
+	if (orig_out != NULL) {
+		*orig_out = old;
+	}
+}
+
+static id
+hook_pui_cached_loc_avail(id self, SEL sel)
+{
+	(void)self;
+	(void)sel;
+	return nsbool_true();
+}
+
+static void
+hook_pui_refresh_loc_avail(id self, SEL sel)
+{
+	(void)sel;
+	SEL set_sel = sel_registerName("set_cachedLocationServicesAvailableValue:");
+	if (((bool (*)(id, SEL, SEL))objc_msgSend)(self, sel_registerName("respondsToSelector:"), set_sel)) {
+		((void (*)(id, SEL, id))objc_msgSend)(self, set_sel, nsbool_true());
+	}
+}
+
+static id
+get_location_specifier_ivar(id self)
+{
+	if (self == nil) {
+		return nil;
+	}
+	Ivar iv = class_getInstanceVariable(object_getClass(self), "_locationSpecifier");
+	if (iv == NULL) {
+		return nil;
+	}
+	return object_getIvar(self, iv);
+}
+
+static id
+hook_pui_specifiers(id self, SEL sel)
+{
+	id specs = ((id (*)(id, SEL))g_orig_pui_specifiers)(self, sel);
+	id loc_spec = get_location_specifier_ivar(self);
+
+	if (specs != nil && loc_spec != nil) {
+		bool has = ((bool (*)(id, SEL, id))objc_msgSend)(specs,
+		    sel_registerName("containsObject:"), loc_spec);
+		if (!has && ((bool (*)(id, SEL, SEL))objc_msgSend)(specs,
+		    sel_registerName("respondsToSelector:"), sel_registerName("insertObject:atIndex:"))) {
+			unsigned long cnt = ((unsigned long (*)(id, SEL))objc_msgSend)(specs,
+			    sel_registerName("count"));
+			unsigned long idx = cnt >= 1 ? 1UL : 0UL;
+			((void (*)(id, SEL, id, unsigned long))objc_msgSend)(specs,
+			    sel_registerName("insertObject:atIndex:"), loc_spec, idx);
+			locfix_say("tulip-locfix: reinserted LOCATION_SERVICES specifier into Privacy pane\n");
+		}
+	}
+	return specs;
+}
+
+static void
+hook_pui_update_vis(id self, SEL sel)
+{
+	SEL set_sel = sel_registerName("set_cachedLocationServicesAvailableValue:");
+	if (((bool (*)(id, SEL, SEL))objc_msgSend)(self, sel_registerName("respondsToSelector:"), set_sel)) {
+		((void (*)(id, SEL, id))objc_msgSend)(self, set_sel, nsbool_true());
+	}
+	if (g_orig_pui_update_vis != NULL) {
+		((void (*)(id, SEL))g_orig_pui_update_vis)(self, sel);
+	}
+	id loc_spec = get_location_specifier_ivar(self);
+	if (loc_spec != nil &&
+	    ((bool (*)(id, SEL, SEL))objc_msgSend)(self, sel_registerName("respondsToSelector:"),
+	    sel_registerName("containsSpecifier:")) &&
+	    !((bool (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("containsSpecifier:"), loc_spec) &&
+	    ((bool (*)(id, SEL, SEL))objc_msgSend)(self, sel_registerName("respondsToSelector:"),
+	    sel_registerName("insertSpecifier:atIndex:"))) {
+		((void (*)(id, SEL, id, long))objc_msgSend)(self,
+		    sel_registerName("insertSpecifier:atIndex:"), loc_spec, 1L);
+	}
+}
+
+static void
+try_hook_preferences_classes(void)
+{
+	if (!__atomic_load_n(&g_pscap_done, __ATOMIC_ACQUIRE)) {
+		Class cap_cls = objc_getClass("PSCapabilityManager");
+		if (cap_cls != Nil && __atomic_exchange_n(&g_pscap_done, 1, __ATOMIC_ACQ_REL) == 0) {
+			id mgr = ((id (*)(Class, SEL))objc_msgSend)(cap_cls, sel_registerName("sharedManager"));
+			id yes = nsbool_true();
+			SEL ov_sel = sel_registerName("setOverrideValue:forKey:");
+			if (mgr != nil && yes != nil &&
+			    ((bool (*)(id, SEL, SEL))objc_msgSend)(mgr, sel_registerName("respondsToSelector:"), ov_sel)) {
+				((void (*)(id, SEL, id, id))objc_msgSend)(mgr, ov_sel, yes, nsstr("location-services"));
+				((void (*)(id, SEL, id, id))objc_msgSend)(mgr, ov_sel, yes, nsstr("gps"));
+				locfix_say("tulip-locfix: Preferences PSCapabilityManager overrides set (location-services, gps)\n");
+			}
+		}
+	}
+
+	if (!__atomic_load_n(&g_pui_hooked, __ATOMIC_ACQUIRE)) {
+		static const char *const names[] = {
+			"PUIPrivacyController",
+			"PSUIPrivacyController",
+			"PrivacyController",
+		};
+		for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+			Class cls = objc_getClass(names[i]);
+			if (cls != Nil && __atomic_exchange_n(&g_pui_hooked, 1, __ATOMIC_ACQ_REL) == 0) {
+				IMP dummy = NULL;
+				ms_hook(cls, sel_registerName("_cachedLocationServicesAvailableValue"),
+				    (IMP)hook_pui_cached_loc_avail, &dummy);
+				ms_hook(cls, sel_registerName("refreshLocationServicesAvailable"),
+				    (IMP)hook_pui_refresh_loc_avail, &dummy);
+				ms_hook(cls, sel_registerName("specifiers"),
+				    (IMP)hook_pui_specifiers, &g_orig_pui_specifiers);
+				ms_hook(cls, sel_registerName("updateLocationServicesVisibility"),
+				    (IMP)hook_pui_update_vis, &g_orig_pui_update_vis);
+				locfix_say("tulip-locfix: hooked %s for Location Services row visibility\n", names[i]);
+				break;
+			}
+		}
+	}
+}
+
+static void
+on_prefs_image_added(const struct mach_header *mh, intptr_t slide)
+{
+	(void)mh;
+	(void)slide;
+	if (!__atomic_load_n(&g_pscap_done, __ATOMIC_RELAXED) ||
+	    !__atomic_load_n(&g_pui_hooked, __ATOMIC_RELAXED)) {
+		try_hook_preferences_classes();
+	}
+}
+
+/* ================================================================================================
+ * ROLE B: locationd — Mescal bypass, bundle symlink guard & initial switch seeding
+ * ================================================================================================ */
 
 static id
 load_mutable_plist_dict(const char *path, struct stat *st_out)
@@ -301,7 +461,6 @@ ensure_location_switch_default(void)
 		if (dict == nil) {
 			dict = ((id (*)(Class, SEL))objc_msgSend)(mdict_cls, sel_registerName("dictionary"));
 		}
-		/* Only seed when unset so we never override a user's explicit OFF toggle */
 		if (dict != nil && dict_get(dict, "LocationServicesEnabledIn8.0") == nil) {
 			dict_set(dict, "LocationServicesEnabledIn7.0", yes);
 			dict_set(dict, "LocationServicesEnabledIn8.0", yes);
@@ -314,8 +473,6 @@ ensure_location_switch_default(void)
 		((void (*)(id, SEL))objc_msgSend)(pool, sel_registerName("drain"));
 	}
 }
-
-/* ---- 1. CLMescalSigner -[CLMescalSigner initInSilo:] -> release self & return nil ---- */
 
 static id
 hook_init_in_silo(id self, SEL sel, id silo)
@@ -363,7 +520,7 @@ try_hook_mescal_signer(void)
 }
 
 static void
-on_image_added(const struct mach_header *mh, intptr_t slide)
+on_locd_image_added(const struct mach_header *mh, intptr_t slide)
 {
 	(void)mh;
 	(void)slide;
@@ -371,8 +528,6 @@ on_image_added(const struct mach_header *mh, intptr_t slide)
 		(void)try_hook_mescal_signer();
 	}
 }
-
-/* ---- 2. Guard broken directory symlinks in LocationBundles ---- */
 
 static bool
 url_bool(id url, const char *sel_name)
@@ -426,8 +581,6 @@ guard_bundle_paths(void)
 	method_setImplementation(m, (IMP)hook_reachable);
 }
 
-/* ---- 3. Separate CLSilo cohorts when CLAutoCohortUtilities exists ---- */
-
 static id
 hook_no_cohorts(Class self, SEL sel)
 {
@@ -466,8 +619,6 @@ separate_silos(void)
 	method_setImplementation(cfg, (IMP)hook_no_cohorts);
 	locfix_say("tulip-locfix: disabled CLSilo shared cohorts\n");
 }
-
-/* ---- 4. Optional CPU spin guard (off by default; enable via lv_locfix_watch=1) ---- */
 
 static void *
 spin_watch_thread(void *unused)
@@ -514,7 +665,16 @@ tulip_locfix_init(void)
 	char args[1024] = "";
 	size_t asz = sizeof(args) - 1;
 
-	if (prog == NULL || strcmp(prog, "locationd") != 0) {
+	if (prog == NULL) {
+		return;
+	}
+	if (strcmp(prog, "Preferences") == 0) {
+		g_console = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
+		_dyld_register_func_for_add_image(on_prefs_image_added);
+		try_hook_preferences_classes();
+		return;
+	}
+	if (strcmp(prog, "locationd") != 0) {
 		return;
 	}
 	g_console = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
@@ -523,7 +683,7 @@ tulip_locfix_init(void)
 	separate_silos();
 	guard_bundle_paths();
 	if (!try_hook_mescal_signer()) {
-		_dyld_register_func_for_add_image(on_image_added);
+		_dyld_register_func_for_add_image(on_locd_image_added);
 	}
 	if (sysctlbyname("kern.bootargs", args, &asz, NULL, 0) == 0 &&
 	    strstr(args, "lv_locfix_watch=1") != NULL) {
