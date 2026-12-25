@@ -1,0 +1,21 @@
+name: tulip-ir
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["userland/tulip-ir/**"]
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+    - uses: actions/checkout@v4
+    - run: |
+        S=$(xcrun --sdk iphoneos --show-sdk-path); U=userland/tulip-ir
+        A=TulipIR; D=out/Payload/$A.app; mkdir -p "$D"
+        xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -isysroot "$S" -fobjc-arc -Os -Wall $U/main.m -framework UIKit -framework Foundation -o "$D/$A"
+        cp $U/Info.plist "$D/"
+        swift $U/mkicon.swift "$D/AppIcon.png"
+        codesign -f -s - --entitlements $U/ent.plist "$D/$A"
+        (cd out && zip -rq $A.ipa Payload)
+    - uses: actions/upload-artifact@v4
+      with: { name: tulip-ir, path: out/TulipIR.ipa }
