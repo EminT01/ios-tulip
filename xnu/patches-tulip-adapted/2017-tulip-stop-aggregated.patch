@@ -5,13 +5,16 @@ Subject: [PATCH] tulip: SIGSTOP idle CPU-hog daemons (lv_stop_agg)
 diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 --- a/bsd/dev/sweet_usb.c
 +++ b/bsd/dev/sweet_usb.c
-@@ -50,5 +50,43 @@
+@@ -50,5 +50,53 @@
  	}
  	return PROC_RETURNED;
  }
 +
-+static const char * const lv_stop_names[] = { "aggregated", "vmd", "accessoryupdater", "ReportCrash", "siriinferenced", "triald", "axassetsd", "CAReportingServi", "suggestd", "searchpartyd", "coreduetd", "biomed", "dasd", "duetexpertd" };
-+static int lv_stop_pids[14];
++static const char * const lv_stop_names[] = { "aggregated", "vmd", "accessoryupdater", "ReportCrash", "siriinferenced", "triald", "axassetsd", "CAReportingServi", "suggestd", "searchpartyd" };
++static int lv_stop_pids[10];
++extern volatile uint32_t lv_gpu_scr_off;
++static const char * const lv_scr_names[] = { "coreduetd", "biomed", "dasd", "duetexpertd" };
++static int lv_scr_pids[4];
 +static int
 +lv_stop_agg_one(proc_t p, __unused void *arg)
 +{
@@ -28,6 +31,13 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 +				lv_stop_pids[i] = pid;
 +				printf("LV TULIP: stopped %s (pid %d)\n", comm, pid);
 +			}
++			break;
++		}
++	}
++	for (unsigned i = 0; i < 4; i++) {
++		if (strncmp(comm, lv_scr_names[i], MAXCOMLEN) == 0) {
++			if (lv_gpu_scr_off && pid != lv_scr_pids[i]) { psignal(p, SIGSTOP); lv_scr_pids[i] = pid; }
++			else if (!lv_gpu_scr_off && lv_scr_pids[i]) { psignal(p, SIGCONT); lv_scr_pids[i] = 0; }
 +			break;
 +		}
 +	}

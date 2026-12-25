@@ -95,7 +95,7 @@ diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMet
  	(void)PE_parse_boot_argn("lv_gradual", &cd_gradual, sizeof(cd_gradual));
 @@ -1278,3 +1278,4 @@
  		lines++;
-+		if ((lines % 10) == 1) lv_stop_agg_poll();
++		static uint32_t loff; if (lv_gpu_scr_off != loff || (lines % 10) == 1) { loff = lv_gpu_scr_off; lv_stop_agg_poll(); }
 -		IOSleep(period_ms);
 +		IOSleep((lv_gpu_scr_off && quiet) ? 10000u : period_ms);
  	}
