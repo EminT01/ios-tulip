@@ -1,4 +1,3 @@
-static UILabel *gPcBadge;
 static void pcConnected(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!gPcBadge) return;

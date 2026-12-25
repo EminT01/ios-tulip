@@ -1,4 +1,5 @@
 #define TRGB(r,g,b) [UIColor colorWithRed:(r)/255.0 green:(g)/255.0 blue:(b)/255.0 alpha:1]
+static UILabel *gPcBadge;
 static UIButton *mkBtn(NSString *t, UIColor *bg, id tgt, SEL act) {
     UIButton *b=[UIButton buttonWithType:1]; [b setTitle:t forState:0];
     b.titleLabel.font=[UIFont boldSystemFontOfSize:14]; b.backgroundColor=bg;
