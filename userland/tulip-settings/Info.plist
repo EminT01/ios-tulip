@@ -9,5 +9,5 @@
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSRequiresIPhoneOS</key><true/>
-<key>CFBundleIconFiles</key><array><string>AppIcon.png</string></array><key>UILaunchScreen</key><dict/>
+<key>CFBundleIconFiles</key><array><string>AppIcon.png</string></array><key>CFBundleIconFiles</key><array><string>AppIcon.png</string></array><key>UILaunchScreen</key><dict/>
 </dict></plist>
