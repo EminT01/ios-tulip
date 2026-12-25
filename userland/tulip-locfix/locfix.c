@@ -1,28 +1,14 @@
 /*
  * SPDX-License-Identifier: MIT
  *
- * libtulip-locfix.dylib — unblock locationd & Settings -> Privacy & Security on ios-tulip (iOS 16.7.16).
+ * libtulip-locfix.dylib — unblock locationd, Privacy & Security -> Location Services,
+ * and seed initial LocationServicesEnabledIn8.0 + MobileGestalt capabilities on ios-tulip (iOS 16.7.16).
  *
  * Adapted from frxncyyy/ios-denniz (locfix2, MIT) and melvincarroz/ios-hyper
- * (components/location/inject_locationd.c, MIT).
+ * (components/location/inject_locationd.c & darwin/userland/mg_extra.c, MIT).
  *
- * Root cause on non-FairPlay XNU ports:
- *   1. locationd creates a CLMescalSigner on one of its dispatch silos and calls
- *      -[CLMescalSigner initInSilo:], which performs a synchronous FairPlay SAP MIG request
- *      to fairplayd.H2. Without FairPlayIOKit, fairplayd exits immediately and never replies,
- *      deadlocking the silo, locationd's main queue, Settings -> Privacy & Security, and any
- *      app waiting synchronously on CoreLocation authorization at launch.
- *      Apple's own failure branch in -[CLMescalSigner initInSilo:] simply releases `self`
- *      and returns `nil`, continuing without Mescal signing. Replacing `initInSilo:` with
- *      that exact failure return avoids the deadlock cleanly.
- *   2. Guard -[NSURL checkResourceIsReachableAndReturnError:] for directory file URLs whose
- *      symlink target does not exist on the unpacked HFS+ rootfs (prevents strlen(NULL) SIGSEGV
- *      during LocationBundles client registration).
- *   3. Disable CLSilo shared cohort queues when CLAutoCohortUtilities is present.
- *
- * Standby-friendly by design: spawns zero background polling threads by default so screen-off
- * idle current (~82 mA on tulip) is completely unaffected. Pass `lv_locfix_watch=1` in boot-args
- * to enable an optional 30 s diagnostic spin watchdog.
+ * Uses only libobjc + Foundation classes (linked via -framework Foundation -lobjc) so no extra
+ * link flags are required.
  */
 
 #include <errno.h>
@@ -53,6 +39,18 @@
 #define REACHABLE_TYPES    "B24@0:8^@16"
 #define NO_SUCH_FILE       260
 
+#define MG_CACHE_PATH "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist"
+/* base64(MD5("MGCopyAnswer" + name))[:22] */
+#define MG_KEY_LOCATION_SERVICES "0pY9r1XBV1duZ8HO3tBvFg"
+#define MG_KEY_GPS               "ZiSlYxYSkyaYImU3lrSXWw"
+
+#define LOCD_PREF_PATH "/private/var/mobile/Library/Preferences/com.apple.locationd.plist"
+#define MOBILE_UID     501
+
+/* NSPropertyListBinaryFormat_v1_0 = 200, NSPropertyListMutableContainersAndLeaves = 2 */
+#define NS_PLIST_BINARY_V1       200UL
+#define NS_PLIST_MUTABLE_ALL     2UL
+
 static int g_console = -1;
 static IMP g_orig_init_in_silo = NULL;
 static IMP g_orig_reachable = NULL;
@@ -82,6 +80,238 @@ locfix_say(const char *fmt, ...)
 	if (fd >= 0) {
 		(void)write(fd, line, (size_t)n);
 		close(fd);
+	}
+}
+
+/* ---- Helpers using Objective-C runtime on Foundation classes ---- */
+
+static id
+nsstr(const char *s)
+{
+	Class cls = objc_getClass("NSString");
+	if (cls == Nil || s == NULL) {
+		return nil;
+	}
+	return ((id (*)(Class, SEL, const char *))objc_msgSend)(cls,
+	    sel_registerName("stringWithUTF8String:"), s);
+}
+
+static id
+nsbool_true(void)
+{
+	Class cls = objc_getClass("NSNumber");
+	if (cls == Nil) {
+		return nil;
+	}
+	return ((id (*)(Class, SEL, bool))objc_msgSend)(cls,
+	    sel_registerName("numberWithBool:"), true);
+}
+
+static id
+load_mutable_plist_dict(const char *path, struct stat *st_out)
+{
+	struct stat st;
+	Class data_cls = objc_getClass("NSData");
+	Class ser_cls = objc_getClass("NSPropertyListSerialization");
+	Class dict_cls = objc_getClass("NSDictionary");
+	id path_str, data, plist;
+	unsigned long fmt = 0;
+	id err = nil;
+
+	if (data_cls == Nil || ser_cls == Nil || dict_cls == Nil) {
+		return nil;
+	}
+	if (stat(path, &st) != 0 || st.st_size <= 0 || st.st_size > (8 * 1024 * 1024)) {
+		return nil;
+	}
+	if (st_out != NULL) {
+		*st_out = st;
+	}
+	path_str = nsstr(path);
+	if (path_str == nil) {
+		return nil;
+	}
+	data = ((id (*)(Class, SEL, id))objc_msgSend)(data_cls,
+	    sel_registerName("dataWithContentsOfFile:"), path_str);
+	if (data == nil) {
+		return nil;
+	}
+	plist = ((id (*)(Class, SEL, id, unsigned long, unsigned long *, id *))objc_msgSend)(ser_cls,
+	    sel_registerName("propertyListWithData:options:format:error:"),
+	    data, NS_PLIST_MUTABLE_ALL, &fmt, &err);
+	if (plist == nil) {
+		return nil;
+	}
+	if (!((bool (*)(id, SEL, Class))objc_msgSend)(plist,
+	    sel_registerName("isKindOfClass:"), dict_cls)) {
+		return nil;
+	}
+	return plist;
+}
+
+static bool
+save_binary_plist_atomic(const char *path, id plist, uid_t uid, gid_t gid, mode_t mode)
+{
+	char tmp[512];
+	Class ser_cls = objc_getClass("NSPropertyListSerialization");
+	id err = nil, out_data;
+	const void *bytes;
+	unsigned long len;
+	int fd;
+	ssize_t wr;
+
+	if (ser_cls == Nil || plist == nil) {
+		return false;
+	}
+	out_data = ((id (*)(Class, SEL, id, unsigned long, unsigned long, id *))objc_msgSend)(ser_cls,
+	    sel_registerName("dataWithPropertyList:format:options:error:"),
+	    plist, NS_PLIST_BINARY_V1, 0UL, &err);
+	if (out_data == nil) {
+		return false;
+	}
+	bytes = ((const void *(*)(id, SEL))objc_msgSend)(out_data, sel_registerName("bytes"));
+	len = ((unsigned long (*)(id, SEL))objc_msgSend)(out_data, sel_registerName("length"));
+	if (bytes == NULL || len == 0) {
+		return false;
+	}
+	snprintf(tmp, sizeof(tmp), "%s.locfix", path);
+	fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, mode);
+	if (fd < 0) {
+		return false;
+	}
+	wr = write(fd, bytes, (size_t)len);
+	(void)fsync(fd);
+	close(fd);
+	if (wr != (ssize_t)len) {
+		unlink(tmp);
+		return false;
+	}
+	(void)chown(tmp, uid, gid);
+	(void)chmod(tmp, mode);
+	if (rename(tmp, path) != 0) {
+		unlink(tmp);
+		return false;
+	}
+	return true;
+}
+
+static id
+dict_get(id dict, const char *key)
+{
+	id k = nsstr(key);
+	if (dict == nil || k == nil) {
+		return nil;
+	}
+	return ((id (*)(id, SEL, id))objc_msgSend)(dict, sel_registerName("objectForKey:"), k);
+}
+
+static void
+dict_set(id dict, const char *key, id val)
+{
+	id k = nsstr(key);
+	if (dict == nil || k == nil || val == nil) {
+		return;
+	}
+	((void (*)(id, SEL, id, id))objc_msgSend)(dict, sel_registerName("setObject:forKey:"), val, k);
+}
+
+static bool
+obj_is_true(id obj)
+{
+	if (obj == nil) {
+		return false;
+	}
+	if (!((bool (*)(id, SEL, SEL))objc_msgSend)(obj,
+	    sel_registerName("respondsToSelector:"), sel_registerName("boolValue"))) {
+		return false;
+	}
+	return ((bool (*)(id, SEL))objc_msgSend)(obj, sel_registerName("boolValue"));
+}
+
+static void
+ensure_mg_location_capabilities(void)
+{
+	Class pool_cls = objc_getClass("NSAutoreleasePool");
+	Class mdict_cls = objc_getClass("NSMutableDictionary");
+	Class dict_cls = objc_getClass("NSDictionary");
+	id pool = pool_cls != Nil ? ((id (*)(Class, SEL))objc_msgSend)(pool_cls, sel_registerName("new")) : nil;
+	struct stat st;
+	id cache = load_mutable_plist_dict(MG_CACHE_PATH, &st);
+	id extra, yes = nsbool_true();
+	bool changed = false;
+
+	if (cache != nil && yes != nil && mdict_cls != Nil && dict_get(cache, "CacheData") != nil) {
+		extra = dict_get(cache, "CacheExtra");
+		if (extra == nil || !((bool (*)(id, SEL, Class))objc_msgSend)(extra,
+		    sel_registerName("isKindOfClass:"), dict_cls)) {
+			extra = ((id (*)(Class, SEL))objc_msgSend)(mdict_cls, sel_registerName("dictionary"));
+			dict_set(cache, "CacheExtra", extra);
+		}
+		if (extra != nil) {
+			if (!obj_is_true(dict_get(extra, MG_KEY_LOCATION_SERVICES))) {
+				dict_set(extra, MG_KEY_LOCATION_SERVICES, yes);
+				changed = true;
+			}
+			if (!obj_is_true(dict_get(extra, MG_KEY_GPS))) {
+				dict_set(extra, MG_KEY_GPS, yes);
+				changed = true;
+			}
+		}
+		if (changed) {
+			bool ok = save_binary_plist_atomic(MG_CACHE_PATH, cache,
+			    st.st_uid, st.st_gid, st.st_mode & 07777);
+			locfix_say("tulip-locfix: enabled location-services & gps in MobileGestalt CacheExtra (%s)\n",
+			    ok ? "ok" : "write failed");
+		}
+	}
+	if (pool != nil) {
+		((void (*)(id, SEL))objc_msgSend)(pool, sel_registerName("drain"));
+	}
+}
+
+static void
+ensure_dir(const char *path, uid_t uid, gid_t gid, mode_t mode)
+{
+	struct stat st;
+	if (stat(path, &st) != 0) {
+		if (mkdir(path, mode) == 0) {
+			(void)chown(path, uid, gid);
+			(void)chmod(path, mode);
+		}
+	}
+}
+
+static void
+ensure_location_switch_default(void)
+{
+	Class pool_cls = objc_getClass("NSAutoreleasePool");
+	Class mdict_cls = objc_getClass("NSMutableDictionary");
+	id pool = pool_cls != Nil ? ((id (*)(Class, SEL))objc_msgSend)(pool_cls, sel_registerName("new")) : nil;
+	struct stat st;
+	id dict, yes = nsbool_true();
+
+	ensure_dir("/private/var/root/Library", 0, 0, 0755);
+	ensure_dir("/private/var/root/Library/Caches", 0, 0, 0755);
+	ensure_dir("/private/var/root/Library/Caches/locationd", 0, 0, 0755);
+	ensure_dir("/private/var/db/locationd", 0, 0, 0755);
+	ensure_dir("/private/var/mobile/Library/locationd", MOBILE_UID, MOBILE_UID, 0755);
+
+	if (mdict_cls != Nil && yes != nil) {
+		dict = load_mutable_plist_dict(LOCD_PREF_PATH, &st);
+		if (dict == nil) {
+			dict = ((id (*)(Class, SEL))objc_msgSend)(mdict_cls, sel_registerName("dictionary"));
+		}
+		/* Only seed when unset so we never override a user's explicit OFF toggle */
+		if (dict != nil && dict_get(dict, "LocationServicesEnabledIn8.0") == nil) {
+			dict_set(dict, "LocationServicesEnabledIn7.0", yes);
+			dict_set(dict, "LocationServicesEnabledIn8.0", yes);
+			if (save_binary_plist_atomic(LOCD_PREF_PATH, dict, MOBILE_UID, MOBILE_UID, 0600)) {
+				locfix_say("tulip-locfix: seeded initial LocationServicesEnabledIn8.0 = true\n");
+			}
+		}
+	}
+	if (pool != nil) {
+		((void (*)(id, SEL))objc_msgSend)(pool, sel_registerName("drain"));
 	}
 }
 
@@ -173,10 +403,7 @@ hook_reachable(id self, SEL sel, id *error)
 	}
 	if (error != NULL) {
 		Class err_cls = objc_getClass("NSError");
-		Class str_cls = objc_getClass("NSString");
-		id domain = str_cls == Nil ? nil :
-		    ((id (*)(Class, SEL, const char *))objc_msgSend)(str_cls,
-		    sel_registerName("stringWithUTF8String:"), "NSCocoaErrorDomain");
+		id domain = nsstr("NSCocoaErrorDomain");
 		*error = (err_cls == Nil || domain == nil) ? nil :
 		    ((id (*)(Class, SEL, id, long, id))objc_msgSend)(err_cls,
 		    sel_registerName("errorWithDomain:code:userInfo:"), domain, (long)NO_SUCH_FILE, nil);
@@ -291,6 +518,8 @@ tulip_locfix_init(void)
 		return;
 	}
 	g_console = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
+	ensure_mg_location_capabilities();
+	ensure_location_switch_default();
 	separate_silos();
 	guard_bundle_paths();
 	if (!try_hook_mescal_signer()) {
