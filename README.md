@@ -28,12 +28,12 @@ phone's own hardware. No emulation, no virtual machine.
 
 ## Status
 
-_Last updated: 2026-12-24_
+_Last updated: 2026-12-25_
 
 | | Feature | Notes |
 |:-:|---|---|
 | ✅ | SpringBoard, apps, keyboard, Safari | [Safari black-screen write-up](docs/SAFARI-BLACK-SCREEN-FIX.md) |
-| ✅ | 8 cores | 4× Gold (16K pages) 300 MHz–2.457 GHz + 4× Silver (4K) 300 MHz–2.016 GHz; gradual governor + Stage 2 uV (`2018`/`2019`) & kernel-only thermal (`lv_therm_ios=0`) |
+| ✅ | 8 cores | 4× Gold (16K pages) 300 MHz–2.457 GHz + 4× Silver (4K) 300 MHz–2.016 GHz; gradual governor + 600 MHz PLL-off + uV (`2018`/`2019`/`2021`) & kernel-only thermal (`lv_therm_ios=0`) |
 | ✅ | GPU | Adreno 509 at 430 MHz, Mesa |
 | ✅ | Display, touch, haptics | 1080×2280, 60 Hz, `@2x` 828×1792 canvas |
 | ✅ | Camera | Rear (`S5K2L7`) + front (`S5K3T1`), photo, video, fast hot-switch (`lv_cam_hot=1`); rear depth (`S5K5E8`) verified |
@@ -42,9 +42,11 @@ _Last updated: 2026-12-24_
 | ✅ | Kernel-side default boot-args | patch `2011` (`tulip_defaults=0` to disable) |
 | ✅ | Bluetooth | WCN3990 UART1 @ 3.2 Mbit/s, A2DP audio (`tulip-mixed-gpu-cam-bt.adt`, `2015`) |
 | ✅ | On-device IPA installer | `TulipIPA.app` (`2013`) — installs decrypted `.ipa`s |
-| ✅ | Power & standby | 300 MHz + Stage 2 uV (`2018`/`2019`), idle `SIGSTOP` (`2012`/`2017`) → **~82 mA** standby (min `73 mA`, ~49 h) & **~297 mA** active; Power Off/Restart (`1609`) |
+| ✅ | Power & standby | 300 MHz + 600 MHz PLL-off + uV (`2018`/`2019`/`2021`), idle `SIGSTOP` (`2012`/`2017`) → **~65–70 mA** daily (`76 mA` w/ log) & **~297 mA** active; Power Off/Restart (`1609`) |
 | 🧪 | Portrait mode | Dual rear + depth verified (`lv_cam_tele=1`); renderer needs A509 `LVMetal.cache` |
-| ❌ | Cellular calls, GPS, USB `lockdownd` | Blocked by baseband activation / `fairplayd.H2` DRM |
+| ✅ | GPS / Location, Privacy & Date/Time | `libtulip-locfix.dylib` (`2020`) + `lv_pds=1` — Location Services & Date/Time work |
+| ✅ | Apple Weather & on-device SAP | Live forecasts via `sapd-ios` (Unicorn+CoreFP) + `libtulip-mescal.dylib` (`2022`) |
+| ❌ | Cellular calls, App Store, USB `lockdownd` | Baseband activation / `fairplayd.H2` (App Store needs `inject_store`) |
 
 ✅ works · 🧪 in testing · 🟡 partial · ❌ not working
 

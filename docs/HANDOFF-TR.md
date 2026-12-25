@@ -1,6 +1,6 @@
 # ios-tulip — Mühendislik Devir Teslim Notları (TR)
 
-> Güncel durum: [README → Status](../README.md#status) · İngilizce Devir Teslim: [HANDOFF.md](HANDOFF.md) · Türkçe Rehber: [REHBER.md](REHBER.md) · İngilizce Rehber: [GUIDE.md](GUIDE.md) · Son güncelleme: 2026-12-24
+> Güncel durum: [README → Status](../README.md#status) · İngilizce Devir Teslim: [HANDOFF.md](HANDOFF.md) · Türkçe Rehber: [REHBER.md](REHBER.md) · İngilizce Rehber: [GUIDE.md](GUIDE.md) · Son güncelleme: 2026-12-25
 
 ## Proje ve Dallar
 Xiaomi Redmi Note 6 Pro (`tulip`, Qualcomm SDM636, Adreno 509, 3 GB RAM) üzerinde doğrudan çalışan yerel **iOS 16.7.16 (`20H392`, iPhone X `D22AP`)**.
@@ -9,13 +9,13 @@ Xiaomi Redmi Note 6 Pro (`tulip`, Qualcomm SDM636, Adreno 509, 3 GB RAM) üzerin
 - **`old-main` (eski 4K `VINCE` — DOKUNULMAZ):** İlk çalışan CPU-render portun hatırası/referansı olarak olduğu gibi bırakıldı.
 
 ## Mevcut Durum (`main`)
-- **CPU ve Pil:** 4× Gold (16K, 0.3–2.457 GHz) + 4× Silver (4K, 0.3–2.016 GHz); ekran kapalıyken 8 çekirdek 300 MHz (`GPLL0 ÷ 2`, iki CPU PLL'i de kapalı) + Aşama 2 uV (`2018`/`2019`), kademeli governor, yalnızca kernel termali (`lv_therm_ios=0`) ve boşta `SIGSTOP` (`2012`/`2017`) → **`81.8 mA` bekleme (min `73 mA`, ~48.9 saat)** ve **`296.6 mA` (`1.12 W`) ekran açık**.
+- **CPU ve Pil:** 4× Gold (16K, 0.3–2.457 GHz) + 4× Silver (4K, 0.3–2.016 GHz); ekran kapalıyken 8 çekirdek 300 MHz (`GPLL0 ÷ 2`, iki CPU PLL'i de kapalı) + Aşama 2 uV (`2018`/`2019`), kademeli governor, yalnızca kernel termali (`lv_therm_ios=0`) ve boşta `SIGSTOP` (`2012`/`2017`) → **`76 mA` bekleme (`sweetlog=1`, günlük ~65–70 mA)** ve **`296.6 mA` (`1.12 W`) ekran açık**.
 - **GPU ve Ekran:** Adreno 509 @ 430 MHz (`LVMetal` + Mesa), 60 Hz `@2x` (`828×1792`), WLED parlaklık kontrolü, panel uyku/uyanma, titreşim ve çalışan Safari (`sRGB` ADT; bkz. [SAFARI-BLACK-SCREEN-FIX.md](SAFARI-BLACK-SCREEN-FIX.md)).
 - **Kamera, Ses ve Bağlantı:** Ön (`S5K3T1`) + arka (`S5K2L7` AF+CCM) + arka derinlik (`S5K5E8`), karanlık oda `lumaboost`, Wi-Fi, Bluetooth A2DP (`2015`), TAS2557 amplifikatör, 3.5 mm jak otomatik algılama (`1277`), `TulipIPA.app` (`2013`), iOS Kapat / Yeniden Başlat (`1609`).
 - **Açık İşler:**
   - Portre modu renderer'ı için Adreno 509 uyumlu `LVMetal.cache` gerekiyor (günlük imajlarda 24 bayt boş `LVMC0003` cache kullanılır).
   - Donanımsal S3 derin uyku yok (mevcut ~81.8 mA ort. / 73 mA min tabanı 8 çekirdek 300 MHz + uV + PLL kapalı ile elde edildi).
-  - GPS (`locationd`), USB `lockdownd` (port 62078), Gizlilik ve Güvenlik ayarları ile hücresel sesli aramalar `fairplayd.H2` DRM / Apple baseband aktivasyon biletlerine takılıyor.
+  - USB `lockdownd` (port 62078), App Store (`inject_store` bekliyor) ve hücresel sesli aramalar `fairplayd.H2` DRM / Apple baseband aktivasyon biletlerine takılıyor.
 
 ---
 
@@ -75,3 +75,8 @@ Xiaomi Redmi Note 6 Pro (`tulip`, Qualcomm SDM636, Adreno 509, 3 GB RAM) üzerin
 - **Neden iOS Termal Kapatılıp Kernel Termali Bırakıldı (`2011`: `lv_therm_ios=0`):** iPhone X (`D22AP`) için ayarlı iOS `thermalmonitord`, SDM636'da 48-54 °C'de uyumsuz 441/1500 mW CPU ve 548 mW GPU sınırı dayatıp Gold'u 1113/1401 MHz'e, GPU'yu 300 MHz'e kilitliyordu. Kapatılınca XNU'nun gerçek SDM636 TSENS sensörlü **`thermal_guard()`** koruması aktif kalır.
 - **Aşama 2 uV (`2019`):** Gold `640/684/748/964 mV`, Silver `600/768/880/948 mV` (AGNi CPR tabanının 70-160 mV üstünde).
 - **Pilde doğrulandı:** Bekleme `81.8 mA` (`315 mW`, min `73 mA`, ~48.9 sa); ekran açık (`491 sn`) `296.6 mA` (`1120 mW`), `340 sn` `2457 MHz`, `39-69 °C`, `cap 128`, `rec: 0`, `ERR: 0`.
+
+### 2026-12-25 — Kilometre Taşları: GPS/Gizlilik/Saat (`2020`), Verimlilik & Derin Bekleme (`2017`/`2021`), Canlı Hava Durumu & `sapd-ios` (`2022`)
+- **GPS, Gizlilik ve Tarih/Saat (`2020`, `libtulip-locfix.dylib`):** `-[CLMescalSigner initInSilo:]` + `CLSilo` bypass ve `lv_pds=1` ile Konum Servisleri menüsü, GPS ve Tarih/Saat ayarları donmadan aktif çalışıyor.
+- **Verimlilik & Derin Bekleme (`2017` + `2021`):** `595/600 MHz` PLL-kapalı boşta adım (`l=31`, `652/616 mV`), tam Silver/Gold uV, yalnızca ekran kapalıyken `SIGSTOP`/`SIGCONT` (`coreduetd`, `biomed`, `dasd`, `duetexpertd`) + 10 güvenli daemon ve `sweetlog=0` uyumlu `metrics_thread` yoklaması. Doğrulandı: ekran kapalı CPU `all 7–14` (18× düşüş), `30–31 °C`, **`76 mA`** (`sweetlog=1`) / günlük **`~65–70 mA`**.
+- **Canlı Apple Hava Durumu & Cihaz İçi SAP (`2022`, `sapd-ios`):** `sapd-ios` (Go + `ipatool v2.7.0` + Unicorn 2.1.4 + CoreFP) `macos-15-intel`'de cross-build edilip Wi-Fi `backboardd` puller ile `/var/mobile/sapd/`'ye kuruldu (`127.0.0.1:8099/sign`, `200 OK` 501 B imza), `libtulip-mescal.dylib` (`mkpayload_tulip.py`) enjekte edildi. Canlı Hava Durumu cihazda doğrulandı.

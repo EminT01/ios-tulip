@@ -1,6 +1,6 @@
 # ios-tulip — Engineering Handoff Notes
 
-> Current status: [README → Status](../README.md#status) · English Guide: [GUIDE.md](GUIDE.md) · Turkish Guide: [REHBER.md](REHBER.md) · Last updated: 2026-12-24
+> Current status: [README → Status](../README.md#status) · English Guide: [GUIDE.md](GUIDE.md) · Turkish Guide: [REHBER.md](REHBER.md) · Last updated: 2026-12-25
 
 ## Project & Branches
 Native **iOS 16.7.16 (`20H392`, iPhone X `D22AP`)** running directly on Xiaomi Redmi Note 6 Pro (`tulip`, Qualcomm SDM636, Adreno 509, 3 GB RAM).
@@ -9,13 +9,13 @@ Native **iOS 16.7.16 (`20H392`, iPhone X `D22AP`)** running directly on Xiaomi R
 - **`old-main` (legacy 4K `VINCE` — DO NOT TOUCH):** Preserved untouched as a reference/keepsake of the first working CPU-rendered port.
 
 ## Current Status (`main`)
-- **CPU & Power:** 4× Gold (16K, 0.3–2.457 GHz) + 4× Silver (4K, 0.3–2.016 GHz); screen-off 8-core 300 MHz (`GPLL0 ÷ 2`, both CPU PLLs off) + Stage 2 uV (`2018`/`2019`), gradual governor, kernel-only thermal (`lv_therm_ios=0`), idle `SIGSTOP` (`2012`/`2017`) → **`81.8 mA` standby (min `73 mA`, ~48.9 h)** & **`296.6 mA` (`1.12 W`) active**.
+- **CPU & Power:** 4× Gold (16K, 0.3–2.457 GHz) + 4× Silver (4K, 0.3–2.016 GHz); screen-off 8-core 300 MHz (`GPLL0 ÷ 2`, both CPU PLLs off) + Stage 2 uV (`2018`/`2019`), gradual governor, kernel-only thermal (`lv_therm_ios=0`), idle `SIGSTOP` (`2012`/`2017`) → **`76 mA` standby (`sweetlog=1`, ~65–70 mA daily)** & **`296.6 mA` (`1.12 W`) active**.
 - **GPU & Display:** Adreno 509 @ 430 MHz (`LVMetal` + Mesa), 60 Hz `@2x` (`828×1792`), WLED backlight, panel sleep/wake, haptics, and working Safari (`sRGB` ADT; see [SAFARI-BLACK-SCREEN-FIX.md](SAFARI-BLACK-SCREEN-FIX.md)).
 - **Camera, Audio & Comms:** Front (`S5K3T1`) + rear (`S5K2L7` AF+CCM) + rear depth (`S5K5E8`), dark-room `lumaboost`, Wi-Fi, Bluetooth A2DP (`2015`), TAS2557 amp, 3.5 mm jack auto-detect (`1277`), `TulipIPA.app` (`2013`), iOS Power Off / Restart (`1609`).
 - **Open Items:**
   - Portrait mode renderer needs an Adreno 509 `LVMetal.cache` (daily builds keep a 24-byte empty `LVMC0003` cache).
   - No hardware S3 suspend (current ~81.8 mA avg / 73 mA min floor is achieved with 8-core 300 MHz + uV + PLLs off).
-  - GPS (`locationd`), USB `lockdownd` (port 62078), Privacy & Security settings, and cellular voice calls are blocked by `fairplayd.H2` DRM / Apple baseband activation tickets.
+  - USB `lockdownd` (port 62078), App Store (`inject_store` pending), and cellular voice calls are blocked by `fairplayd.H2` DRM / Apple baseband activation tickets.
 
 ---
 
@@ -75,3 +75,8 @@ Native **iOS 16.7.16 (`20H392`, iPhone X `D22AP`)** running directly on Xiaomi R
 - **Kernel-Only Thermal (`2011`: `lv_therm_ios=0`):** iOS `thermalmonitord` (D22AP) enforced mismatched 441/1500 mW CPU & 548 mW GPU caps at 48-54 C, locking Gold to 1113/1401 MHz & GPU to 300 MHz. Disabling it keeps XNU's native SDM636 TSENS `thermal_guard()` active.
 - **Stage 2 uV (`2019`):** Gold `640/684/748/964 mV`, Silver `600/768/880/948 mV` (70-160 mV above AGNi CPR floor).
 - **Verified:** Standby `81.8 mA` (`315 mW`, min `73 mA`, ~48.9 h); active (`491 s`) `296.6 mA` (`1120 mW`), `340 s` @ `2457 MHz`, `39-69 C`, `cap 128`, `rec: 0`, `ERR: 0`.
+
+### 2026-12-25 — Milestones: GPS/Privacy/Date (`2020`), Efficiency Idle (`2017`/`2021`), Live Weather & `sapd-ios` (`2022`)
+- **GPS / Privacy / Date & Time (`2020`, `libtulip-locfix.dylib`):** Bypassed `-[CLMescalSigner initInSilo:]` + `CLSilo` cohorts with `lv_pds=1`; Location Services & Date/Time menus open cleanly, GPS active.
+- **Efficiency & Deep Idle (`2017` + `2021`):** Added `595/600 MHz` PLL-off idle step (`l=31`, `652/616 mV`), full Silver/Gold uV, screen-off-only `SIGSTOP`/`SIGCONT` (`coreduetd`, `biomed`, `dasd`, `duetexpertd`) + 10 always-stopped daemons, `sweetlog=0` safe polling. Verified: screen-off CPU `all 7–14` (18× drop), `30–31 °C`, **`76 mA`** (`sweetlog=1`) / **`~65–70 mA`** daily.
+- **Live Apple Weather & On-Device SAP (`2022`, `sapd-ios`):** Cross-built `sapd-ios` (Go + `ipatool v2.7.0` + Unicorn 2.1.4 + CoreFP) on `macos-15-intel`, installed to `/var/mobile/sapd/` via Wi-Fi `backboardd` puller (`127.0.0.1:8099/sign`, `200 OK` 501 B sig), injected `libtulip-mescal.dylib` (`mkpayload_tulip.py` updated). Live Weather verified on device.
