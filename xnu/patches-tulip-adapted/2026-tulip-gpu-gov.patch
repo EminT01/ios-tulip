@@ -1,9 +1,8 @@
 From: tulip <tulip@localhost>
-Subject: [PATCH] tulip: 572mV screen-off uV default + safe-park live 700/750MHz multi-step GPU clock
+Subject: [PATCH] tulip: 572mV uV + multi-step GPU gov + VDD_MX rwmx OC
 
 ---
 diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMetrics.cpp
-index 55dd539..f41e0e2 100644
 --- a/iokit/Kernel/arm/LavenderMetrics.cpp
 +++ b/iokit/Kernel/arm/LavenderMetrics.cpp
 @@ -652,7 +652,7 @@ cv_goto(uint32_t mv)
@@ -25,15 +24,27 @@ index 55dd539..f41e0e2 100644
  #if defined(TOPAZ_4K) || defined(TOPAZ_MIXED)
  /* ---- lavender (mk_silverdvfs.py): the Silver cluster's clock and rail (PM660 S1) by its load ---- */
 diff --git a/iokit/Kernel/arm/TopazRpm.cpp b/iokit/Kernel/arm/TopazRpm.cpp
-index 3b13299..f1eb88e 100644
 --- a/iokit/Kernel/arm/TopazRpm.cpp
 +++ b/iokit/Kernel/arm/TopazRpm.cpp
-@@ -1531,12 +1531,25 @@ lv_gpu_grade_step(void)
- static void
+@@ -1532,11 +1532,38 @@ static void
  lv_gpu_clock(bool high)
  {
-+	static uint32_t pll_cur = 647;
++	static uint32_t pll_cur = 0;
++	static bool mx_hi = false;
++	static volatile uint32_t *lv_ma = NULL;
 +	uint32_t hi = lv_gpu_hi_mhz;
++	if (!pll_cur) pll_cur = hi;
++	if (hi > 430) {
++		if (!mx_hi) {
++			for (uint32_t st = 0; st < 2; st++) {
++				topaz_rpm_write(st, 0x786d7772u, 0, 0x6e657773u, 1);
++				topaz_rpm_write(st, 0x786d7772u, 0, 0x6c766c76u, 0x180);
++			}
++			IODelay(3000); mx_hi = true;
++		}
++		if (!lv_ma) lv_ma = (volatile uint32_t *)ml_io_map(0x01fcf000, 0x1000);
++		if (lv_ma && (lv_ma[1] & 1u)) { lv_ma[1] &= ~1u; IODelay(10); }
++	}
 +	if (hi > 610 && hi <= 750 && hi != pll_cur && lv_gpucc) {
 +		lv_gpu_rcg(5, 3, 300); IODelay(50);
 +		if (lv_gpu_pll(0, hi)) { lv_gpu_pll_ok = true; pll_cur = hi; }
@@ -49,7 +60,7 @@ index 3b13299..f1eb88e 100644
 -		lv_gpu_rcg(1, lv_gpu_top_div, lv_gpu_div_mhz(lv_gpu_top_div));  /* (mk_gpugrade.py) */
 -	} else {
 +	} else if (hi <= 450 && lv_gpu_pll_ok) {
-+		lv_gpu_rcg(1, 5, (pll_cur * 2) / 3);
++		lv_gpu_rcg(1, pll_cur <= 450 ? 3 : 5, pll_cur <= 450 ? pll_cur : (pll_cur * 2) / 3);
 +	} else if (hi <= 610 || !lv_gpu_pll_ok) {
  		lv_gpu_rcg(5, 1, 600);
 +	} else {
