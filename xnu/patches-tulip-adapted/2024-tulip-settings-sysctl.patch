@@ -66,7 +66,7 @@ diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
 +	err = SYSCTL_IN(req, &v, sizeof(v));
 +	if (err) return err;
 +	if (a2 == 5) tulip_set_cpu_profile(v);
-+	else if (a2 == 6 && v >= 266 && v <= 647) lv_gpu_hi_mhz = (uint32_t)v;
++	else if (a2 == 6 && v >= 266 && v <= 750) lv_gpu_hi_mhz = (uint32_t)v;
 +	else if (a2 == 7) tulip_set_off_uv_mv(v);
 +	else if (a2 == 8) tulip_set_off_cap(v);
 +	else if (a2 == 9) s_isp_tele = v ? 1u : 0u;

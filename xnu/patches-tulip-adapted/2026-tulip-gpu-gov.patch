@@ -1,5 +1,5 @@
 From: tulip <tulip@localhost>
-Subject: [PATCH] tulip: 572mV screen-off uV default + glitch-free multi-step GPU clock
+Subject: [PATCH] tulip: 572mV screen-off uV default + safe-park live 700/750MHz multi-step GPU clock
 
 ---
 diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMetrics.cpp
@@ -25,26 +25,35 @@ index 55dd539..f41e0e2 100644
  #if defined(TOPAZ_4K) || defined(TOPAZ_MIXED)
  /* ---- lavender (mk_silverdvfs.py): the Silver cluster's clock and rail (PM660 S1) by its load ---- */
 diff --git a/iokit/Kernel/arm/TopazRpm.cpp b/iokit/Kernel/arm/TopazRpm.cpp
-index 3b13299..c44007a 100644
+index 3b13299..f1eb88e 100644
 --- a/iokit/Kernel/arm/TopazRpm.cpp
 +++ b/iokit/Kernel/arm/TopazRpm.cpp
-@@ -1532,11 +1532,16 @@ static void
+@@ -1531,12 +1531,25 @@ lv_gpu_grade_step(void)
+ static void
  lv_gpu_clock(bool high)
  {
++	static uint32_t pll_cur = 647;
++	uint32_t hi = lv_gpu_hi_mhz;
++	if (hi > 610 && hi <= 750 && hi != pll_cur && lv_gpucc) {
++		lv_gpu_rcg(5, 3, 300); IODelay(50);
++		if (lv_gpu_pll(0, hi)) { lv_gpu_pll_ok = true; pll_cur = hi; }
++		else if (lv_gpu_pll(0, 647)) { lv_gpu_pll_ok = true; pll_cur = lv_gpu_hi_mhz = 647; }
++		else lv_gpu_pll_ok = false;
++	}
  	if (!high) {
 +		if (lv_gpu_scr_off) lv_gpu_rcg(5, 7, 150);
 +		else lv_gpu_rcg(5, 5, 200);
-+	} else if (lv_gpu_hi_mhz <= 300) {
++	} else if (hi <= 300) {
  		lv_gpu_rcg(5, 3, 300);
 -	} else if (lv_gpu_pll_ok) {
 -		lv_gpu_rcg(1, lv_gpu_top_div, lv_gpu_div_mhz(lv_gpu_top_div));  /* (mk_gpugrade.py) */
 -	} else {
-+	} else if (lv_gpu_hi_mhz <= 450 && lv_gpu_pll_ok) {
-+		lv_gpu_rcg(1, 5, lv_gpu_div_mhz(5));
-+	} else if (lv_gpu_hi_mhz <= 610 || !lv_gpu_pll_ok) {
++	} else if (hi <= 450 && lv_gpu_pll_ok) {
++		lv_gpu_rcg(1, 5, (pll_cur * 2) / 3);
++	} else if (hi <= 610 || !lv_gpu_pll_ok) {
  		lv_gpu_rcg(5, 1, 600);
 +	} else {
-+		lv_gpu_rcg(1, lv_gpu_top_div, lv_gpu_div_mhz(lv_gpu_top_div));
++		lv_gpu_rcg(1, lv_gpu_top_div, (pll_cur * 4) / (lv_gpu_top_div + 1));
  	}
  }
  

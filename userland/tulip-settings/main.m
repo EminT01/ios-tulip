@@ -96,7 +96,7 @@
     UIStackView *c4=[self card:@"CANLI KERNEL KONTROL (kern.tulip)" in:st];
     self.kBadge=[self lbl:11 c:RGB(255,214,10)];
     self.cpuS=[[UISegmentedControl alloc] initWithItems:@[@"Stok 1.8G",@"Dengeli",@"OC 2.46G"]];
-    self.gpuS=[[UISegmentedControl alloc] initWithItems:@[@"GPU 430",@"588",@"647 MHz"]];
+    self.gpuS=[[UISegmentedControl alloc] initWithItems:@[@"430",@"600",@"647",@"700",@"750"]];
     self.uvS=[[UISegmentedControl alloc] initWithItems:@[@"uV 640",@"600",@"572 mV"]];
     self.capSw=[UISwitch new]; self.teleSw=[UISwitch new];
     for (UIControl *x in @[self.cpuS,self.gpuS,self.uvS,self.capSw,self.teleSw])
@@ -126,13 +126,13 @@
     for (UIControl *x in @[self.cpuS,self.gpuS,self.uvS,self.capSw,self.teleSw]) x.enabled=ok;
     if (!ok) return;
     self.cpuS.selectedSegmentIndex=v>=0&&v<3?v:2;
-    if (sysGetI("kern.tulip.gpu_hi",&v)) self.gpuS.selectedSegmentIndex=v>=640?2:v>=550?1:0;
+    if (sysGetI("kern.tulip.gpu_hi",&v)) self.gpuS.selectedSegmentIndex=v>=730?4:v>=680?3:v>=630?2:v>=550?1:0;
     if (sysGetI("kern.tulip.off_uv_mv",&v)) self.uvS.selectedSegmentIndex=v<=585?2:v<=620?1:0;
     if (sysGetI("kern.tulip.off_cap",&v)) self.capSw.on=v!=0;
     if (sysGetI("kern.tulip.cam_tele",&v)) self.teleSw.on=v!=0;
 }
 - (void)onCtrl:(id)s {
-    static const int g[]={430,588,647}, u[]={640,600,572};
+    static const int g[]={430,600,647,700,750}, u[]={640,600,572};
     if (s==self.cpuS) sysSetI("kern.tulip.cpu_profile",(int)self.cpuS.selectedSegmentIndex);
     if (s==self.gpuS) sysSetI("kern.tulip.gpu_hi",g[self.gpuS.selectedSegmentIndex]);
     if (s==self.uvS) sysSetI("kern.tulip.off_uv_mv",u[self.uvS.selectedSegmentIndex]);
