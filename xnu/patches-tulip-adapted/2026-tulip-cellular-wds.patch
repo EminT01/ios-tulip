@@ -1,0 +1,1045 @@
+From: tulip <tulip@localhost>
+Subject: [PATCH] tulip: Stage M1 4G/LTE cellular QMI NAS/DPM/WDA/WDS + IPA v3.1 probe
+
+---
+diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
+index 6e9e326..ea413f5 100644
+--- a/bsd/dev/redwood_net.c
++++ b/bsd/dev/redwood_net.c
+@@ -471,9 +471,126 @@ SYSCTL_PROC(_kern_tulip, OID_AUTO, ir_tx, CTLTYPE_INT|CTLFLAG_RW|CTLFLAG_ANYBODY
+ SYSCTL_PROC(_kern_tulip, OID_AUTO, ir_mhi, CTLTYPE_STRING|CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 0, tulip_mhi_sys, "A", "");
+ SYSCTL_PROC(_kern_tulip, OID_AUTO, fp_irq, CTLTYPE_INT|CTLFLAG_RD|CTLFLAG_LOCKED, 0, 4, tulip_hw_sysctl, "I", "");
+ SYSCTL_PROC(_kern_tulip, OID_AUTO, fp_mode, CTLTYPE_INT|CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 5, tulip_hw_sysctl, "I", "");
++
++/* ---- tulip cellular M1 state & live log sysctls (kern.tulip.*) ---- */
++int tulip_cell_up = 0;
++int tulip_cell_reg = 0;
++int tulip_cell_cs = 0;
++int tulip_cell_ps = 0;
++int tulip_cell_bars = 0;
++int tulip_cell_dbm = 0;
++int tulip_cell_radio = 0;
++int tulip_cell_mcc = 0;
++int tulip_cell_mnc = 0;
++int tulip_cell_sim_slot = 0;
++int tulip_cell_data = 0;
++int tulip_cell_mtu = 0;
++char tulip_cell_operator[48] = "";
++char tulip_cell_ip[20] = "";
++char tulip_cell_gw[20] = "";
++char tulip_cell_mask[20] = "";
++char tulip_cell_dns[44] = "";
++char tulip_cell_apn[64] = "";
++char tulip_cell_ipa[96] = "";
++char tulip_cell_state_buf[512] = "up=0 reg=0 data=0";
++static char tulip_cell_log_buf[4096] = "";
++static LCK_MTX_DECLARE(tulip_cell_log_lock, &net_lck_grp);
++static bool tulip_cell_lock_ready = false;
++
++void tulip_cell_refresh_state(void);
++void tulip_cell_log_append(const char *line);
++
++void
++tulip_cell_refresh_state(void)
++{
++	const char *rat = tulip_cell_radio == 8 ? "LTE" :
++	    tulip_cell_radio == 5 ? "3G" :
++	    tulip_cell_radio == 4 ? "2G" :
++	    tulip_cell_radio == 12 ? "5G" : "-";
++	snprintf(tulip_cell_state_buf, sizeof(tulip_cell_state_buf),
++	    "up=%d reg=%d cs=%d ps=%d rat=%s bars=%d dbm=%d sim=%d mcc=%d mnc=%02d op=%s | "
++	    "data=%d ip=%s gw=%s mask=%s dns=%s mtu=%d apn=%s | ipa=%s",
++	    tulip_cell_up, tulip_cell_reg, tulip_cell_cs, tulip_cell_ps, rat,
++	    tulip_cell_bars, tulip_cell_dbm, tulip_cell_sim_slot,
++	    tulip_cell_mcc, tulip_cell_mnc,
++	    tulip_cell_operator[0] ? tulip_cell_operator : "-",
++	    tulip_cell_data,
++	    tulip_cell_ip[0] ? tulip_cell_ip : "-",
++	    tulip_cell_gw[0] ? tulip_cell_gw : "-",
++	    tulip_cell_mask[0] ? tulip_cell_mask : "-",
++	    tulip_cell_dns[0] ? tulip_cell_dns : "-",
++	    tulip_cell_mtu,
++	    tulip_cell_apn[0] ? tulip_cell_apn : "-",
++	    tulip_cell_ipa[0] ? tulip_cell_ipa : "-");
++}
++
++void
++tulip_cell_log_append(const char *line)
++{
++	size_t cur, add;
++	if (line == NULL || line[0] == 0) {
++		return;
++	}
++	if (tulip_cell_lock_ready) {
++		lck_mtx_lock(&tulip_cell_log_lock);
++	}
++	cur = strlen(tulip_cell_log_buf);
++	add = strlen(line);
++	if (add > sizeof(tulip_cell_log_buf) - 4) {
++		add = sizeof(tulip_cell_log_buf) - 4;
++	}
++	if (cur + add + 2 >= sizeof(tulip_cell_log_buf)) {
++		size_t drop = (cur + add + 2) - (sizeof(tulip_cell_log_buf) - 512);
++		if (drop >= cur) {
++			cur = 0;
++			tulip_cell_log_buf[0] = 0;
++		} else {
++			while (drop < cur && tulip_cell_log_buf[drop] != '\n') {
++				drop++;
++			}
++			if (drop < cur) {
++				drop++;
++			}
++			memmove(tulip_cell_log_buf, tulip_cell_log_buf + drop, cur - drop + 1);
++			cur -= drop;
++		}
++	}
++	memcpy(tulip_cell_log_buf + cur, line, add);
++	cur += add;
++	if (cur == 0 || tulip_cell_log_buf[cur - 1] != '\n') {
++		tulip_cell_log_buf[cur++] = '\n';
++	}
++	tulip_cell_log_buf[cur] = 0;
++	if (tulip_cell_lock_ready) {
++		lck_mtx_unlock(&tulip_cell_log_lock);
++	}
++}
++
++SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_up, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_cell_up, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_registered, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_cell_reg, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_ps, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_cell_ps, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_bars, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_cell_bars, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_dbm, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_cell_dbm, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_radio, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_cell_radio, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_mcc, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_cell_mcc, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_mnc, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_cell_mnc, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_sim, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_cell_sim_slot, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_data, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_cell_data, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_mtu, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_cell_mtu, 0, "");
++SYSCTL_STRING(_kern_tulip, OID_AUTO, cellular_operator, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_operator, 0, "");
++SYSCTL_STRING(_kern_tulip, OID_AUTO, cellular_ip, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_ip, 0, "");
++SYSCTL_STRING(_kern_tulip, OID_AUTO, cellular_gateway, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_gw, 0, "");
++SYSCTL_STRING(_kern_tulip, OID_AUTO, cellular_netmask, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_mask, 0, "");
++SYSCTL_STRING(_kern_tulip, OID_AUTO, cellular_dns, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_dns, 0, "");
++SYSCTL_STRING(_kern_tulip, OID_AUTO, cellular_apn, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_apn, 0, "");
++SYSCTL_STRING(_kern_tulip, OID_AUTO, ipa_ver, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_ipa, 0, "");
++SYSCTL_STRING(_kern_tulip, OID_AUTO, cell_state, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_state_buf, 0, "");
++SYSCTL_STRING(_kern_tulip, OID_AUTO, cell_log, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_log_buf, 0, "");
+ void
+ redwood_net_init(void)
+ {
++	tulip_cell_lock_ready = true;
++	tulip_cell_refresh_state();
+ 	PE_parse_boot_argn("net_trace", &net_trace, sizeof(net_trace));
+ 	PE_parse_boot_argn("net_names", &net_names, sizeof(net_names));
+ }
+diff --git a/iokit/Kernel/arm/TopazModem.cpp b/iokit/Kernel/arm/TopazModem.cpp
+index a710524..ad23a7f 100644
+--- a/iokit/Kernel/arm/TopazModem.cpp
++++ b/iokit/Kernel/arm/TopazModem.cpp
+@@ -975,6 +975,7 @@ svc_name(uint32_t svc)
+ 	case 0x03: return "nas";
+ 	case 0x0B: return "uim";
+ 	case 0x1A: return "wda";
++	case 0x2F: return "dpm";
+ 	default:   return "";
+ 	}
+ }
+@@ -985,6 +986,24 @@ static unsigned q_odd;
+ #define PORT_DIAG           0x4010              /* DIAG CNTL, DATA, DCI servers (mk_diagsrv.py) */
+ #define PORT_UIMC           0x4006              /* our QMI client port towards UIM (mk_uimprov.py) */
+ #define PORT_DIAGC          0x4013              /* our DIAG command client (mk_wlanmacnv.py) */
++#define PORT_NASC           0x4020              /* QMI NAS client (0x03) */
++#define PORT_DPMC           0x4021              /* QMI DPM client (0x2f) */
++#define PORT_WDAC           0x4022              /* QMI WDA client (0x1a) */
++#define PORT_WDSC           0x4023              /* QMI WDS mux-bound client (0x01) */
++#define PORT_WDSC2          0x4024              /* QMI WDS unbound fallback client (0x01) */
++static uint32_t dms_srv_node = ~0u, dms_srv_port;
++static uint32_t nas_srv_node = ~0u, nas_srv_port;
++static uint32_t dpm_srv_node = ~0u, dpm_srv_port;
++static uint32_t wda_srv_node = ~0u, wda_srv_port;
++static uint32_t wds_srv_node = ~0u, wds_srv_port, wds_seen_ms;
++static bool lv_cell_on(void);
++static void lv_cell_poll(void);
++static void lv_cell_dms_rx(const uint8_t *d, uint32_t len);
++static void lv_cell_nas_rx(const uint8_t *d, uint32_t len);
++static void lv_cell_dpm_rx(const uint8_t *d, uint32_t len);
++static void lv_cell_wda_rx(const uint8_t *d, uint32_t len);
++static void lv_cell_wds_rx(uint32_t dst_port, const uint8_t *d, uint32_t len);
++static void lv_cell_uim_note(int slot, int app_type, int app_state, uint16_t gw);
+ static bool nv_mac_asked, nv_mac_done;
+ static bool diag_cmd_known, diag_cntl_done, diag_nv_sent;
+ static uint32_t diag_cmd_node, diag_cmd_port;
+@@ -1138,15 +1157,31 @@ qrtr_rx(const uint8_t *p, uint32_t len)
+ 				diag_nv_maybe_ask();
+ 			}
+ 		}
++		if (c->a == 0x01 && wds_srv_node == ~0u) {
++			wds_srv_node = c->c; wds_srv_port = c->d; wds_seen_ms = g_ms;
++		}
++		if (c->a == 0x03 && nas_srv_node == ~0u) {
++			nas_srv_node = c->c; nas_srv_port = c->d;
++		}
++		if (c->a == 0x1a && wda_srv_node == ~0u) {
++			wda_srv_node = c->c; wda_srv_port = c->d;
++		}
++		if (c->a == 0x2f && dpm_srv_node == ~0u) {
++			dpm_srv_node = c->c; dpm_srv_port = c->d;
++		}
+ 		if (c->a == 2 && !dms_mode_sent) {              /* DMS: the wanted operating mode, once (mk_modemmode.py) */
+ 			uint32_t mode = 0;
++			dms_srv_node = c->c;
++			dms_srv_port = c->d;
+ 			dms_mode_sent = true;
+-			if (PE_parse_boot_argn("modem_mode", &mode, sizeof(mode))) {
+-				uint8_t set[11] = { 0, 1, 0, 0x2e, 0, 4, 0, 1, 1, 0, (uint8_t)mode };
+-				uint8_t get[7] = { 0, 2, 0, 0x2d, 0, 0, 0 };
++			if (PE_parse_boot_argn("modem_mode", &mode, sizeof(mode)) || lv_cell_on()) {
++				uint8_t get0[7] = { 0, 1, 0, 0x2d, 0, 0, 0 };
++				uint8_t set[11] = { 0, 2, 0, 0x2e, 0, 4, 0, 1, 1, 0, (uint8_t)mode };
++				uint8_t get1[7] = { 0, 3, 0, 0x2d, 0, 0, 0 };
+ 				LOG("dms mode: SET_OPERATING_MODE %u to %u:%x", mode, c->c, c->d);
++				qrtr_send(QRTR_TYPE_DATA, PORT_DMSC, c->c, c->d, get0, sizeof(get0));
+ 				qrtr_send(QRTR_TYPE_DATA, PORT_DMSC, c->c, c->d, set, sizeof(set));
+-				qrtr_send(QRTR_TYPE_DATA, PORT_DMSC, c->c, c->d, get, sizeof(get));
++				qrtr_send(QRTR_TYPE_DATA, PORT_DMSC, c->c, c->d, get1, sizeof(get1));
+ 			}
+ 		}
+ 		if (c->a == 0x0b && !uim_prov_asked) {         /* UIM: activate the GW session if nobody did (mk_uimprov.py) */
+@@ -1403,6 +1438,7 @@ glink_poll(struct smem_part_hdr *part, unsigned ms)
+ 	if (chan_up()) {
+ 		qmux_pump();
+ 		loc_poll();
++		lv_cell_poll();
+ 	}
+ 	if (chan_up() && !g_intents_sent) {
+ 		advertise_intents(OUR_INTENTS, OUR_INTENT_SIZE);
+@@ -6981,13 +7017,16 @@ uim_prov_rx(const uint8_t *d, uint32_t len)
+ 		}
+ 	}
+ 	if (gw != 0xffff) {
++		lv_cell_uim_note(best_slot > 0 ? best_slot : (int)((gw >> 8) & 0xff) + 1, best_type, 7, gw);
+ 		LOG("uim prov: GW primary session already on application %#x", gw);
+ 		return;
+ 	}
+ 	if (best_slot < 0) {
++		lv_cell_uim_note(0, 0, 0, gw);
+ 		LOG("uim prov: no SIM/USIM application on a present card");
+ 		return;
+ 	}
++	lv_cell_uim_note(best_slot, best_type, 1, gw);
+ 	uint8_t req[7 + 5 + 3 + 2 + 32];
+ 	uint16_t n = 7;
+ 	req[n++] = 0x01; req[n++] = 2; req[n++] = 0; req[n++] = 0; req[n++] = 1;     /* session 0 (GW primary), activate */
+@@ -7004,6 +7043,774 @@ uim_prov_rx(const uint8_t *d, uint32_t len)
+ 	qrtr_send(QRTR_TYPE_DATA, PORT_UIMC, uim_node, uim_port, req, n);
+ }
+ 
++
++/* ---------------------------------------------------------------- Tulip 4G/LTE Cellular M1 (QMI NAS/DPM/WDA/WDS + IPA v3.1 probe) */
++#include <stdarg.h>
++
++extern "C" {
++extern int tulip_cell_up, tulip_cell_reg, tulip_cell_cs, tulip_cell_ps;
++extern int tulip_cell_bars, tulip_cell_dbm, tulip_cell_radio;
++extern int tulip_cell_mcc, tulip_cell_mnc, tulip_cell_sim_slot;
++extern int tulip_cell_data, tulip_cell_mtu;
++extern char tulip_cell_operator[48];
++extern char tulip_cell_ip[20], tulip_cell_gw[20], tulip_cell_mask[20], tulip_cell_dns[44];
++extern char tulip_cell_apn[64], tulip_cell_ipa[96];
++extern void tulip_cell_refresh_state(void);
++extern void tulip_cell_log_append(const char *line);
++extern volatile uint32_t lv_gpu_scr_off;
++extern bool topaz_rpm_write(uint32_t set, uint32_t type, uint32_t id, uint32_t key, uint32_t value);
++}
++
++static void __attribute__((format(printf, 1, 2)))
++cell_log(const char *fmt, ...)
++{
++	char body[220], full[256];
++	va_list ap;
++	va_start(ap, fmt);
++	vsnprintf(body, sizeof(body), fmt, ap);
++	va_end(ap);
++	IOLog("TopazModem: LV CELL: %s\n", body);
++	snprintf(full, sizeof(full), "[%u.%03u] %s", g_ms / 1000, g_ms % 1000, body);
++	tulip_cell_log_append(full);
++}
++
++static int lv_cell_cfg = -1;
++static uint32_t lv_cell_dpm_en = 1, lv_cell_wda_en = 1, lv_cell_bind_en = 1, lv_ipa_probe_en = 1, lv_ipa_keep_en = 0;
++static char lv_apn_override[64] = "";
++
++static bool
++lv_cell_on(void)
++{
++	if (lv_cell_cfg < 0) {
++		uint32_t v = 1;
++		(void)PE_parse_boot_argn("lv_cell", &v, sizeof(v));
++		(void)PE_parse_boot_argn("lv_cell_dpm", &lv_cell_dpm_en, sizeof(lv_cell_dpm_en));
++		(void)PE_parse_boot_argn("lv_cell_wda", &lv_cell_wda_en, sizeof(lv_cell_wda_en));
++		(void)PE_parse_boot_argn("lv_cell_bind", &lv_cell_bind_en, sizeof(lv_cell_bind_en));
++		(void)PE_parse_boot_argn("lv_ipa_probe", &lv_ipa_probe_en, sizeof(lv_ipa_probe_en));
++		(void)PE_parse_boot_argn("lv_ipa_keep", &lv_ipa_keep_en, sizeof(lv_ipa_keep_en));
++		(void)PE_parse_boot_argn("lv_apn", lv_apn_override, sizeof(lv_apn_override));
++		lv_cell_cfg = v != 0 ? 1 : 0;
++	}
++	return lv_cell_cfg != 0;
++}
++
++static uint16_t cell_txn = 0x100;
++static uint32_t dms_retry_online_ms;
++static bool ipa_probed;
++static bool dpm_sent, dpm_done, dpm_ok;
++static uint32_t dpm_sent_ms;
++static bool wda_sent, wda_done, wda_ok;
++static uint32_t wda_sent_ms;
++static bool wds_bind_sent, wds_bind_done, wds_mux_ok, wds2_bind_sent;
++static bool wds_prof_asked, wds_prof_done;
++static uint32_t wds_prof_ms;
++static struct { uint8_t num; char apn[64]; } cell_profs[12];
++static unsigned cell_prof_cnt, cell_prof_idx;
++static bool wds_start_inflight;
++static uint32_t wds_last_try_ms, wds_tries, wds_active_port, wds_pkt_handle;
++static char wds_try_apn[64] = "";
++static bool nas_reg_kicked;
++static uint16_t nas_plmn_mcc, nas_plmn_mnc, nas_plmn_tries;
++
++static uint16_t
++cell_le16(const uint8_t *p)
++{
++	return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
++}
++
++static uint32_t
++cell_le32(const uint8_t *p)
++{
++	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
++}
++
++static void
++cell_qmi_send(uint32_t src_port, uint32_t dst_node, uint32_t dst_port, uint16_t msg, const void *tlvs, uint16_t tlen)
++{
++	uint8_t pkt[256];
++	if (dst_node == ~0u || tlen > sizeof(pkt) - 7) {
++		return;
++	}
++	if (++cell_txn == 0) {
++		cell_txn = 1;
++	}
++	pkt[0] = 0;
++	memcpy(pkt + 1, &cell_txn, 2);
++	memcpy(pkt + 3, &msg, 2);
++	memcpy(pkt + 5, &tlen, 2);
++	if (tlen != 0 && tlvs != NULL) {
++		memcpy(pkt + 7, tlvs, tlen);
++	}
++	qrtr_send(QRTR_TYPE_DATA, src_port, dst_node, dst_port, pkt, 7u + tlen);
++}
++
++static bool
++cell_qmi_res(const uint8_t *d, uint32_t len, uint16_t *res, uint16_t *err)
++{
++	uint16_t l = 0;
++	const uint8_t *v = qm_find(d, len, 2, &l);
++	if (v == NULL || l < 4) {
++		*res = 0xffff;
++		*err = 0xffff;
++		return false;
++	}
++	*res = cell_le16(v);
++	*err = cell_le16(v + 2);
++	return true;
++}
++
++static void
++lv_cell_uim_note(int slot, int app_type, int app_state, uint16_t gw)
++{
++	if (!lv_cell_on()) {
++		return;
++	}
++	tulip_cell_sim_slot = slot;
++	tulip_cell_refresh_state();
++	cell_log("UIM SIM slot=%d app_type=%d state=%d gw=%#x", slot, app_type, app_state, gw);
++}
++
++static void
++lv_cell_dms_rx(const uint8_t *d, uint32_t len)
++{
++	uint16_t msg = 0, res = 0, err = 0, l = 0;
++	const uint8_t *v;
++	if (!lv_cell_on() || len < 7 || d[0] != 2) {
++		return;
++	}
++	msg = cell_le16(d + 3);
++	(void)cell_qmi_res(d, len, &res, &err);
++	if (msg == 0x002d) {
++		uint32_t mode = 0xff, reason = 0, hw_restr = 0;
++		if ((v = qm_find(d, len, 0x01, &l)) != NULL && l >= 1) mode = v[0];
++		if ((v = qm_find(d, len, 0x10, &l)) != NULL && l >= 2) reason = cell_le16(v);
++		if ((v = qm_find(d, len, 0x11, &l)) != NULL && l >= 1) hw_restr = v[0];
++		cell_log("DMS operating_mode=%u (0=ONLINE 1=LPM 3=OFFLINE) reason=%#x restr=%u", mode, reason, hw_restr);
++	} else if (msg == 0x002e) {
++		cell_log("DMS SET_OPERATING_MODE -> res=%u err=%u", res, err);
++		if (res != 0 && err == 52 && dms_srv_node != ~0u && dms_retry_online_ms == 0) {
++			uint8_t lpm[4] = { 1, 1, 0, 1 };
++			cell_log("DMS offline->online refused (err 52), stepping via LPM (mode 1) first");
++			cell_qmi_send(PORT_DMSC, dms_srv_node, dms_srv_port, 0x002e, lpm, sizeof(lpm));
++			dms_retry_online_ms = g_ms + 2000;
++		}
++	}
++}
++
++static void
++cell_normalize_tr_carrier(void)
++{
++	if (tulip_cell_operator[0] != 0 || tulip_cell_mcc != 286) {
++		return;
++	}
++	if (tulip_cell_mnc == 1) {
++		strlcpy(tulip_cell_operator, "Turkcell", sizeof(tulip_cell_operator));
++	} else if (tulip_cell_mnc == 2) {
++		strlcpy(tulip_cell_operator, "Vodafone TR", sizeof(tulip_cell_operator));
++	} else if (tulip_cell_mnc == 3 || tulip_cell_mnc == 4) {
++		strlcpy(tulip_cell_operator, "Turk Telekom", sizeof(tulip_cell_operator));
++	}
++}
++
++static void
++lv_cell_nas_rx(const uint8_t *d, uint32_t len)
++{
++	uint16_t msg = 0, res = 0, err = 0, l = 0;
++	const uint8_t *v;
++	bool changed = false;
++
++	if (!lv_cell_on() || len < 7 || (d[0] != 2 && d[0] != 4)) {
++		return;
++	}
++	msg = cell_le16(d + 3);
++	if (d[0] == 2 && (!cell_qmi_res(d, len, &res, &err) || res != 0)) {
++		if (msg == 0x0022) {
++			cell_log("NAS INITIATE_NETWORK_REGISTER -> res=%u err=%u", res, err);
++		}
++		return;
++	}
++	if (tulip_cell_up == 0) {
++		tulip_cell_up = 1;
++		changed = true;
++	}
++	if (msg == 0x0024) {    /* SERVING_SYSTEM */
++		if ((v = qm_find(d, len, 0x01, &l)) != NULL && l >= 5) {
++			int reg = v[0] == 1 ? 1 : 0;
++			int cs = v[1], ps = v[2];
++			int rat = (v[4] >= 1 && l >= 6) ? v[5] : tulip_cell_radio;
++			if (reg != tulip_cell_reg || cs != tulip_cell_cs || ps != tulip_cell_ps) {
++				cell_log("NAS serving: reg_state=%u (1=REG 2=SEARCH 3=DENIED) CS=%d PS=%d (1=att) rat=%d",
++				    v[0], cs, ps, rat);
++				changed = true;
++			}
++			tulip_cell_reg = reg;
++			tulip_cell_cs = cs;
++			tulip_cell_ps = ps;
++			if (rat == 4 || rat == 5 || rat == 8 || rat == 12) {
++				tulip_cell_radio = rat;
++			}
++			if (!reg) {
++				tulip_cell_bars = 0;
++			} else if (tulip_cell_dbm < 0) {
++				tulip_cell_bars = tulip_cell_dbm >= -100 ? 4 : tulip_cell_dbm >= -110 ? 3 : tulip_cell_dbm >= -120 ? 2 : 1;
++			}
++		}
++		if ((v = qm_find(d, len, 0x12, &l)) != NULL && l >= 5 && l >= (uint16_t)(5 + v[4])) {
++			int mcc = cell_le16(v), mnc = cell_le16(v + 2);
++			uint8_t nlen = v[4];
++			char op[48] = "";
++			unsigned k = 0;
++			for (unsigned i = 0; i < nlen && k + 1 < sizeof(op); i++) {
++				uint8_t ch = v[5 + i];
++				if (ch == 0) {
++					break;
++				}
++				op[k++] = (ch >= 0x20 && ch <= 0x7e) ? (char)ch : '?';
++			}
++			op[k] = 0;
++			if (mcc != tulip_cell_mcc || mnc != tulip_cell_mnc || (op[0] != 0 && strcmp(op, tulip_cell_operator) != 0)) {
++				tulip_cell_mcc = mcc;
++				tulip_cell_mnc = mnc;
++				if (op[0] != 0) {
++					strlcpy(tulip_cell_operator, op, sizeof(tulip_cell_operator));
++				}
++				cell_normalize_tr_carrier();
++				cell_log("NAS PLMN: %d-%02d (%s)", tulip_cell_mcc, tulip_cell_mnc,
++				    tulip_cell_operator[0] ? tulip_cell_operator : "unnamed");
++				changed = true;
++			}
++		}
++	} else if (msg == 0x004f || msg == 0x0051) {    /* GET_SIG_INFO / SIG_INFO_IND */
++		int dbm = 0, rat = 0;
++		if ((v = qm_find(d, len, 0x14, &l)) != NULL && l >= 6) {
++			dbm = (int16_t)cell_le16(v + 2);        /* LTE RSRP */
++			rat = 8;
++		} else if ((v = qm_find(d, len, 0x13, &l)) != NULL && l >= 3) {
++			dbm = (int8_t)v[0];                     /* WCDMA RSSI */
++			rat = 5;
++		} else if ((v = qm_find(d, len, 0x12, &l)) != NULL && l >= 1) {
++			dbm = (int8_t)v[0];                     /* GSM RSSI */
++			rat = 4;
++		}
++		if (rat != 0 && dbm >= -150 && dbm <= -30) {
++			int bars = tulip_cell_reg ? (dbm >= -100 ? 4 : dbm >= -110 ? 3 : dbm >= -120 ? 2 : 1) : 0;
++			if (rat != tulip_cell_radio || bars != tulip_cell_bars || tulip_cell_dbm == 0) {
++				changed = true;
++			}
++			tulip_cell_dbm = dbm;
++			tulip_cell_radio = rat;
++			tulip_cell_bars = bars;
++		}
++	} else if (msg == 0x0020 && tulip_cell_dbm == 0) {  /* GET_SIGNAL_STRENGTH fallback */
++		if ((v = qm_find(d, len, 0x01, &l)) != NULL && l >= 2) {
++			int dbm = (int8_t)v[0];
++			uint8_t rat = v[1];
++			if ((rat == 4 || rat == 5 || rat == 8) && dbm >= -150 && dbm <= -30) {
++				tulip_cell_dbm = dbm;
++				tulip_cell_radio = rat;
++				tulip_cell_bars = tulip_cell_reg ? (dbm >= -100 ? 4 : dbm >= -110 ? 3 : dbm >= -120 ? 2 : 1) : 0;
++				changed = true;
++			}
++		}
++	} else if (msg == 0x0044) {     /* GET_PLMN_NAME */
++		if ((v = qm_find(d, len, 0x10, &l)) != NULL && l >= 2) {
++			uint8_t enc = v[0], slen = v[1];
++			if (enc == 0 && slen > 0 && 2u + slen <= l) {
++				char spn[48] = "";
++				unsigned k = 0;
++				for (unsigned i = 0; i < slen && k + 1 < sizeof(spn); i++) {
++					uint8_t ch = v[2 + i];
++					if (ch >= 0x20 && ch <= 0x7e) {
++						spn[k++] = (char)ch;
++					}
++				}
++				spn[k] = 0;
++				if (spn[0] != 0) {
++					strlcpy(tulip_cell_operator, spn, sizeof(tulip_cell_operator));
++					cell_log("NAS EONS/SPN operator: \"%s\"", tulip_cell_operator);
++					changed = true;
++				}
++			}
++		}
++	}
++	if (changed) {
++		tulip_cell_refresh_state();
++	}
++}
++
++static void
++lv_cell_dpm_rx(const uint8_t *d, uint32_t len)
++{
++	uint16_t res = 0, err = 0;
++	if (!lv_cell_on() || len < 7 || d[0] != 2 || cell_le16(d + 3) != 0x0020) {
++		return;
++	}
++	(void)cell_qmi_res(d, len, &res, &err);
++	dpm_done = true;
++	dpm_ok = res == 0;
++	cell_log("DPM OPEN_PORT (ep 4/1, IPA to_modem=3 from_modem=16) -> %s (res=%u err=%u)",
++	    dpm_ok ? "OK" : "REFUSED", res, err);
++}
++
++static void
++lv_cell_wda_rx(const uint8_t *d, uint32_t len)
++{
++	uint16_t res = 0, err = 0, l = 0;
++	uint32_t link_p = 0, ul = 0, dl = 0;
++	const uint8_t *v;
++	if (!lv_cell_on() || len < 7 || d[0] != 2 || cell_le16(d + 3) != 0x0020) {
++		return;
++	}
++	(void)cell_qmi_res(d, len, &res, &err);
++	if ((v = qm_find(d, len, 0x11, &l)) != NULL && l >= 4) link_p = cell_le32(v);
++	if ((v = qm_find(d, len, 0x12, &l)) != NULL && l >= 4) ul = cell_le32(v);
++	if ((v = qm_find(d, len, 0x13, &l)) != NULL && l >= 4) dl = cell_le32(v);
++	wda_done = true;
++	wda_ok = res == 0;
++	cell_log("WDA SET_DATA_FORMAT -> %s (res=%u err=%u link=%u ul=%u dl=%u)",
++	    wda_ok ? "OK" : "REFUSED", res, err, link_p, ul, dl);
++}
++
++static bool
++cell_apn_is_special(const char *s)
++{
++	static const char *const skip[] = { "ims", "sos", "emerg", "mms", "wap", "xcap", "fota", "supl" };
++	if (s == NULL || s[0] == 0) {
++		return true;
++	}
++	for (unsigned w = 0; w < sizeof(skip) / sizeof(skip[0]); w++) {
++		for (const char *p = s; *p != 0; p++) {
++			unsigned n = 0;
++			while (skip[w][n] != 0) {
++				char c = (p[n] >= 'A' && p[n] <= 'Z') ? (char)(p[n] + 32) : p[n];
++				if (c != skip[w][n]) {
++					break;
++				}
++				n++;
++			}
++			if (skip[w][n] == 0) {
++				return true;
++			}
++		}
++	}
++	return false;
++}
++
++static void
++cell_ip4_str(char *out, size_t sz, uint32_t ip)
++{
++	snprintf(out, sz, "%u.%u.%u.%u", (ip >> 24) & 0xff, (ip >> 16) & 0xff, (ip >> 8) & 0xff, ip & 0xff);
++}
++
++static void
++cell_wds_ask_next_prof(void)
++{
++	if (cell_prof_idx >= cell_prof_cnt) {
++		wds_prof_done = true;
++		return;
++	}
++	uint8_t tlv[5] = { 0x01, 2, 0, 0 /* 3GPP */, cell_profs[cell_prof_idx].num };
++	cell_qmi_send(PORT_WDSC, wds_srv_node, wds_srv_port, 0x002b, tlv, sizeof(tlv));
++}
++
++static void
++lv_cell_wds_rx(uint32_t dst_port, const uint8_t *d, uint32_t len)
++{
++	uint16_t msg = 0, res = 0, err = 0, l = 0;
++	const uint8_t *v;
++	const char *pname = dst_port == PORT_WDSC2 ? "wds2-unbound" : "wds1-mux";
++
++	if (!lv_cell_on() || len < 7) {
++		return;
++	}
++	msg = cell_le16(d + 3);
++	if (d[0] == 4 && msg == 0x0022) {   /* PACKET_SERVICE_STATUS_IND */
++		if ((v = qm_find(d, len, 0x01, &l)) != NULL && l >= 1) {
++			cell_log("WDS(%s) packet_service_status=%u (1=DISC 2=CONN)", pname, v[0]);
++			if (v[0] == 1 && dst_port == wds_active_port && tulip_cell_data != 0) {
++				tulip_cell_data = 0;
++				tulip_cell_ip[0] = tulip_cell_gw[0] = tulip_cell_mask[0] = tulip_cell_dns[0] = 0;
++				wds_pkt_handle = 0;
++				wds_start_inflight = false;
++				wds_last_try_ms = g_ms;
++				tulip_cell_refresh_state();
++			}
++		}
++		return;
++	}
++	if (d[0] != 2) {
++		return;
++	}
++	(void)cell_qmi_res(d, len, &res, &err);
++	switch (msg) {
++	case 0x00a2:    /* BIND_MUX_DATA_PORT */
++		wds_mux_ok = res == 0;
++		wds_bind_done = true;
++		cell_log("WDS(%s) BIND_MUX_DATA_PORT (ep 4/1 mux 1) -> %s (res=%u err=%u)",
++		    pname, wds_mux_ok ? "OK" : "REFUSED", res, err);
++		break;
++	case 0x00af:    /* BIND_SUBSCRIPTION */
++		cell_log("WDS(%s) BIND_SUBSCRIPTION(1) -> res=%u err=%u", pname, res, err);
++		break;
++	case 0x004d:    /* SET_IP_FAMILY */
++		cell_log("WDS(%s) SET_IP_FAMILY(IPv4) -> res=%u err=%u", pname, res, err);
++		break;
++	case 0x002a:    /* GET_PROFILE_LIST */
++		cell_prof_cnt = 0;
++		cell_prof_idx = 0;
++		if (res == 0 && (v = qm_find(d, len, 0x01, &l)) != NULL && l >= 1) {
++			unsigned at = 1;
++			for (unsigned i = 0; i < v[0] && at + 3 <= l && cell_prof_cnt < 12; i++) {
++				if (v[at] == 0) {
++					cell_profs[cell_prof_cnt].num = v[at + 1];
++					cell_profs[cell_prof_cnt].apn[0] = 0;
++					cell_prof_cnt++;
++				}
++				at += 3u + v[at + 2];
++			}
++		}
++		cell_log("WDS 3GPP profiles stored in modem: %u", cell_prof_cnt);
++		cell_wds_ask_next_prof();
++		break;
++	case 0x002b:    /* GET_PROFILE_SETTINGS */
++		if (cell_prof_idx < cell_prof_cnt) {
++			if (res == 0 && (v = qm_find(d, len, 0x14, &l)) != NULL && l > 0) {
++				size_t cp = MIN((size_t)l, sizeof(cell_profs[0].apn) - 1);
++				memcpy(cell_profs[cell_prof_idx].apn, v, cp);
++				cell_profs[cell_prof_idx].apn[cp] = 0;
++			}
++			cell_log("WDS profile #%u: APN=\"%s\"", cell_profs[cell_prof_idx].num, cell_profs[cell_prof_idx].apn);
++			cell_prof_idx++;
++		}
++		cell_wds_ask_next_prof();
++		break;
++	case 0x0020: {  /* START_NETWORK_INTERFACE */
++		uint16_t reason = 0, vtype = 0, vreason = 0;
++		if ((v = qm_find(d, len, 0x10, &l)) != NULL && l >= 2) reason = cell_le16(v);
++		if ((v = qm_find(d, len, 0x11, &l)) != NULL && l >= 4) { vtype = cell_le16(v); vreason = cell_le16(v + 2); }
++		wds_start_inflight = false;
++		wds_last_try_ms = g_ms;
++		if (res == 0 && (v = qm_find(d, len, 0x01, &l)) != NULL && l >= 4) {
++			uint8_t ask[7] = { 0x10, 4, 0, 0x14, 0xa3, 0x00, 0x00 };    /* APN + DNS + GW + Family + MTU + IP/Mask */
++			wds_pkt_handle = cell_le32(v);
++			wds_active_port = dst_port;
++			if (wds_try_apn[0] != 0) {
++				strlcpy(tulip_cell_apn, wds_try_apn, sizeof(tulip_cell_apn));
++			}
++			cell_log("WDS(%s) SESSION STARTED! handle=%#x -> requesting IPv4 settings (0x002d)", pname, wds_pkt_handle);
++			cell_qmi_send(dst_port, wds_srv_node, wds_srv_port, 0x002d, ask, sizeof(ask));
++		} else {
++			cell_log("WDS(%s) start refused: res=%u err=%u reason=%u verbose=(%u,%u) try=%u",
++			    pname, res, err, reason, vtype, vreason, wds_tries);
++			wds_tries++;
++		}
++		break;
++	}
++	case 0x002d: {  /* GET_CURRENT_SETTINGS */
++		uint32_t ip = 0, gw = 0, mask = 0, dns1 = 0, dns2 = 0, mtu = 0;
++		char d1[20] = "", d2[20] = "";
++		if ((v = qm_find(d, len, 0x1e, &l)) != NULL && l >= 4) ip = cell_le32(v);
++		if ((v = qm_find(d, len, 0x20, &l)) != NULL && l >= 4) gw = cell_le32(v);
++		if ((v = qm_find(d, len, 0x21, &l)) != NULL && l >= 4) mask = cell_le32(v);
++		if ((v = qm_find(d, len, 0x15, &l)) != NULL && l >= 4) dns1 = cell_le32(v);
++		if ((v = qm_find(d, len, 0x16, &l)) != NULL && l >= 4) dns2 = cell_le32(v);
++		if ((v = qm_find(d, len, 0x29, &l)) != NULL && l >= 4) mtu = cell_le32(v);
++		if ((v = qm_find(d, len, 0x14, &l)) != NULL && l > 0) {
++			size_t cp = MIN((size_t)l, sizeof(tulip_cell_apn) - 1);
++			memcpy(tulip_cell_apn, v, cp);
++			tulip_cell_apn[cp] = 0;
++		}
++		if (ip != 0) {
++			cell_ip4_str(tulip_cell_ip, sizeof(tulip_cell_ip), ip);
++			cell_ip4_str(tulip_cell_gw, sizeof(tulip_cell_gw), gw);
++			cell_ip4_str(tulip_cell_mask, sizeof(tulip_cell_mask), mask);
++			if (dns1 != 0) cell_ip4_str(d1, sizeof(d1), dns1);
++			if (dns2 != 0) cell_ip4_str(d2, sizeof(d2), dns2);
++			snprintf(tulip_cell_dns, sizeof(tulip_cell_dns), "%s%s%s", d1, (dns1 && dns2) ? " " : "", d2);
++			tulip_cell_mtu = (int)(mtu != 0 ? mtu : 1500);
++			tulip_cell_data = 1;
++			tulip_cell_refresh_state();
++			cell_log("4G DATA UP (%s)! IP=%s GW=%s MASK=%s DNS=[%s] MTU=%d APN=\"%s\"",
++			    pname, tulip_cell_ip, tulip_cell_gw, tulip_cell_mask, tulip_cell_dns,
++			    tulip_cell_mtu, tulip_cell_apn[0] ? tulip_cell_apn : "default");
++		} else {
++			cell_log("WDS(%s) GET_CURRENT_SETTINGS res=%u err=%u but IP=0", pname, res, err);
++		}
++		break;
++	}
++	default:
++		break;
++	}
++}
++
++static void
++lv_cell_ipa_probe(void)
++{
++	ipa_probed = true;
++	if (lv_ipa_probe_en == 0) {
++		return;
++	}
++	/* Vote aggre2_noc (clka id 2) + IPA core clock (0x00617069 "ipa" id 0) via RPM before touching 0x14780000 */
++	(void)topaz_rpm_write(0, 0x616b6c63u /* clka */, 2, 0x007a484bu /* KHz */, 150000);
++	bool clk_ok = topaz_rpm_write(0, 0x00617069u /* ipa */, 0, 0x007a484bu /* KHz */, 75000);
++	if (!clk_ok) {
++		snprintf(tulip_cell_ipa, sizeof(tulip_cell_ipa), "rpm_clk_fail");
++		tulip_cell_refresh_state();
++		cell_log("IPA v3.1 probe skipped: RPM ipa_clk vote not acked");
++		return;
++	}
++	IODelay(500);
++	IOMemoryMap *m = map_phys(0x14780000ull, 0x8000, false);
++	if (m == NULL) {
++		snprintf(tulip_cell_ipa, sizeof(tulip_cell_ipa), "map_fail");
++		if (lv_ipa_keep_en == 0) {
++			(void)topaz_rpm_write(0, 0x00617069u, 0, 0x007a484bu, 0);
++		}
++		tulip_cell_refresh_state();
++		cell_log("IPA v3.1 probe: map_phys(0x14780000) failed");
++		return;
++	}
++	volatile uint8_t *b = (volatile uint8_t *)m->getVirtualAddress();
++	uint32_t comp_hw = *(volatile uint32_t *)(b + 0x0030);
++	uint32_t ipa_ver = *(volatile uint32_t *)(b + 0x0034);
++	uint32_t comp_cfg = *(volatile uint32_t *)(b + 0x003c);
++	uint32_t smem_sz = *(volatile uint32_t *)(b + 0x0054);
++	uint32_t bam_ctrl = *(volatile uint32_t *)(b + 0x4000);
++	uint32_t bam_rev = *(volatile uint32_t *)(b + 0x5000);
++	uint32_t bam_pipes = *(volatile uint32_t *)(b + 0x5008) & 0xff;
++	m->release();
++	if (lv_ipa_keep_en == 0) {
++		(void)topaz_rpm_write(0, 0x00617069u, 0, 0x007a484bu, 0);
++	}
++	snprintf(tulip_cell_ipa, sizeof(tulip_cell_ipa), "ver=%#x comp=%#x smem=%#x bam_rev=%#x pipes=%u",
++	    ipa_ver, comp_hw, smem_sz, bam_rev, bam_pipes);
++	tulip_cell_refresh_state();
++	cell_log("IPA v3.1 + NDP BAM probe OK: ver=%#x comp_hw=%#x cfg=%#x smem=%#x | bam_ctrl=%#x rev=%#x pipes=%u",
++	    ipa_ver, comp_hw, comp_cfg, smem_sz, bam_ctrl, bam_rev, bam_pipes);
++}
++
++static void
++lv_cell_send_wds_start(void)
++{
++	uint8_t tlvs[96];
++	uint16_t n = 0;
++	uint32_t port = PORT_WDSC;
++	const char *named_apn = NULL;
++	uint8_t prof_num = 0;
++
++	/* Smart M1 fallback: if mux bind 0x00a2 was refused (IPA pipes not opened yet), alternate with unbound PORT_WDSC2 */
++	if (lv_cell_bind_en == 0 || (!wds_mux_ok && wds_tries >= 1 && (wds_tries & 1) == 1)) {
++		port = PORT_WDSC2;
++		if (!wds2_bind_sent) {
++			uint8_t sub[7] = { 0x01, 4, 0, 1, 0, 0, 0 };
++			uint8_t fam[4] = { 0x01, 1, 0, 4 };
++			wds2_bind_sent = true;
++			cell_qmi_send(PORT_WDSC2, wds_srv_node, wds_srv_port, 0x00af, sub, sizeof(sub));
++			cell_qmi_send(PORT_WDSC2, wds_srv_node, wds_srv_port, 0x004d, fam, sizeof(fam));
++		}
++	}
++
++	tlvs[n++] = 0x19; tlvs[n++] = 1; tlvs[n++] = 0; tlvs[n++] = 4;     /* IPv4 family pref */
++	wds_try_apn[0] = 0;
++
++	if (lv_apn_override[0] != 0) {
++		named_apn = lv_apn_override;
++	} else if (wds_tries >= 2) {
++		/* Cycle through non-special modem 3GPP profiles first, then "internet" / "INTERNET" */
++		unsigned turn = (wds_tries - 2) / (wds_mux_ok ? 1u : 2u);
++		unsigned good_seen = 0;
++		for (unsigned i = 0; i < cell_prof_cnt; i++) {
++			if (!cell_apn_is_special(cell_profs[i].apn)) {
++				if (good_seen == turn) {
++					prof_num = cell_profs[i].num;
++					strlcpy(wds_try_apn, cell_profs[i].apn, sizeof(wds_try_apn));
++					break;
++				}
++				good_seen++;
++			}
++		}
++		if (prof_num == 0) {
++			unsigned k = (turn >= good_seen) ? (turn - good_seen) % 3 : 0;
++			if (k == 0) {
++				named_apn = "internet";
++			} else if (k == 1) {
++				named_apn = "INTERNET";
++			}
++		}
++	}
++
++	if (prof_num != 0) {
++		tlvs[n++] = 0x31; tlvs[n++] = 1; tlvs[n++] = 0; tlvs[n++] = prof_num;
++	} else if (named_apn != NULL) {
++		uint8_t alen = (uint8_t)MIN(strlen(named_apn), (size_t)48);
++		tlvs[n++] = 0x14; tlvs[n++] = alen; tlvs[n++] = 0;
++		memcpy(tlvs + n, named_apn, alen);
++		n += alen;
++		tlvs[n++] = 0x16; tlvs[n++] = 1; tlvs[n++] = 0; tlvs[n++] = 0;     /* auth none */
++		if (port == PORT_WDSC && wds_mux_ok) {
++			tlvs[n++] = 0x35; tlvs[n++] = 1; tlvs[n++] = 0; tlvs[n++] = 1; /* call_type embedded */
++		}
++		strlcpy(wds_try_apn, named_apn, sizeof(wds_try_apn));
++	}
++
++	wds_start_inflight = true;
++	wds_last_try_ms = g_ms;
++	cell_log("WDS(%s) START_NETWORK_INTERFACE try=%u prof=%u apn=\"%s\"",
++	    port == PORT_WDSC2 ? "wds2-unbound" : "wds1-mux", wds_tries, prof_num,
++	    wds_try_apn[0] ? wds_try_apn : "default");
++	cell_qmi_send(port, wds_srv_node, wds_srv_port, 0x0020, tlvs, n);
++}
++
++static void
++lv_cell_poll(void)
++{
++	static uint32_t next_nas_ms;
++	if (!lv_cell_on()) {
++		return;
++	}
++	if (!ipa_probed && g_ms >= 4500) {
++		lv_cell_ipa_probe();
++	}
++	if (dms_retry_online_ms != 0 && g_ms >= dms_retry_online_ms && dms_srv_node != ~0u) {
++		uint8_t onl[4] = { 1, 1, 0, 0 };
++		uint8_t get[1] = { 0 };
++		dms_retry_online_ms = 0;
++		cell_log("DMS stepping LPM -> ONLINE (mode 0)");
++		cell_qmi_send(PORT_DMSC, dms_srv_node, dms_srv_port, 0x002e, onl, sizeof(onl));
++		cell_qmi_send(PORT_DMSC, dms_srv_node, dms_srv_port, 0x002d, get, 0);
++	}
++	/* Periodic QMI NAS poll (2 s during bring-up, 6 s once data up, 15 s screen-off) */
++	if (nas_srv_node != ~0u && g_ms >= next_nas_ms) {
++		uint32_t period = lv_gpu_scr_off ? 15000u : (tulip_cell_data ? 6000u : 2000u);
++		next_nas_ms = g_ms + period;
++		cell_qmi_send(PORT_NASC, nas_srv_node, nas_srv_port, 0x0024, NULL, 0);
++		cell_qmi_send(PORT_NASC, nas_srv_node, nas_srv_port, 0x004f, NULL, 0);
++		if (tulip_cell_dbm == 0) {
++			cell_qmi_send(PORT_NASC, nas_srv_node, nas_srv_port, 0x0020, NULL, 0);
++		}
++		if (tulip_cell_reg && tulip_cell_mcc != 0 && tulip_cell_operator[0] == 0) {
++			if (nas_plmn_mcc != (uint16_t)tulip_cell_mcc || nas_plmn_mnc != (uint16_t)tulip_cell_mnc) {
++				nas_plmn_mcc = (uint16_t)tulip_cell_mcc;
++				nas_plmn_mnc = (uint16_t)tulip_cell_mnc;
++				nas_plmn_tries = 0;
++			}
++			if (nas_plmn_tries < 4) {
++				uint8_t plmn[7] = { 0x01, 4, 0, (uint8_t)nas_plmn_mcc, (uint8_t)(nas_plmn_mcc >> 8),
++				    (uint8_t)nas_plmn_mnc, (uint8_t)(nas_plmn_mnc >> 8) };
++				nas_plmn_tries++;
++				cell_qmi_send(PORT_NASC, nas_srv_node, nas_srv_port, 0x0044, plmn, sizeof(plmn));
++			}
++		}
++		if (!tulip_cell_reg && !nas_reg_kicked && g_ms >= 12000 && tulip_cell_sim_slot > 0) {
++			uint8_t reg_auto[4] = { 0x01, 1, 0, 1 };
++			nas_reg_kicked = true;
++			cell_log("NAS sending INITIATE_NETWORK_REGISTER (automatic)");
++			cell_qmi_send(PORT_NASC, nas_srv_node, nas_srv_port, 0x0022, reg_auto, sizeof(reg_auto));
++		}
++	}
++	/* Data control plane: wait 2.5 s after WDS seen so DPM/WDA have arrived if hosted */
++	if (wds_srv_node == ~0u || tulip_cell_data != 0 || g_ms < wds_seen_ms + 2500) {
++		return;
++	}
++	if (!dpm_done) {
++		if (lv_cell_dpm_en == 0 || dpm_srv_node == ~0u) {
++			dpm_done = true;
++			cell_log("DPM %s -> proceeding to WDA/WDS", lv_cell_dpm_en == 0 ? "disabled" : "not hosted by MPSS.AT.3.1");
++		} else if (!dpm_sent) {
++			/* TLV 0x11: count=1, ep_type=4 (embedded), iface=1, rx_ep=3 (APPS_WAN_PROD), tx_ep=16 (APPS_WAN_CONS) */
++			uint8_t dpm_req[20] = {
++				0x11, 17, 0, 1,
++				4, 0, 0, 0,
++				1, 0, 0, 0,
++				3, 0, 0, 0,
++				16, 0, 0, 0
++			};
++			dpm_sent = true;
++			dpm_sent_ms = g_ms;
++			cell_log("DPM sending OPEN_PORT (ep=4/1 rx_ep=3 tx_ep=16)");
++			cell_qmi_send(PORT_DPMC, dpm_srv_node, dpm_srv_port, 0x0020, dpm_req, sizeof(dpm_req));
++			return;
++		} else if (g_ms < dpm_sent_ms + 3000) {
++			return;
++		} else {
++			dpm_done = true;
++			cell_log("DPM OPEN_PORT timed out after 3 s -> proceeding");
++		}
++	}
++	if (!wda_done) {
++		if (lv_cell_wda_en == 0 || wda_srv_node == ~0u) {
++			wda_done = true;
++			cell_log("WDA %s -> proceeding to WDS", lv_cell_wda_en == 0 ? "disabled" : "not hosted");
++		} else if (!wda_sent) {
++			uint8_t wda_req[7 * 5 + 11] = {
++				0x11, 4, 0, 2, 0, 0, 0,             /* link_prot = 2 (Raw IP) */
++				0x12, 4, 0, 5, 0, 0, 0,             /* ul_data_agg = 5 (QMAP) */
++				0x13, 4, 0, 5, 0, 0, 0,             /* dl_data_agg = 5 (QMAP) */
++				0x15, 4, 0, 16, 0, 0, 0,            /* dl_max_datagrams = 16 */
++				0x16, 4, 0, 0x00, 0x38, 0, 0,       /* dl_max_size = 14336 */
++				0x17, 8, 0, 4, 0, 0, 0, 1, 0, 0, 0  /* ep_type=4, iface=1 */
++			};
++			wda_sent = true;
++			wda_sent_ms = g_ms;
++			cell_log("WDA sending SET_DATA_FORMAT (Raw IP + QMAP on ep 4/1)");
++			cell_qmi_send(PORT_WDAC, wda_srv_node, wda_srv_port, 0x0020, wda_req, sizeof(wda_req));
++			return;
++		} else if (g_ms < wda_sent_ms + 3000) {
++			return;
++		} else {
++			wda_done = true;
++			cell_log("WDA SET_DATA_FORMAT timed out after 3 s -> proceeding");
++		}
++	}
++	if (!wds_bind_sent) {
++		uint8_t mux[15] = {
++			0x10, 8, 0, 4, 0, 0, 0, 1, 0, 0, 0,     /* ep_type=4, iface=1 */
++			0x11, 1, 0, 1                           /* mux_id=1 */
++		};
++		uint8_t sub[7] = { 0x01, 4, 0, 1, 0, 0, 0 };    /* primary subscription = 1 */
++		uint8_t fam[4] = { 0x01, 1, 0, 4 };             /* IPv4 = 4 */
++		wds_bind_sent = true;
++		wds_last_try_ms = g_ms;
++		if (lv_cell_bind_en != 0) {
++			cell_log("WDS sending BIND_MUX_DATA_PORT(mux=1) + BIND_SUB(1) + SET_IP_FAMILY(4)");
++			cell_qmi_send(PORT_WDSC, wds_srv_node, wds_srv_port, 0x00a2, mux, sizeof(mux));
++		} else {
++			wds_bind_done = true;
++			cell_log("WDS sending BIND_SUB(1) + SET_IP_FAMILY(4) (mux bind disabled)");
++		}
++		cell_qmi_send(PORT_WDSC, wds_srv_node, wds_srv_port, 0x00af, sub, sizeof(sub));
++		cell_qmi_send(PORT_WDSC, wds_srv_node, wds_srv_port, 0x004d, fam, sizeof(fam));
++		return;
++	}
++	if (!wds_bind_done && g_ms < wds_last_try_ms + 2500) {
++		return;
++	}
++	wds_bind_done = true;
++	if (!wds_prof_asked) {
++		uint8_t plist[4] = { 0x10, 1, 0, 0 /* 3GPP */ };
++		wds_prof_asked = true;
++		wds_prof_ms = g_ms;
++		cell_qmi_send(PORT_WDSC, wds_srv_node, wds_srv_port, 0x002a, plist, sizeof(plist));
++		return;
++	}
++	if (!wds_prof_done && g_ms < wds_prof_ms + 3000) {
++		return;
++	}
++	wds_prof_done = true;
++	if (!tulip_cell_reg) {
++		return;
++	}
++	if (wds_start_inflight && g_ms >= wds_last_try_ms + 10000) {
++		wds_start_inflight = false;
++		wds_tries++;
++		cell_log("WDS START_NETWORK_INTERFACE timed out after 10 s -> retrying");
++	}
++	if (!wds_start_inflight && g_ms >= wds_last_try_ms + (wds_tries == 0 ? 1000u : 5000u)) {
++		lv_cell_send_wds_start();
++	}
++}
++
+ static bool
+ svc_rx(uint32_t src_node, uint32_t src_port, uint32_t dst_port, const uint8_t *data, uint32_t len)
+ {
+@@ -7063,6 +7870,23 @@ svc_rx(uint32_t src_node, uint32_t src_port, uint32_t dst_port, const uint8_t *d
+ 		LOG("dms mode: answer to %#x, %u bytes: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x", msg, len, len > 7 ? data[7] : 0,
+ 		    len > 8 ? data[8] : 0, len > 9 ? data[9] : 0, len > 10 ? data[10] : 0, len > 11 ? data[11] : 0, len > 12 ? data[12] : 0,
+ 		    len > 13 ? data[13] : 0, len > 14 ? data[14] : 0, len > 15 ? data[15] : 0, len > 16 ? data[16] : 0, len > 17 ? data[17] : 0);
++		lv_cell_dms_rx(data, len);
++		return true;
++	}
++	if (dst_port == PORT_NASC) {
++		lv_cell_nas_rx(data, len);
++		return true;
++	}
++	if (dst_port == PORT_DPMC) {
++		lv_cell_dpm_rx(data, len);
++		return true;
++	}
++	if (dst_port == PORT_WDAC) {
++		lv_cell_wda_rx(data, len);
++		return true;
++	}
++	if (dst_port == PORT_WDSC || dst_port == PORT_WDSC2) {
++		lv_cell_wds_rx(dst_port, data, len);
+ 		return true;
+ 	}
+ 	if (dst_port == PORT_LOCP || dst_port == PORT_LOCPDS) {   /* lavender (mk_locprobe.py, mk_pdsloc.py) */
+diff --git a/pexpert/gen/bootargs.c b/pexpert/gen/bootargs.c
+index 18ffbef..2e2a9fc 100644
+--- a/pexpert/gen/bootargs.c
++++ b/pexpert/gen/bootargs.c
+@@ -187,7 +187,7 @@ gotit:
+ 	return arg_found;
+ }
+ 
+-static char tulip_def[] = "debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_silver_l=91 lv_silver_dvfs=1 lv_silver_max_l=105 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=0 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_rpm_scale=1 lv_ddr_khz=1804800 lv_cpu_max_l=128 lv_therm_ios=0 lv_haptics=1 bt=1 lv_recorder=1 lv_emmc_kb=32 lv_vfe_still=0 lv_shot=0 lv_metal_plugin=LVMetal lv_metal_procs=AegirPoster,SpringBoard,mediaserverd,nebulad,Camera,assetsd,Maps,Weather lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500 lv_sleep=1 lv_sns_lphz=1 lv_pool_keep_mb=48 lv_panel_sleep=3 lv_pds=1 lv_usb_irq_ms=200 lv_bt_idle_ms=50 lv_cpu_touch_ms=600";
++static char tulip_def[] = "debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_silver_l=91 lv_silver_dvfs=1 lv_silver_max_l=105 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=0 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_rpm_scale=1 lv_ddr_khz=1804800 lv_cpu_max_l=128 lv_therm_ios=0 lv_haptics=1 bt=1 lv_recorder=1 lv_emmc_kb=32 lv_vfe_still=0 lv_shot=0 lv_metal_plugin=LVMetal lv_metal_procs=AegirPoster,SpringBoard,mediaserverd,nebulad,Camera,assetsd,Maps,Weather lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500 lv_sleep=1 lv_sns_lphz=1 lv_pool_keep_mb=48 lv_panel_sleep=3 lv_pds=1 lv_usb_irq_ms=200 lv_bt_idle_ms=50 lv_cpu_touch_ms=600 lv_cell=1";
+ static boolean_t tulip_def_on(char *a){int o=1;return !(PE_parse_boot_argn_internal(a,"tulip_defaults",&o,sizeof(o),FALSE)&&o==0);}
+ 
+ boolean_t
