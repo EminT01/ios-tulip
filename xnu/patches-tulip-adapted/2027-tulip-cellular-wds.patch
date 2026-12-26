@@ -3,7 +3,7 @@ Subject: [PATCH] tulip: Stage M1 4G/LTE cellular QMI NAS/DPM/WDA/WDS + IPA v3.1 
 
 ---
 diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
-index 6e9e326..ea413f5 100644
+index a6d87ce..96d638c 100644
 --- a/bsd/dev/redwood_net.c
 +++ b/bsd/dev/redwood_net.c
 @@ -471,9 +471,126 @@ SYSCTL_PROC(_kern_tulip, OID_AUTO, ir_tx, CTLTYPE_INT|CTLFLAG_RW|CTLFLAG_ANYBODY

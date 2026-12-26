@@ -3,38 +3,48 @@ Subject: [PATCH] tulip: 572mV screen-off uV default + glitch-free multi-step GPU
 
 ---
 diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMetrics.cpp
+index 55dd539..f41e0e2 100644
 --- a/iokit/Kernel/arm/LavenderMetrics.cpp
 +++ b/iokit/Kernel/arm/LavenderMetrics.cpp
-@@ -652,3 +652,3 @@
+@@ -652,7 +652,7 @@ cv_goto(uint32_t mv)
+ 	return cv_set(mv);
+ }
+ 
 -static uint32_t cv_300 = 640;
 +static uint32_t cv_300 = 572;
  static uint32_t
  cv_for(uint32_t l)
-@@ -770,5 +770,5 @@
+ {
+@@ -770,7 +770,7 @@ broken:
+ 
  extern "C" volatile uint32_t lv_gpu_scr_off;
  static uint32_t cd_off_cap = 1;
--static uint32_t cd_off_l = 16, cd_gradual = 1, cd_touch_l = 91, sv_touch_l = 73, sv_mv_300 = 600;
-+static uint32_t cd_off_l = 16, cd_gradual = 1, cd_touch_l = 91, sv_touch_l = 73, sv_mv_300 = 572;
+-static uint32_t cd_off_l = 16, cd_idle_l = 31, cd_gradual = 1, cd_touch_l = 91, sv_touch_l = 73, sv_mv_300 = 600;
++static uint32_t cd_off_l = 16, cd_idle_l = 31, cd_gradual = 1, cd_touch_l = 91, sv_touch_l = 73, sv_mv_300 = 572;
  
  #if defined(TOPAZ_4K) || defined(TOPAZ_MIXED)
+ /* ---- lavender (mk_silverdvfs.py): the Silver cluster's clock and rail (PM660 S1) by its load ---- */
 diff --git a/iokit/Kernel/arm/TopazRpm.cpp b/iokit/Kernel/arm/TopazRpm.cpp
+index 3b13299..c44007a 100644
 --- a/iokit/Kernel/arm/TopazRpm.cpp
 +++ b/iokit/Kernel/arm/TopazRpm.cpp
-@@ -1523,8 +1523,13 @@ lv_gpu_clock(bool high)
+@@ -1532,11 +1532,16 @@ static void
+ lv_gpu_clock(bool high)
+ {
  	if (!high) {
--		lv_gpu_rcg(5, 3, 300);
--	} else if (lv_gpu_pll_ok) {
--		lv_gpu_rcg(1, lv_gpu_top_div, lv_gpu_div_mhz(lv_gpu_top_div));  /* (mk_gpugrade.py) */
 +		if (lv_gpu_scr_off) lv_gpu_rcg(5, 7, 150);
 +		else lv_gpu_rcg(5, 5, 200);
 +	} else if (lv_gpu_hi_mhz <= 300) {
-+		lv_gpu_rcg(5, 3, 300);
+ 		lv_gpu_rcg(5, 3, 300);
+-	} else if (lv_gpu_pll_ok) {
+-		lv_gpu_rcg(1, lv_gpu_top_div, lv_gpu_div_mhz(lv_gpu_top_div));  /* (mk_gpugrade.py) */
+-	} else {
 +	} else if (lv_gpu_hi_mhz <= 450 && lv_gpu_pll_ok) {
 +		lv_gpu_rcg(1, 5, lv_gpu_div_mhz(5));
 +	} else if (lv_gpu_hi_mhz <= 610 || !lv_gpu_pll_ok) {
-+		lv_gpu_rcg(5, 1, 600);
- 	} else {
--		lv_gpu_rcg(5, 1, 600);
+ 		lv_gpu_rcg(5, 1, 600);
++	} else {
 +		lv_gpu_rcg(1, lv_gpu_top_div, lv_gpu_div_mhz(lv_gpu_top_div));
  	}
  }
+ 
