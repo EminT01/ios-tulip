@@ -1,0 +1,1335 @@
+diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
+index 35d4059..3dee2d5 100644
+--- a/bsd/dev/redwood_net.c
++++ b/bsd/dev/redwood_net.c
+@@ -586,6 +586,77 @@ SYSCTL_STRING(_kern_tulip, OID_AUTO, cellular_apn, CTLFLAG_RD | CTLFLAG_LOCKED,
+ SYSCTL_STRING(_kern_tulip, OID_AUTO, ipa_ver, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_ipa, 0, "");
+ SYSCTL_STRING(_kern_tulip, OID_AUTO, cell_state, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_state_buf, 0, "");
+ SYSCTL_STRING(_kern_tulip, OID_AUTO, cell_log, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_log_buf, 0, "");
++
++/* ---- tulip 2028 max-OC live telemetry sysctls (kern.tulip.*) ---- */
++extern int tulip_oc_disp_hz;
++extern int tulip_oc_touch_hz;
++extern int tulip_oc_touch_i2c_khz;
++extern int tulip_oc_ddr_mhz;
++extern int tulip_oc_snoc_mhz;
++extern int tulip_oc_cnoc_mhz;
++extern int tulip_oc_periph_mhz;
++extern int tulip_oc_mmnoc_mhz;
++extern int tulip_oc_aggnoc_mhz;
++extern int tulip_oc_emmc_kb;
++extern int tulip_oc_vfe_mhz;
++extern int tulip_oc_cpp_mhz;
++extern int tulip_oc_jpeg_mhz;
++extern int tulip_oc_venus_mhz;
++
++int tulip_oc_disp_hz = 60;
++int tulip_oc_touch_hz = 100;
++int tulip_oc_touch_i2c_khz = 330;
++int tulip_oc_ddr_mhz = 1804;
++int tulip_oc_snoc_mhz = 200;
++int tulip_oc_cnoc_mhz = 100;
++int tulip_oc_periph_mhz = 50;
++int tulip_oc_mmnoc_mhz = 320;
++int tulip_oc_aggnoc_mhz = 150;
++int tulip_oc_emmc_kb = 32;
++int tulip_oc_vfe_mhz = 120;
++int tulip_oc_cpp_mhz = 300;
++int tulip_oc_jpeg_mhz = 200;
++int tulip_oc_venus_mhz = 400;
++
++static int
++tulip_sysctl_oc_state(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)
++{
++	char buf[384];
++	int n = snprintf(buf, sizeof(buf),
++	    "cpu=%d/%dMHz gpu=%u/%uMHz disp=%dHz touch=%dHz(%dkHz) ddr=%dMHz "
++	    "bus=snoc:%d/cnoc:%d/per:%d/mm:%d/agg:%dMHz emmc=%dKB "
++	    "mm=vfe:%d/cpp:%d/jpg:%d/venus:%dMHz",
++	    tulip_get_gold_mhz(), tulip_get_silver_mhz(),
++	    (unsigned)lv_gpu_now_mhz, (unsigned)lv_gpu_hi_mhz,
++	    tulip_oc_disp_hz, tulip_oc_touch_hz, tulip_oc_touch_i2c_khz,
++	    tulip_oc_ddr_mhz,
++	    tulip_oc_snoc_mhz, tulip_oc_cnoc_mhz, tulip_oc_periph_mhz,
++	    tulip_oc_mmnoc_mhz, tulip_oc_aggnoc_mhz,
++	    tulip_oc_emmc_kb,
++	    tulip_oc_vfe_mhz, tulip_oc_cpp_mhz, tulip_oc_jpeg_mhz, tulip_oc_venus_mhz);
++	if (n < 0) {
++		n = 0;
++		buf[0] = 0;
++	}
++	return SYSCTL_OUT(req, buf, (size_t)n + 1);
++}
++
++SYSCTL_INT(_kern_tulip, OID_AUTO, disp_hz, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_oc_disp_hz, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, touch_hz, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_oc_touch_hz, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, touch_i2c_khz, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_oc_touch_i2c_khz, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, ddr_mhz, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_oc_ddr_mhz, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, snoc_mhz, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_oc_snoc_mhz, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, cnoc_mhz, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_oc_cnoc_mhz, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, periph_mhz, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_oc_periph_mhz, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, mmnoc_mhz, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_oc_mmnoc_mhz, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, aggnoc_mhz, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_oc_aggnoc_mhz, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, emmc_kb, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_oc_emmc_kb, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, vfe_mhz, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_oc_vfe_mhz, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, cpp_mhz, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_oc_cpp_mhz, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, jpeg_mhz, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_oc_jpeg_mhz, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, venus_mhz, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_oc_venus_mhz, 0, "");
++SYSCTL_PROC(_kern_tulip, OID_AUTO, oc_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, tulip_sysctl_oc_state, "A", "");
++
+ void
+ redwood_net_init(void)
+ {
+diff --git a/bsd/dev/sweet_cam.c b/bsd/dev/sweet_cam.c
+index e218360..8423e5c 100644
+--- a/bsd/dev/sweet_cam.c
++++ b/bsd/dev/sweet_cam.c
+@@ -21,6 +21,11 @@ extern void lv_usb_shot_raw(uint64_t pa, uint32_t w, uint32_t h, uint32_t stride
+ extern void thread_set_thread_name(struct thread *th, const char *name);
+ extern int lv_pmic_byte(int write, unsigned addr, uint8_t *val);        /* bsd/dev/sweet_usb.c: slave << 16 | register */
+ extern bool topaz_rpm_write(uint32_t set, uint32_t type, uint32_t id, uint32_t key, uint32_t value);
++extern int tulip_oc_vfe_mhz, tulip_oc_cpp_mhz, tulip_oc_jpeg_mhz;
++bool lv_mm_oc_on(const char *which);
++void lv_mm_rails(void);
++bool lv_mm_pll0(void);
++bool lv_mm_pll7(void);
+ extern void IOSleep(unsigned milliseconds);
+ extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
+ void lv_cam_id(void);
+@@ -970,6 +975,102 @@ cam_rdi_clk_off(void)
+ 	wr(cam_gcc_vote, 0x00c, (rd(cam_gcc_vote, 0x00c) & ~3u) | (cr_gcc_vote_was & 3));
+ }
+ 
++/*
++ * tulip 2028 (lv_max_oc / lv_mm_oc + lv_cam_oc / lv_jpeg_oc / lv_venus_oc): the multimedia blocks at the
++ * SDM660 turbo table's rates (mmcc-sdm660.c), the CX and MX rails at turbo (0x180) first. Every PLL that does
++ * not lock leaves its user on the next slower in-table source; 0 for any of the args: stock clocks.
++ */
++static vm_offset_t lv_mmv;
++
++static vm_offset_t
++lv_mm_base(void)
++{
++	if (lv_mmv == 0) {
++		lv_mmv = ml_io_map(0x0c8c0000u, 0x10000);
++	}
++	return lv_mmv;
++}
++
++bool
++lv_mm_oc_on(const char *which)
++{
++	uint32_t max_oc = 1, mm_oc = 1, own = 1;
++	(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
++	(void)PE_parse_boot_argn("lv_mm_oc", &mm_oc, sizeof(mm_oc));
++	if (which != NULL) {
++		(void)PE_parse_boot_argn(which, &own, sizeof(own));
++	}
++	return max_oc != 0 && mm_oc != 0 && own != 0;
++}
++
++void
++lv_mm_rails(void)
++{
++	static volatile uint32_t up;
++	if (!OSCompareAndSwap(0, 1, &up)) {
++		return;
++	}
++	for (uint32_t st = 0; st < 2; st++) {
++		(void)topaz_rpm_write(st, 0x78637772u /* rwcx */, 0, 0x6e657773u /* swen */, 1);
++		(void)topaz_rpm_write(st, 0x78637772u, 0, 0x6c766c76u /* vlvl */, 0x180);
++		(void)topaz_rpm_write(st, 0x786d7772u /* rwmx */, 0, 0x6e657773u, 1);
++		(void)topaz_rpm_write(st, 0x786d7772u, 0, 0x6c766c76u, 0x180);
++	}
++	delay(1500);
++}
++
++/* MMPLL0 (808 MHz, voteable: 0x1f0 bit 0): true when locked */
++bool
++lv_mm_pll0(void)
++{
++	vm_offset_t m = lv_mm_base();
++	if (m == 0) {
++		return false;
++	}
++	wr(m, 0x1f0, rd(m, 0x1f0) | 1u);
++	for (int k = 0; k < 300 && (rd(m, 0xc000) & (1u << 31)) == 0; k++) {
++		delay(1);
++	}
++	return (rd(m, 0xc000) & (1u << 31)) != 0;
++}
++
++/* MMPLL7 at 960 MHz (Linux mmpll7_config: L 0x32, VCO 2): true when locked with its output on */
++bool
++lv_mm_pll7(void)
++{
++	static volatile uint32_t busy;
++	const uint32_t b = 0x140;
++	vm_offset_t m = lv_mm_base();
++	if (m == 0) {
++		return false;
++	}
++	uint32_t mode = rd(m, b);
++	if ((mode & 0x80000001u) == 0x80000001u) {
++		return true;
++	}
++	if ((mode & 7u) != 0 || !OSCompareAndSwap(0, 1, &busy)) {
++		return false;                   /* someone else's, or being brought up right now */
++	}
++	wr(m, b, mode & ~7u);
++	wr(m, b + 0x04, 0x32u);
++	wr(m, b + 0x08, 0);
++	wr(m, b + 0x0c, 0);
++	wr(m, b + 0x18, 0x4001055bu);
++	wr(m, b + 0x10, (rd(m, b + 0x10) & ~((3u << 20) | (1u << 24) | (0xfu << 8))) | (2u << 20) | 1u);
++	wr(m, b, (mode & ~7u) | 2u);            /* BYPASSNL */
++	delay(10);
++	wr(m, b, (mode & ~7u) | 6u);            /* RESET_N */
++	for (int k = 0; k < 500 && (rd(m, b) & (1u << 31)) == 0; k++) {
++		delay(1);
++	}
++	bool ok = (rd(m, b) & (1u << 31)) != 0;
++	wr(m, b, (mode & ~7u) | (ok ? 7u : 0u));
++	printf("LV MM OC: MMPLL7 960 MHz %s (mode 0x%08x)\n", ok ? "locked" : "NO LOCK, left off", rd(m, b));
++	OSMemoryBarrier();
++	busy = 0;
++	return ok;
++}
++
+ static bool
+ cam_rdi_on(void)
+ {
+@@ -1066,8 +1167,26 @@ cam_rdi_on(void)
+ 	delay(10);
+ 	cr_branches[2].off = cam_front ? 0x3084 : 0x3024;       /* tulip: PHY2 / PHY0 timer and clock */
+ 	cr_branches[3].off = cam_front ? 0x3748 : 0x3740;
+-	ok = cam_rcg(0x3100, 0x505, "csi1") && cam_rcg(cam_front ? 0x3060 : 0x3000, 0x505, "phytimer") && cam_rcg(0x3800, 0x505, "csiphy") &&
+-	    cam_rcg(0x3600, 0x609, "vfe0");
++	{
++		/* stock: CSI / PHY timer / CSIPHY 200 MHz (GPLL0 / 3), VFE0 120 MHz (GPLL0 / 5) */
++		uint32_t csi_cfg = 0x505, phy_cfg = 0x505, vfe_cfg = 0x609;
++		tulip_oc_vfe_mhz = 120;
++		if (lv_mm_oc_on("lv_cam_oc")) {
++			lv_mm_rails();
++			const bool p0 = lv_mm_pll0(), p7 = lv_mm_pll7();
++			if (p0) {
++				csi_cfg = 0x103;        /* MMPLL0 / 2 = 404 MHz */
++				phy_cfg = 0x105;        /* MMPLL0 / 3 = 269 MHz */
++			}
++			vfe_cfg = p7 ? 0x303u : p0 ? 0x103u : 0x603u;   /* MMPLL7 / 2 = 480, MMPLL0 / 2 = 404, GPLL0 / 2 = 300 */
++			tulip_oc_vfe_mhz = p7 ? 480 : p0 ? 404 : 300;
++		}
++		if (PE_parse_boot_argn("lv_vfe_clk", &vfe_cfg, sizeof(vfe_cfg))) {
++			tulip_oc_vfe_mhz = 0;           /* (a raw configuration of the user's: not known) */
++		}
++		ok = cam_rcg(0x3100, csi_cfg, "csi1") && cam_rcg(cam_front ? 0x3060 : 0x3000, phy_cfg, "phytimer") &&
++		    cam_rcg(0x3800, phy_cfg, "csiphy") && cam_rcg(0x3600, vfe_cfg, "vfe0");
++	}
+ 	wr(cam_mmcc, 0x3664, rd(cam_mmcc, 0x3664) & ~1u);
+ 	for (int i = 0; i < 500 && !(rd(cam_mmcc, 0x3664) & (1u << 31)); i++) {
+ 		delay(100);
+@@ -4344,6 +4463,13 @@ cp_on(void)
+ 	}
+ 	uint64_t t0 = mach_absolute_time(), ns;
+ 	uint32_t clk = 0x503;                           /* GPLL0 / 2: 300 MHz, as the VFE; 240 is too slow for 60 frames/s */
++	tulip_oc_cpp_mhz = 300;
++	if (lv_mm_oc_on("lv_cam_oc")) {
++		lv_mm_rails();
++		const bool p7 = lv_mm_pll7(), p0 = !p7 && lv_mm_pll0();
++		clk = p7 ? 0x303u : p0 ? 0x103u : 0x503u;       /* MMPLL7 / 2 = 480, MMPLL0 / 2 = 404, GPLL0 / 2 = 300 */
++		tulip_oc_cpp_mhz = p7 ? 480 : p0 ? 404 : 300;
++	}
+ 	(void)PE_parse_boot_argn("lv_cpp_clk", &clk, sizeof(clk));
+ 	bool ok = cam_rcg(0x3640, clk, "cpp");
+ 	wr(cam_mmcc, 0x36d4, rd(cam_mmcc, 0x36d4) & ~3u);
+@@ -4825,7 +4951,16 @@ lv_jpeg_hw_encode(uint64_t y, uint64_t c, uint32_t ybpr, uint32_t cbpr, uint32_t
+ 		cj_busy = 0;
+ 		return -1;
+ 	}
+-	uint32_t fe = 0x0a03a1f0, clk = 0x505;
++	uint32_t fe = 0x0a03a1f0, clk = 0x505;          /* stock: GPLL0 / 3 = 200 MHz */
++	if (!cj_rcg_ok) {
++		tulip_oc_jpeg_mhz = 200;
++		if (lv_mm_oc_on("lv_jpeg_oc")) {
++			lv_mm_rails();
++			const bool p7 = lv_mm_pll7(), p0 = !p7 && lv_mm_pll0();
++			clk = p7 ? 0x303u : p0 ? 0x103u : 0x502u;       /* 480 (SDM660 max), 404, 400 MHz */
++			tulip_oc_jpeg_mhz = p7 ? 480 : p0 ? 404 : 400;
++		}
++	}
+ 	(void)PE_parse_boot_argn("lv_jpeg_hw_fe", &fe, sizeof(fe));
+ 	(void)PE_parse_boot_argn("lv_jpeg_hw_clk", &clk, sizeof(clk));
+ 	if (!cj_rcg_ok) {
+diff --git a/bsd/dev/sweet_touch.c b/bsd/dev/sweet_touch.c
+index 2476bb1..f78b333 100644
+--- a/bsd/dev/sweet_touch.c
++++ b/bsd/dev/sweet_touch.c
+@@ -30,7 +30,10 @@ extern void thread_set_thread_name(struct thread *th, const char *name);       /
+ #include <pexpert/pexpert.h>
+ 
+ extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
++extern kern_return_t kernel_thread_start_priority(thread_continue_t, void *, integer_t, thread_t *);
+ extern void sweet_hid_touch(int finger, int down, int x, int y);
++extern int tulip_oc_touch_hz;
++extern int tulip_oc_touch_i2c_khz;
+ void sweet_touch_init(void);
+ 
+ /* TLMM: each pin has a 4 KiB block in its tile; CFG at +0, IN_OUT at +4. */
+@@ -41,6 +44,7 @@ void sweet_touch_init(void);
+ #define PIN_IRQ         67u
+ #define CFG_PULL_UP     3u
+ #define CFG_DRIVE_2MA   (0u << 6)
++#define CFG_DRIVE_8MA   (3u << 6)
+ #define CFG_OE          (1u << 9)
+ #define IO_IN           (1u << 0)
+ 
+@@ -48,7 +52,12 @@ void sweet_touch_init(void);
+ #define NVT_EVENT_BUF   0x21c00u
+ #define NVT_REPORT_LEN  65u
+ #define NVT_FINGERS     10u
+-static uint32_t lv_half_us = 1;    /* (1155: 1 by default, xnu/src/mk_touchfast.py) */         /* half an SCL period; boot-arg sweettouch_half_us (xnu/src/mk_touchshort.py) */
++static uint32_t lv_half_us = 1;
++static uint32_t lv_half_ns = 450;       /* tulip 2028: Fast-Mode Plus ~900 kHz half-period in ns (1000 ns = stock) */
++static uint32_t lv_i2c_drive = CFG_DRIVE_8MA;
++static uint32_t lv_touch_oc_on = 1;
++static uint32_t lv_touch_i2c_oc_on = 1;
++static uint32_t lv_touch_hz_cfg = 145;
+ #define HALF_US         lv_half_us
+ 
+ static struct {
+@@ -63,14 +72,19 @@ static struct {
+ static inline void
+ lv_spin_us(uint32_t us)
+ {
+-	static uint64_t per_us;
+-	if (per_us == 0) {
+-		nanoseconds_to_absolutetime(1000, &per_us);
+-		if (per_us == 0) {
+-			per_us = 1;
++	static uint64_t per_1000ns;
++	if (per_1000ns == 0) {
++		nanoseconds_to_absolutetime(1000, &per_1000ns);
++		if (per_1000ns == 0) {
++			per_1000ns = 19;
+ 		}
+ 	}
+-	uint64_t end = mach_absolute_time() + per_us * us;
++	uint64_t ns = (us == lv_half_us && lv_half_us == 1) ? (uint64_t)lv_half_ns : (uint64_t)us * 1000ULL;
++	uint64_t ticks = (per_1000ns * ns + 999ULL) / 1000ULL;
++	if (ticks == 0) {
++		ticks = 1;
++	}
++	uint64_t end = mach_absolute_time() + ticks;
+ 	while (mach_absolute_time() < end) {
+ 	}
+ }
+@@ -95,19 +109,19 @@ static void
+ pin_setup(vm_offset_t pin)
+ {
+ 	pin_wr(pin, 4, 0);
+-	pin_wr(pin, 0, CFG_PULL_UP | CFG_DRIVE_2MA);
++	pin_wr(pin, 0, CFG_PULL_UP | lv_i2c_drive);
+ }
+ 
+ static inline void
+ line_low(vm_offset_t pin)
+ {
+-	pin_wr(pin, 0, CFG_PULL_UP | CFG_DRIVE_2MA | CFG_OE);
++	pin_wr(pin, 0, CFG_PULL_UP | lv_i2c_drive | CFG_OE);
+ }
+ 
+ static inline void
+ line_release(vm_offset_t pin)
+ {
+-	pin_wr(pin, 0, CFG_PULL_UP | CFG_DRIVE_2MA);
++	pin_wr(pin, 0, CFG_PULL_UP | lv_i2c_drive);
+ }
+ 
+ static inline bool
+@@ -297,18 +311,24 @@ extern void (*lv_spi_fn)(void);
+ extern bool lv_gic_spi(uint32_t intid, uint64_t mpidr, bool on);
+ 
+ static void
+-touch_sleep_ms(unsigned ms)
++touch_sleep_us(uint32_t us)
+ {
+ 	uint64_t deadline;
+-	clock_interval_to_deadline(ms, NSEC_PER_MSEC, &deadline);
++	clock_interval_to_deadline(us, NSEC_PER_USEC, &deadline);
+ 	(void)assert_wait_deadline(&lv_touch_chan, THREAD_UNINT, deadline);
+ 	if (lv_touch_pending) {
+-		clear_wait(current_thread(), THREAD_AWAKENED);  /* (it came between the look and the wait) */
++		clear_wait(current_thread(), THREAD_AWAKENED);
+ 	} else {
+ 		thread_block(THREAD_CONTINUE_NULL);
+ 	}
+ }
+ 
++static void
++touch_sleep_ms(unsigned ms)
++{
++	touch_sleep_us((uint32_t)ms * 1000u);
++}
++
+ static void
+ touch_report(const uint8_t *r)
+ {
+@@ -382,14 +402,26 @@ touch_thread(void *arg __unused, wait_result_t wr __unused)
+ 	uint8_t info[2];
+ 	int error = EIO;
+ 
+-	for (int tries = 0; tries < 5 && error; tries++) {
++	for (int tries = 0; tries < 6 && error; tries++) {
++		if (tries == 2 && lv_half_ns < 1000) {
++			/* Auto-fallback to stock 330 kHz I2C if Fast-Mode Plus did not ACK cleanly */
++			lv_half_ns = 1000;
++			lv_i2c_drive = CFG_DRIVE_2MA;
++			pin_setup(lt.sda);
++			pin_setup(lt.scl);
++			tulip_oc_touch_i2c_khz = 330;
++			printf("SWEET TOUCH OC: Fast-Mode Plus I2C fallback to stock 330 kHz\n");
++		}
+ 		i2c_recover();
+ 		error = nvt_set_window(NVT_EVENT_BUF);
+ 		if (!error) {
+ 			error = i2c_read(NVT_ADDR, 0x78, info, sizeof(info));
++			if (!error && (uint8_t)(info[0] + info[1]) != 0xff && lv_half_ns < 1000) {
++				error = EIO;
++			}
+ 		}
+ 		if (error) {
+-			touch_sleep_ms(200);
++			touch_sleep_ms(120);
+ 		}
+ 	}
+ 	if (error) {
+@@ -412,12 +444,15 @@ touch_thread(void *arg __unused, wait_result_t wr __unused)
+ 	if (lv_report_len < 8 || lv_report_len > NVT_REPORT_LEN) {
+ 		lv_report_len = NVT_REPORT_LEN;
+ 	}
+-	PE_parse_boot_argn("sweettouch_half_us", &lv_half_us, sizeof(lv_half_us));
+-	if (lv_half_us == 0 || lv_half_us > 10) {
+-		lv_half_us = 1;
++	if (PE_parse_boot_argn("sweettouch_half_us", &lv_half_us, sizeof(lv_half_us))) {
++		if (lv_half_us == 0 || lv_half_us > 10) {
++			lv_half_us = 1;
++		}
++		lv_half_ns = lv_half_us * 1000u;
+ 	}
+ 	/* lavender: with a finger down, each report as its edge comes (xnu/src/mk_touchpace.py) */
+-	uint32_t down_ms = 1, down_max = 30, since = 0, sessions = 0, session_reports = 0;
++	uint32_t period_us = lv_touch_oc_on ? (1000000u / lv_touch_hz_cfg) : 10000u;
++	uint32_t down_ms = 1, down_max = lv_touch_oc_on ? ((period_us + 999u) / 1000u) : 30, since = 0, sessions = 0, session_reports = 0;
+ 	uint64_t session_start = 0;
+ 	PE_parse_boot_argn("sweettouch_down_ms", &down_ms, sizeof(down_ms));
+ 	PE_parse_boot_argn("sweettouch_down_max", &down_max, sizeof(down_max));
+@@ -519,8 +554,18 @@ touch_thread(void *arg __unused, wait_result_t wr __unused)
+ 					    lt.reports, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11]);
+ 				}
+ 				touch_report(r);
+-			} else if (++lt.errors <= 10) {
+-				printf("SWEET TOUCH: read failed\n");
++			} else {
++				if (++lt.errors <= 10) {
++					printf("SWEET TOUCH: read failed\n");
++				}
++				if (lt.errors >= 3 && lv_half_ns < 1000) {
++					lv_half_ns = 1000;      /* tulip 2028: Fast-mode Plus not clean: back to stock */
++					lv_i2c_drive = CFG_DRIVE_2MA;
++					pin_setup(lt.sda);
++					pin_setup(lt.scl);
++					tulip_oc_touch_i2c_khz = 330;
++					printf("SWEET TOUCH OC: %llu read errors: I2C back to stock 330 kHz\n", lt.errors);
++				}
+ 				i2c_recover();
+ 			}
+ 			bool was_down = any_down;
+@@ -541,9 +586,17 @@ touch_thread(void *arg __unused, wait_result_t wr __unused)
+ 			}
+ 		}
+ 		if (irq_id != 0) {
+-			touch_sleep_ms(any_down ? down_max : idle_ms);
++			if (any_down && lv_touch_oc_on) {
++				touch_sleep_us(period_us);
++			} else {
++				touch_sleep_ms(any_down ? down_max : idle_ms);
++			}
+ 		} else {
+-			touch_sleep_ms(any_down ? (edge ? down_ms : 8) : 12);
++			if (any_down && !edge && lv_touch_oc_on) {
++				touch_sleep_us(period_us);
++			} else {
++				touch_sleep_ms(any_down ? (edge ? down_ms : 8) : (lv_touch_oc_on ? 7 : 12));
++			}
+ 		}
+ 	}
+ }
+@@ -573,10 +626,36 @@ sweet_touch_init(void)
+ 	lt.irq = north + 0x1000 * (PIN_IRQ - 64);
+ 	printf("SWEET TOUCH: pins before: SDA cfg 0x%x SCL cfg 0x%x IRQ cfg 0x%x in %u\n",
+ 	    pin_rd(lt.sda, 0), pin_rd(lt.scl, 0), pin_rd(lt.irq, 0), pin_rd(lt.irq, 4) & IO_IN);
++	uint32_t max_oc = 1;
++	(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
++	(void)PE_parse_boot_argn("lv_touch_oc", &lv_touch_oc_on, sizeof(lv_touch_oc_on));
++	(void)PE_parse_boot_argn("lv_touch_i2c_oc", &lv_touch_i2c_oc_on, sizeof(lv_touch_i2c_oc_on));
++	(void)PE_parse_boot_argn("lv_touch_hz", &lv_touch_hz_cfg, sizeof(lv_touch_hz_cfg));
++	if (lv_touch_hz_cfg < 60 || lv_touch_hz_cfg > 240) {
++		lv_touch_hz_cfg = 145;
++	}
++	if (max_oc == 0 || lv_touch_oc_on == 0) {
++		lv_touch_oc_on = 0;
++		lv_touch_i2c_oc_on = 0;
++	}
++	if (lv_touch_i2c_oc_on != 0) {
++		lv_half_ns = 450;
++		lv_i2c_drive = CFG_DRIVE_8MA;
++		tulip_oc_touch_i2c_khz = 900;
++	} else {
++		lv_half_ns = 1000;
++		lv_i2c_drive = CFG_DRIVE_2MA;
++		tulip_oc_touch_i2c_khz = 330;
++	}
++	tulip_oc_touch_hz = lv_touch_oc_on ? (int)lv_touch_hz_cfg : 100;
++	printf("SWEET TOUCH OC: mode=%s rate=%d Hz i2c=%d kHz\n",
++	    lv_touch_oc_on ? "MAX-OC" : "stock", tulip_oc_touch_hz, tulip_oc_touch_i2c_khz);
+ 	pin_setup(lt.sda);
+ 	pin_setup(lt.scl);
+ 	pin_wr(lt.irq, 0, CFG_PULL_UP | CFG_DRIVE_2MA);    /* GPIO input; the chip pulls it low */
+-	if (kernel_thread_start(touch_thread, NULL, &thread) == KERN_SUCCESS) {
++	kern_return_t tkr = lv_touch_oc_on ? kernel_thread_start_priority(touch_thread, NULL, 93, &thread) :
++	    kernel_thread_start(touch_thread, NULL, &thread);
++	if (tkr == KERN_SUCCESS) {
+ 		thread_set_thread_name(thread, "touch_thread");      /* lavender: mk_kthreadnames.py */
+ 		thread_deallocate(thread);
+ 	}
+diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
+index fbaf430..1e0b4f5 100644
+--- a/bsd/dev/sweet_ufs.c
++++ b/bsd/dev/sweet_ufs.c
+@@ -55,6 +55,7 @@ extern int get_preemption_level(void);
+ extern kern_return_t kernel_thread_start(thread_continue_t, void *, thread_t *);
+ extern void thread_deallocate(thread_t);
+ extern int hz;
++extern int tulip_oc_emmc_kb;
+ static void sweet_log_start(void);
+ static void tulip_sync_start(void);     /* TULIP 2007 */
+ extern void sweet_sample_start(void);
+@@ -987,8 +988,13 @@ sweet_gpt_watch(__unused void *arg, __unused wait_result_t wr)
+ static void
+ lv_emmc_chain_check(void)
+ {
+-	uint32_t kb = 1024;
++	uint32_t max_oc = 1, emmc_oc = 1, kb = 512;
++	(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
++	(void)PE_parse_boot_argn("lv_emmc_oc", &emmc_oc, sizeof(emmc_oc));
+ 	PE_parse_boot_argn("lv_emmc_kb", &kb, sizeof(kb));
++	if (max_oc == 0 || emmc_oc == 0) {
++		kb = 32;
++	}
+ 	PE_parse_boot_argn("lv_emmc_adesc", &lv_emmc_adesc, sizeof(lv_emmc_adesc));
+ 	if (lv_emmc_adesc != 16) {
+ 		lv_emmc_adesc = 12;
+@@ -998,6 +1004,7 @@ lv_emmc_chain_check(void)
+ 	}
+ 	uint32_t want = kb * 1024 / MMC_SECTOR;
+ 	if (want <= MMC_MAX_SECTORS) {
++		tulip_oc_emmc_kb = (int)(lv_emmc_max_sect / 2u);   /* stock: one 60 KiB descriptor, as before */
+ 		return;
+ 	}
+ 	const uint32_t half = BOUNCE_SIZE / 2, ns = half / MMC_SECTOR;
+@@ -1029,6 +1036,7 @@ lv_emmc_chain_check(void)
+ 	if (same) {
+ 		lv_emmc_max_sect = want;
+ 	}
++	tulip_oc_emmc_kb = (int)(lv_emmc_max_sect / 2u);
+ }
+ 
+ static int
+@@ -1055,6 +1063,17 @@ sweet_ufs_init(void)
+ 	su.cache = (cache == 1);
+ 	wait = 1;                       /* lavender (mk_emmcwait.py): sleep while a command runs; ufswait=0 spins */
+ 	PE_parse_boot_argn("ufswait", &wait, sizeof(wait));
++	{
++		uint32_t max_oc = 1, emmc_oc = 1;
++		(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
++		(void)PE_parse_boot_argn("lv_emmc_oc", &emmc_oc, sizeof(emmc_oc));
++		if (max_oc != 0 && emmc_oc != 0) {
++			/* tulip 2028: the bus clock stays as ABL set it (HS200/HS400, RW HFS+ safety): faster polling only */
++			lv_emmc_spin_us = 160;
++			lv_emmc_nap_us = 25;
++			printf("SWEET EMMC OC: spin %u us, nap %u us (lv_emmc_oc=0: stock)\n", lv_emmc_spin_us, lv_emmc_nap_us);
++		}
++	}
+ 	PE_parse_boot_argn("lv_emmc_spin_us", &lv_emmc_spin_us, sizeof(lv_emmc_spin_us));
+ 	PE_parse_boot_argn("lv_emmc_nap_us", &lv_emmc_nap_us, sizeof(lv_emmc_nap_us));
+ 	PE_parse_boot_argn("lv_emmc_log", &lv_emmc_log, sizeof(lv_emmc_log));
+diff --git a/iokit/Kernel/arm/LavenderJpeg.cpp b/iokit/Kernel/arm/LavenderJpeg.cpp
+index cfe2284..27ada26 100644
+--- a/iokit/Kernel/arm/LavenderJpeg.cpp
++++ b/iokit/Kernel/arm/LavenderJpeg.cpp
+@@ -1633,6 +1633,16 @@ lv_jpeg_start(void)
+ 	PE_parse_boot_argn("lv_jpeg_neon", &s_jpeg_neon, sizeof(s_jpeg_neon));
+ 	PE_parse_boot_argn("lv_jpeg_hw", &s_jpeg_hw, sizeof(s_jpeg_hw));
+ 	s_jpeg_lock = IOLockAlloc();
++	{
++		uint32_t max_oc = 1, mm_oc = 1, jpeg_oc = 1;
++		(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
++		(void)PE_parse_boot_argn("lv_mm_oc", &mm_oc, sizeof(mm_oc));
++		(void)PE_parse_boot_argn("lv_jpeg_oc", &jpeg_oc, sizeof(jpeg_oc));
++		if (max_oc != 0 && mm_oc != 0 && jpeg_oc != 0) {
++			s_jpar = LVJ_NPAR;
++			s_jpar_pri = 47;
++		}
++	}
+ 	/* (mk_jpegpar.py) the strip workers, a buffer each */
+ 	PE_parse_boot_argn("lv_jpeg_par", &s_jpar, sizeof(s_jpar));
+ 	PE_parse_boot_argn("lv_jpeg_swt", &s_jpar_wt, sizeof(s_jpar_wt));
+diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMetrics.cpp
+index f41e0e2..60c40e3 100644
+--- a/iokit/Kernel/arm/LavenderMetrics.cpp
++++ b/iokit/Kernel/arm/LavenderMetrics.cpp
+@@ -950,6 +950,17 @@ sv_turn(bool sampled, bool touch, uint64_t now, uint64_t second_abs)
+ 		(void)PE_parse_boot_argn("lv_silver_mv_2016", &sv_mv_2016, sizeof(sv_mv_2016));
+ 		(void)PE_parse_boot_argn("lv_silver_mv_300", &sv_mv_300, sizeof(sv_mv_300));
+ 		(void)PE_parse_boot_argn("lv_silver_touch_l", &sv_touch_l, sizeof(sv_touch_l));
++		{
++			uint32_t max_oc = 1, cpu_oc = 1;
++			(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
++			(void)PE_parse_boot_argn("lv_cpu_oc", &cpu_oc, sizeof(cpu_oc));
++			if (max_oc != 0 && cpu_oc != 0) {
++				sv_touch_l = 96; /* 1843 MHz Silver touch boost */
++				(void)PE_parse_boot_argn("lv_silver_touch_l", &sv_touch_l, sizeof(sv_touch_l));
++			} else {
++				sv_max_arg = 84; /* 1612.8 MHz stock SDM636 Silver */
++			}
++		}
+ 		sv_max = sv_cur = pll_silver != NULL ? (pll_silver[1] & 0xffff) : 0;
+ 		if (sv_max_arg >= 58 && sv_max_arg <= 105) sv_max = silver_clamp(sv_max_arg);
+ 		if (cv_apm != NULL) sv_apc = (cv_apm[0x0c / 4] & 0x1fu) == 3u;
+@@ -1235,9 +1246,22 @@ cpu_dvfs_start(void)
+ 	(void)PE_parse_boot_argn("lv_off_l", &cd_off_l, sizeof(cd_off_l));
+ 	(void)PE_parse_boot_argn("lv_idle_l", &cd_idle_l, sizeof(cd_idle_l));
+ 	(void)PE_parse_boot_argn("lv_gradual", &cd_gradual, sizeof(cd_gradual));
+-	(void)PE_parse_boot_argn("lv_cpu_touch_l", &cd_touch_l, sizeof(cd_touch_l));
+-	(void)PE_parse_boot_argn("lv_cpu_min_l", &cd_min, sizeof(cd_min));
+-	(void)PE_parse_boot_argn("lv_cpu_max_l", &cd_max, sizeof(cd_max));
++	{
++		uint32_t max_oc = 1, cpu_oc = 1;
++		(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
++		(void)PE_parse_boot_argn("lv_cpu_oc", &cpu_oc, sizeof(cpu_oc));
++		if (max_oc != 0 && cpu_oc != 0) {
++			cd_touch_l = 115; /* 2208 MHz Gold touch boost */
++			cd_up = 55;
++			(void)PE_parse_boot_argn("lv_cpu_dvfs_up", &cd_up, sizeof(cd_up));
++		}
++		(void)PE_parse_boot_argn("lv_cpu_touch_l", &cd_touch_l, sizeof(cd_touch_l));
++		(void)PE_parse_boot_argn("lv_cpu_min_l", &cd_min, sizeof(cd_min));
++		(void)PE_parse_boot_argn("lv_cpu_max_l", &cd_max, sizeof(cd_max));
++		if (max_oc == 0 || cpu_oc == 0) {
++			cd_max = 94; /* 1804.8 MHz stock SDM636 Gold */
++		}
++	}
+ 	(void)PE_parse_boot_argn("lv_cpu_cam_l", &cd_cam, sizeof(cd_cam));     /* (mk_cpucam.py) */
+ 	if (cd_ms < 20) {
+ 		cd_ms = 20;
+diff --git a/iokit/Kernel/arm/LavenderVenus.cpp b/iokit/Kernel/arm/LavenderVenus.cpp
+index 16a81a1..4bbd960 100644
+--- a/iokit/Kernel/arm/LavenderVenus.cpp
++++ b/iokit/Kernel/arm/LavenderVenus.cpp
+@@ -21,6 +21,11 @@
+ #include <sys/param.h>
+ 
+ #define LOG(fmt, ...)       IOLog("LV VENUS: " fmt "\n", ##__VA_ARGS__)
++extern "C" int tulip_oc_venus_mhz;
++extern "C" bool lv_mm_oc_on(const char *which);        /* bsd/dev/sweet_cam.c (tulip 2028) */
++extern "C" void lv_mm_rails(void);
++extern "C" bool lv_mm_pll0(void);
++extern "C" bool lv_mm_pll7(void);
+ 
+ extern "C" vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
+ extern "C" vm_offset_t ml_io_map_wcomb(vm_offset_t phys_addr, vm_size_t size);
+@@ -260,6 +265,18 @@ power_on(void)
+ 		wr(mmcc, cxcs[i], rd(mmcc, cxcs[i]) | (1u << 14) | (1u << 13));        /* RETAIN_MEM | RETAIN_PERIPH */
+ 	}
+ 	IODelay(1);
++	tulip_oc_venus_mhz = 400;
++	if (lv_mm_oc_on("lv_venus_oc")) {
++		/* video_core_clk_src: MMPLL0 = 1, GPLL0 = 5, MMPLL7 = 6 (mmcc-sdm660.c); the table's top is 518 MHz */
++		lv_mm_rails();
++		const bool p0 = lv_mm_pll0(), p7 = lv_mm_pll7();
++		s_rcg_lo = 0x503u;                              /* GPLL0 / 2 = 300 MHz (was 133) */
++		s_rcg_hi = p0 ? 0x103u : 0x502u;                /* MMPLL0 / 2 = 404, or GPLL0 / 1.5 = 400 */
++		s_rcg_top = p7 ? 0x603u : s_rcg_hi;             /* MMPLL7 / 2 = 480 */
++		tulip_oc_venus_mhz = p7 ? 480 : p0 ? 404 : 400;
++		LOG("MAX-OC: core clock %#x / %#x / %#x (top %d MHz; MMPLL0 %d, MMPLL7 %d)", s_rcg_lo, s_rcg_hi, s_rcg_top,
++		    tulip_oc_venus_mhz, p0, p7);
++	}
+ 	PE_parse_boot_argn("lv_venus_rcg", &s_rcg_lo, sizeof(s_rcg_lo));
+ 	PE_parse_boot_argn("lv_venus_rcg_hi", &s_rcg_hi, sizeof(s_rcg_hi));
+ 	PE_parse_boot_argn("lv_venus_rcg_top", &s_rcg_top, sizeof(s_rcg_top));      /* (mk_venustop.py) */
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
+index 740fad0..f43f447 100644
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -342,17 +342,43 @@ enum {
+ #define SWEET_FB_MAX_NITS               500     /* IOMFBBrightnessLevel at panel DBV 0x7ff */
+ #define SWEET_FB_NOTIFY_TYPES           8
+ #define SWEET_FB_NOTIFY_VSYNC           5
+-/* lavender: boot-arg sweetfb_vhz=N (30..240, default 60): the rate CoreAnimation sees (xnu/src/mk_vhz.py) */
++extern "C" int tulip_oc_disp_hz;
++extern "C" bool topaz_rpm_write(uint32_t set, uint32_t type, uint32_t id, uint32_t key, uint32_t value);
++static uint32_t lv_disp_hw_hz;
++static uint32_t lv_disp_hw_us;
++
++static uint32_t
++lv_disp_want_hz(void)
++{
++	uint32_t max_oc = 1, disp_oc = 1, hz = 75;
++	(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
++	(void)PE_parse_boot_argn("lv_disp_oc", &disp_oc, sizeof(disp_oc));
++	if (max_oc == 0 || disp_oc == 0) {
++		return 60;
++	}
++	(void)PE_parse_boot_argn("lv_disp_hz", &hz, sizeof(hz));
++	if (hz == 0) {
++		return 60;
++	}
++	return hz < 50 ? 50 : (hz > 90 ? 90 : hz);
++}
++
++/* lavender: boot-arg sweetfb_vhz=N (30..240, default panel rate): the rate CoreAnimation sees */
+ static uint32_t
+ sweet_vhz(void)
+ {
+-	static uint32_t vhz = 0;
+-	if (vhz == 0) {
+-		uint32_t v = 60;
+-		PE_parse_boot_argn("sweetfb_vhz", &v, sizeof(v));
+-		vhz = (v >= 30 && v <= 240) ? v : 60;
++	static uint32_t vhz_cache;
++	if (vhz_cache != 0) {
++		return vhz_cache;
+ 	}
+-	return vhz;
++	uint32_t v = (lv_disp_hw_hz >= 30 && lv_disp_hw_hz <= 240) ? lv_disp_hw_hz : 60;
++	if (PE_parse_boot_argn("sweetfb_vhz", &v, sizeof(v))) {
++		v = (v >= 30 && v <= 240) ? v : 60;
++	}
++	if (lv_disp_hw_hz != 0) {
++		vhz_cache = v;          /* (the panel rate is known: fixed from now on) */
++	}
++	return v;
+ }
+ #define SWEET_FB_VSYNC_US               (1000000u / sweet_vhz())
+ #define SWEET_FB_DOT_PITCH              458     /* ppi, as the iPhone X panel */
+@@ -644,7 +670,7 @@ AppleCLCD::start(IOService *provider)
+ 	fPanelSleep = 0;
+ 	fPanelSleep = 3;        /* lavender (mk_defaults4.py): was 0 */
+ 	(void)PE_parse_boot_argn("lv_panel_sleep", &fPanelSleep, sizeof(fPanelSleep));
+-	if ((fPanelSleep & 1) != 0) {
++	if ((fPanelSleep & 1) != 0 || lv_disp_want_hz() != 60) {
+ 		fDsi = (volatile uint8_t *)ml_io_map(0x0c994000, 0x1000);
+ 	}
+ 	fDsiBuf = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
+@@ -753,6 +779,299 @@ AppleCLCD::start(IOService *provider)
+ 		IOLog("SWEET INTF1: te_en %#x config %#x hsync %#x vsync_period %#x hctl %#x active_hctl %#x vstart %#x vend %#x fmt %#x cmd_trig %#x\n",
+ 		    r[0x000 / 4], r[0x004 / 4], r[0x008 / 4], r[0x00c / 4], r[0x03c / 4], r[0x040 / 4],
+ 		    r[0x01c / 4], r[0x024 / 4], r[0x090 / 4], r[0x084 / 4]);
++		/*
++		 * tulip 2028: hardware display refresh overclock via SDM636 14nm DSI0 PHY/PLL
++		 * (cmn @ 0x0c994400, lane @ 0x0c994500, pll @ 0x0c994800) + MDP5 Turbo clock.
++		 * Measures real boot INTF_1 scanout rate, computes exact 14nm VCO + N1 divider
++		 * inside [1.3 GHz, 2.6 GHz] and D-PHY v2 timings, verifies PLL_LOCKED|PLL_READY
++		 * and real INTF_1 frame progression, and auto-rolls back to ABL stock on any fault.
++		 */
++		auto measure_intf_us = [&](uint32_t nframes) -> uint32_t {
++			if ((r[0x000 / 4] & 1u) == 0 || nframes == 0) {
++				return 0;
++			}
++			uint32_t f0 = r[0x0ac / 4];
++			int w = 0;
++			while (r[0x0ac / 4] == f0 && w < 3000) {
++				IODelay(10);
++				w++;
++			}
++			if (r[0x0ac / 4] == f0) {
++				return 0;
++			}
++			f0 = r[0x0ac / 4];
++			uint64_t t0 = mach_absolute_time(), ns = 0;
++			w = 0;
++			while ((uint32_t)(r[0x0ac / 4] - f0) < nframes && w < (int)(3000 * nframes)) {
++				IODelay(10);
++				w++;
++			}
++			uint32_t df = r[0x0ac / 4] - f0;
++			if (df < nframes) {
++				return 0;
++			}
++			absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
++			return (uint32_t)(ns / 1000 / df);
++		};
++		uint32_t boot_us = measure_intf_us(3);
++		uint32_t boot_hz = (boot_us >= 5000 && boot_us <= 25000) ? ((1000000u + boot_us / 2) / boot_us) : 60;
++		if (boot_hz >= 58 && boot_hz <= 62) {
++			boot_hz = 60;
++		}
++		lv_disp_hw_hz = boot_hz;
++		lv_disp_hw_us = boot_us != 0 ? boot_us : (1000000u / boot_hz);
++		tulip_oc_disp_hz = (int)boot_hz;
++		uint32_t want_hz = lv_disp_want_hz();
++		IOLog("SWEET FB OC: boot panel period %u us (~%u Hz), target %u Hz\n", boot_us, boot_hz, want_hz);
++		if (fDsi != NULL && boot_us >= 8000 && want_hz != boot_hz) {
++			volatile uint32_t *cmn = (volatile uint32_t *)(fDsi + 0x400);
++			volatile uint32_t *lane = (volatile uint32_t *)(fDsi + 0x500);
++			volatile uint32_t *pll = (volatile uint32_t *)(fDsi + 0x800);
++			uint32_t pll_st = pll[0x0cc / 4];
++			uint32_t clk_cfg0 = cmn[0x010 / 4];
++			uint32_t n1_boot = (clk_cfg0 & 0xfu) != 0 ? (clk_cfg0 & 0xfu) : 1u;
++			uint32_t n2_boot = ((clk_cfg0 >> 4) & 0xfu) != 0 ? ((clk_cfg0 >> 4) & 0xfu) : 1u;
++			uint32_t dec_boot = pll[0x090 / 4] & 0xffu;
++			uint32_t frac_boot = (pll[0x0b4 / 4] & 0xffu) | ((pll[0x0b8 / 4] & 0xffu) << 8) | ((pll[0x0bc / 4] & 0xfu) << 16);
++			uint64_t vco_boot = 19200000ULL * dec_boot + ((19200000ULL * frac_boot) >> 20);
++			if ((pll_st & 0x21u) == 0x21u && vco_boot >= 1000000000ULL && vco_boot <= 2800000000ULL) {
++				uint64_t bit_boot = vco_boot / n1_boot;
++				uint64_t bit_want = (bit_boot * (uint64_t)want_hz + boot_hz / 2) / boot_hz;
++				uint32_t n1_new = 0;
++				if (bit_want * n1_boot >= 1300000000ULL && bit_want * n1_boot <= 2600000000ULL) {
++					n1_new = n1_boot;
++				} else {
++					for (uint32_t cand = 1; cand <= 15; cand++) {
++						uint64_t v = bit_want * cand;
++						if (v >= 1300000000ULL && v <= 2600000000ULL) {
++							n1_new = cand;
++							break;
++						}
++					}
++				}
++				if (n1_new != 0) {
++					/* Raise VDD_CX + VDD_MX to Turbo (0x180) and MDP5 core clock >= 300 MHz before increasing pclk */
++					for (uint32_t st = 0; st < 2; st++) {
++						(void)topaz_rpm_write(st, 0x78637772u /* rwcx */, 0, 0x6e657773u /* swen */, 1);
++						(void)topaz_rpm_write(st, 0x78637772u, 0, 0x6c766c76u /* vlvl */, 0x180);
++						(void)topaz_rpm_write(st, 0x786d7772u /* rwmx */, 0, 0x6e657773u, 1);
++						(void)topaz_rpm_write(st, 0x786d7772u, 0, 0x6c766c76u, 0x180);
++					}
++					IODelay(2000);
++					volatile uint32_t *mmcc = (volatile uint32_t *)ml_io_map(0x0c8c0000, 0x4000);
++					if (mmcc != NULL && ((mmcc[0x2044 / 4] >> 8) & 7u) != 2u) {
++						/* mdp_clk_src @ 0x2040: MMPLL5/2 = 412.5 MHz (0x203) if MMPLL5 locked, else GPLL0/2 = 300 MHz (0x503) */
++						bool mmpll5_ok = (mmcc[0x00a0 / 4] & 0x80000001u) == 0x80000001u;
++						uint32_t mdp_cfg = mmpll5_ok ? 0x203u : 0x503u;
++						mmcc[0x2044 / 4] = mdp_cfg;
++						__asm__ volatile("dsb sy" ::: "memory");
++						mmcc[0x2040 / 4] |= 1u;
++						for (int k = 0; k < 500 && (mmcc[0x2040 / 4] & 1u); k++) {
++							IODelay(1);
++						}
++						IOLog("SWEET FB OC: MDP5 core RCG -> %#x (%s)\n", mdp_cfg, mmpll5_ok ? "412.5 MHz" : "300 MHz");
++					}
++					/* Snapshot ABL DSI0 CTRL / CMN / LANE / PLL registers for atomic rollback */
++					uint32_t sv_dsi_ctrl = *(volatile uint32_t *)(fDsi + 0x004);
++					uint32_t sv_dsi_clkout = *(volatile uint32_t *)(fDsi + 0x0c0);
++					uint32_t sv_cmn_cfg0 = cmn[0x010 / 4], sv_cmn_cfg1 = cmn[0x014 / 4];
++					uint32_t sv_cmn_glbl = cmn[0x018 / 4], sv_cmn_ctrl0 = cmn[0x01c / 4], sv_cmn_ldo = cmn[0x04c / 4];
++					uint32_t sv_ln[5][5];
++					for (int li = 0; li < 5; li++) {
++						for (int ti = 0; ti < 5; ti++) {
++							sv_ln[li][ti] = lane[(0x80 * li + 0x18 + 4 * ti) / 4];
++						}
++					}
++					static const uint16_t pll_offs[] = {
++						0x040, 0x044, 0x048, 0x04c, 0x05c, 0x06c, 0x070, 0x074, 0x078,
++						0x07c, 0x080, 0x084, 0x088, 0x090, 0x094, 0x098, 0x09c, 0x0a0,
++						0x0a4, 0x0a8, 0x0ac, 0x0b4, 0x0b8, 0x0bc, 0x104
++					};
++					uint32_t sv_pll[sizeof(pll_offs) / sizeof(pll_offs[0])];
++					for (unsigned pi = 0; pi < sizeof(pll_offs) / sizeof(pll_offs[0]); pi++) {
++						sv_pll[pi] = pll[pll_offs[pi] / 4];
++					}
++					/* Compute new 14nm PLL parameters (dsi_phy_14nm.c exact formulas) */
++					uint64_t vco_new = bit_want * n1_new;
++					uint64_t dec_mult = (vco_new << 20) / 19200000ULL;
++					uint32_t dec_new = (uint32_t)(dec_mult >> 20);
++					uint32_t frac_new = (uint32_t)(dec_mult & 0xfffffu);
++					uint32_t lock_cnt = (pll[0x088 / 4] >> 1) & 3u;
++					uint32_t dur = lock_cnt == 0 ? 1024u : (lock_cnt == 1 ? 256u : (lock_cnt == 2 ? 128u : 32u));
++					uint32_t plllock_cmp = (uint32_t)(((dur * dec_mult) >> 20) / 10ULL);
++					uint32_t vco_count = (uint32_t)(((vco_new / 1000000ULL) * 5ULL) / 10ULL);
++					uint32_t slop = vco_new <= 1800000000ULL ? 600u : (vco_new < 2300000000ULL ? 400u : 280u);
++					uint32_t kvco_count = (slop * 2u / 100u) * 5u;
++					uint32_t ssc_en = pll[0x094 / 4];
++					uint32_t ssc_step_new = (pll[0x0a8 / 4] & 0xffu) | ((pll[0x0ac / 4] & 0xffu) << 8);
++					if (ssc_en & 1u) {
++						uint32_t ssc_adj = (pll[0x098 / 4] & 0xffu) | ((pll[0x09c / 4] & 0x3u) << 8);
++						uint32_t ssc_per = (pll[0x0a0 / 4] & 0xffu) | ((pll[0x0a4 / 4] & 0xffu) << 8);
++						if (ssc_per != 0) {
++							uint64_t stp = ((vco_new / 19200ULL) << 20) / 1000ULL;
++							stp = (stp * 5ULL) / 1000ULL;
++							stp *= (uint64_t)(ssc_adj + 1u);
++							uint64_t rem = stp % (uint64_t)(ssc_per + 1u);
++							stp /= (uint64_t)(ssc_per + 1u);
++							if (rem) {
++								stp++;
++							}
++							ssc_step_new = (uint32_t)(stp & 0xffffu);
++						}
++					}
++					/* Compute D-PHY v2 timings for bit_want */
++					int32_t coeff = 1000;
++					int32_t br_khz = (int32_t)(bit_want / 1000ULL);
++					int32_t ui = br_khz > 0 ? (1000000 * coeff) / br_khz : 900;
++					int32_t ui_x8 = ui << 3;
++					auto sdiv_up = [](int32_t a, int32_t b) -> int32_t {
++						return a <= 0 ? 0 : (a + b - 1) / b;
++					};
++					auto linter = [](int32_t tmax, int32_t tmin, int32_t p) -> uint32_t {
++						if (tmax < tmin) {
++							tmax = tmin;
++						}
++						int32_t v = tmin + ((tmax - tmin) * p) / 100;
++						return v < 0 ? 0u : (v > 255 ? 255u : (uint32_t)v);
++					};
++					uint32_t c_prep = linter((95 * coeff) / ui_x8, sdiv_up(38 * coeff, ui_x8), 50);
++					int32_t cz_min = sdiv_up(300 * coeff - ((int32_t)c_prep << 3) * ui - 11 * ui, ui_x8) - 3;
++					if (cz_min < 0) cz_min = 0;
++					uint32_t c_zero = linter(255, cz_min, 2);
++					uint32_t c_trail = linter((85 * coeff + 15 * ui) / ui_x8, sdiv_up(60 * coeff + 3 * ui, ui_x8), 30);
++					uint32_t d_prep = linter((85 * coeff + 6 * ui) / ui_x8, sdiv_up(40 * coeff + 4 * ui, ui_x8), 50);
++					int32_t dz_min = sdiv_up(145 * coeff + 10 * ui - ((int32_t)d_prep << 3) * ui - 11 * ui, ui_x8) - 3;
++					if (dz_min < 0) dz_min = 0;
++					uint32_t d_zero = linter(255, dz_min, 10);
++					uint32_t d_trail = linter((85 * coeff + 15 * ui) / ui_x8, sdiv_up(60 * coeff + 7 * ui, ui_x8), 30);
++					uint32_t d_rqst = (uint32_t)sdiv_up(50 * coeff - 8 * ui, ui_x8);
++					uint32_t d_exit = linter(255, sdiv_up(100 * coeff, ui_x8) - 1, 10);
++
++					/* Align pause to INTF_1 frame boundary */
++					uint32_t f_edge = r[0x0ac / 4];
++					for (int w = 0; r[0x0ac / 4] == f_edge && w < 2500; w++) {
++						IODelay(10);
++					}
++					r[0x000 / 4] = 0;               /* INTF_1 timing engine off */
++					__asm__ volatile("dsb sy" ::: "memory");
++					IODelay(500);
++					*(volatile uint32_t *)(fDsi + 0x004) = sv_dsi_ctrl & ~3u;
++					__asm__ volatile("dsb sy" ::: "memory");
++					IODelay(50);
++
++					/* Stop & SW-reset 14nm DSI0 PLL */
++					cmn[0x048 / 4] = 0;
++					__asm__ volatile("dsb sy" ::: "memory");
++					cmn[0x020 / 4] = 0x20;
++					__asm__ volatile("dsb sy" ::: "memory");
++					IODelay(20);
++					cmn[0x020 / 4] = 0;
++					__asm__ volatile("dsb sy" ::: "memory");
++
++					cmn[0x010 / 4] = (sv_cmn_cfg0 & ~0xfu) | (n1_new & 0xfu);
++					cmn[0x014 / 4] = sv_cmn_cfg1 ? sv_cmn_cfg1 : 1u;
++					cmn[0x01c / 4] = sv_cmn_ctrl0 ? sv_cmn_ctrl0 : 0xffu;
++
++					for (int li = 0; li < 5; li++) {
++						bool ck = (li == 4);
++						uint32_t z = ck ? c_zero : d_zero;
++						uint32_t pr = ck ? c_prep : d_prep;
++						uint32_t tr = ck ? c_trail : d_trail;
++						lane[(0x80 * li + 0x18) / 4] = d_exit > sv_ln[li][0] ? d_exit : sv_ln[li][0];
++						lane[(0x80 * li + 0x1c) / 4] = z > sv_ln[li][1] ? z : sv_ln[li][1];
++						lane[(0x80 * li + 0x20) / 4] = pr;
++						lane[(0x80 * li + 0x24) / 4] = tr > sv_ln[li][3] ? tr : sv_ln[li][3];
++						lane[(0x80 * li + 0x28) / 4] = d_rqst > sv_ln[li][4] ? d_rqst : sv_ln[li][4];
++					}
++
++					pll[0x090 / 4] = dec_new & 0xffu;
++					pll[0x0b4 / 4] = frac_new & 0xffu;
++					pll[0x0b8 / 4] = (frac_new >> 8) & 0xffu;
++					pll[0x0bc / 4] = (frac_new >> 16) & 0xfu;
++					pll[0x07c / 4] = plllock_cmp & 0xffu;
++					pll[0x080 / 4] = (plllock_cmp >> 8) & 0xffu;
++					pll[0x084 / 4] = (plllock_cmp >> 16) & 0x3u;
++					pll[0x074 / 4] = vco_count & 0xffu;
++					pll[0x078 / 4] = (vco_count >> 8) & 0xffu;
++					pll[0x048 / 4] = kvco_count & 0xffu;
++					pll[0x04c / 4] = (kvco_count >> 8) & 0x3u;
++					if (ssc_en & 1u) {
++						pll[0x0a8 / 4] = ssc_step_new & 0xffu;
++						pll[0x0ac / 4] = (ssc_step_new >> 8) & 0xffu;
++					}
++					if ((pll[0x05c / 4] & 0xffu) == 0) {
++						pll[0x05c / 4] = 0x10u;
++					}
++					__asm__ volatile("dsb sy" ::: "memory");
++					cmn[0x048 / 4] = 1u;            /* PLL_START */
++					__asm__ volatile("dsb sy" ::: "memory");
++
++					bool locked = false;
++					for (int tries = 0; tries < 200; tries++) {
++						if ((pll[0x0cc / 4] & 0x21u) == 0x21u) {
++							locked = true;
++							break;
++						}
++						IODelay(25);
++					}
++					if (locked) {
++						*(volatile uint32_t *)(fDsi + 0x004) = sv_dsi_ctrl;
++						__asm__ volatile("dsb sy" ::: "memory");
++						IODelay(50);
++						r[0x000 / 4] = 1u;
++						__asm__ volatile("dsb sy" ::: "memory");
++					}
++					uint32_t new_us = locked ? measure_intf_us(3) : 0;
++					uint32_t new_hz = (new_us >= 5000 && new_us <= 25000) ? ((1000000u + new_us / 2) / new_us) : 0;
++					if (!locked || new_hz < want_hz - 8 || new_hz > want_hz + 8) {
++						/* Rollback cleanly to saved ABL 60 Hz registers */
++						r[0x000 / 4] = 0;
++						*(volatile uint32_t *)(fDsi + 0x004) = sv_dsi_ctrl & ~3u;
++						__asm__ volatile("dsb sy" ::: "memory");
++						IODelay(200);
++						cmn[0x048 / 4] = 0;
++						cmn[0x020 / 4] = 0x20;
++						__asm__ volatile("dsb sy" ::: "memory");
++						IODelay(20);
++						cmn[0x020 / 4] = 0;
++						cmn[0x010 / 4] = sv_cmn_cfg0;
++						cmn[0x014 / 4] = sv_cmn_cfg1;
++						cmn[0x018 / 4] = sv_cmn_glbl;
++						cmn[0x01c / 4] = sv_cmn_ctrl0;
++						cmn[0x04c / 4] = sv_cmn_ldo;
++						for (int li = 0; li < 5; li++) {
++							for (int ti = 0; ti < 5; ti++) {
++								lane[(0x80 * li + 0x18 + 4 * ti) / 4] = sv_ln[li][ti];
++							}
++						}
++						for (unsigned pi = 0; pi < sizeof(pll_offs) / sizeof(pll_offs[0]); pi++) {
++							pll[pll_offs[pi] / 4] = sv_pll[pi];
++						}
++						*(volatile uint32_t *)(fDsi + 0x0c0) = sv_dsi_clkout;
++						__asm__ volatile("dsb sy" ::: "memory");
++						cmn[0x048 / 4] = 1u;
++						for (int tries = 0; tries < 200 && (pll[0x0cc / 4] & 0x21u) != 0x21u; tries++) {
++							IODelay(25);
++						}
++						*(volatile uint32_t *)(fDsi + 0x004) = sv_dsi_ctrl;
++						__asm__ volatile("dsb sy" ::: "memory");
++						IODelay(50);
++						r[0x000 / 4] = 1u;
++						__asm__ volatile("dsb sy" ::: "memory");
++						IOLog("SWEET FB OC: rollback to stock %u Hz (locked=%d new_us=%u st=%#x)\n",
++						    boot_hz, locked, new_us, pll[0x0cc / 4]);
++					} else {
++						lv_disp_hw_hz = new_hz;
++						lv_disp_hw_us = new_us;
++						tulip_oc_disp_hz = (int)new_hz;
++						IOLog("SWEET FB OC: 14nm DSI0 PLL %llu -> %llu MHz (N1 %u->%u N2 %u), panel %u -> %u Hz (%u us/frame)\n",
++						    (unsigned long long)(vco_boot / 1000000ULL),
++						    (unsigned long long)(vco_new / 1000000ULL),
++						    n1_boot, n1_new, n2_boot, boot_hz, new_hz, new_us);
++					}
++				}
++			}
++		}
+ 	}
+ 	if (fVig0 != NULL && fCtl0 != NULL) {
+ 		fBootSrc = fVig0[0x14 / 4];
+@@ -794,12 +1113,15 @@ AppleCLCD::start(IOService *provider)
+ 	}
+ 	uint32_t hz = 10;
+ 	PE_parse_boot_argn("sweetfb_hz", &hz, sizeof(hz));
++	if (lv_disp_hw_hz > 60 && hz == 60) {
++		hz = lv_disp_hw_hz;
++	}
+ 	fFlushTicks = (hz == 0 || hz >= sweet_vhz()) ? 1 : sweet_vhz() / hz;
+ 	IOLog("SWEET FB: vsync for CoreAnimation %u Hz\n", sweet_vhz());
+ 	uint32_t lock = 1;                      /* lavender (mk_vlock60.py): on by default, sweetfb_lock=0 off */
+ 	(void)PE_parse_boot_argn("sweetfb_lock", &lock, sizeof(lock));
+ 	fVLock = lock != 0 && fIntf1 != NULL && fVTotal > 100;
+-	fPanelUS = 8333;
++	fPanelUS = lv_disp_hw_us >= 5000 ? lv_disp_hw_us : SWEET_FB_VSYNC_US;
+ 	IOLog("SWEET FB: vsync %s the panel (%u lines a frame)\n", fVLock ? "follows" : "does not follow", fVTotal);
+ 	fVsync->setTimeoutUS(SWEET_FB_VSYNC_US);
+ 	uint32_t sync = 0;
+@@ -1782,7 +2104,7 @@ AppleCLCD::vsyncNext(void)
+ 		min_read = 1;
+ 		PE_parse_boot_argn("sweetfb_lock_min_us", &min_arg, sizeof(min_arg));
+ 	}
+-	uint32_t least = min_arg != 0 ? min_arg : fPanelUS > 12000 ? fPanelUS / 4 : 12000;
++	uint32_t least = min_arg != 0 ? min_arg : fPanelUS > 10000 ? fPanelUS / 4 : 10000;
+ 	while (next < least) {
+ 		next += fPanelUS;
+ 	}
+@@ -1848,7 +2170,7 @@ AppleCLCD::publishModes(void)
+ 		timings->setObject(timing);
+ 		setProperty("TimingElements", timings);
+ 		setProperty("ColorElements", colors);
+-		IOLog("SWEET FB: modes published: %ux%u at 60 Hz\n", fLogicalW, fLogicalH);
++		IOLog("SWEET FB: modes published: %ux%u at %u Hz\n", fLogicalW, fLogicalH, sweet_vhz());
+ 	}
+ 	OSSafeReleaseNULL(timings);
+ 	OSSafeReleaseNULL(colors);
+diff --git a/iokit/Kernel/arm/TopazRpm.cpp b/iokit/Kernel/arm/TopazRpm.cpp
+index 57ca6bc..fd50540 100644
+--- a/iokit/Kernel/arm/TopazRpm.cpp
++++ b/iokit/Kernel/arm/TopazRpm.cpp
+@@ -569,16 +569,21 @@ lavender_gpu_probe(uint32_t level)
+ 	if (mhz > 300 || dvfs) {
+ 		lvl = 0x180;                    /* lv_gpu_dvfs (mk_gpudvfs.py): the rail for the top clock from the start */
+ 	}
++	uint32_t max_oc = 1, gpu_oc = 1;
++	(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
++	(void)PE_parse_boot_argn("lv_gpu_oc", &gpu_oc, sizeof(gpu_oc));
+ 	PE_parse_boot_argn("lv_gpu_hi", &lv_gpu_hi_mhz, sizeof(lv_gpu_hi_mhz));
+-	{
++	if (max_oc == 0 || gpu_oc == 0) {
++		lv_gpu_hi_mhz = 430;
++	} else {
+ 		uint32_t gated = 1;             /* mk_gpu647.py: 647 MHz holds only with clock gating (ct1; ungated: bu1, cj1) */
+ 		PE_parse_boot_argn("gpu_hwcg", &gated, sizeof(gated));
+ 		if (gated == 0 && !PE_parse_boot_argn("lv_gpu_hi", &lv_gpu_hi_mhz, sizeof(lv_gpu_hi_mhz))) {
+ 			lv_gpu_hi_mhz = 588;
+ 		}
+ 	}
+-	if (lv_gpu_hi_mhz <= 300 || lv_gpu_hi_mhz > 647) {
+-		lv_gpu_hi_mhz = 588;            /* mk_gpu588.py: 647 hangs / computes noise on 848 mV now and then */
++	if (lv_gpu_hi_mhz <= 300 || lv_gpu_hi_mhz > 750) {
++		lv_gpu_hi_mhz = (max_oc != 0 && gpu_oc != 0) ? 750 : 430;
+ 	}
+ 	PE_parse_boot_argn("lv_gfx_lvl", &lvl, sizeof(lvl));
+ 	lv_gpu_boot_lvl = lvl;                  /* (mk_gpurail.py) */
+@@ -607,8 +612,20 @@ lavender_gpu_probe(uint32_t level)
+ 			LOG("LVGPU CX rwcx 0 (sets %u) swen %s vlvl %#x %s", sets, cen ? "acked" : "FAILED", lvl, clv ? "acked" : "FAILED");
+ 			IODelay(3000);                                  /* the rail settles before the clock goes up */
+ 		}
+-		if (mhz > 647) {
+-			mhz = 647;
++		if (mhz > 750) {
++			mhz = 750;
++		}
++		if (lv_gpu_hi_mhz > 430 || mhz > 430) {
++			for (uint32_t st = 0; st < 2; st++) {
++				(void)topaz_rpm_write(st, 0x786d7772u /* rwmx */, 0, 0x6e657773u /* swen */, 1);
++				(void)topaz_rpm_write(st, 0x786d7772u, 0, 0x6c766c76u /* vlvl */, 0x180);
++			}
++			IODelay(2000);
++			volatile uint32_t *macc = (volatile uint32_t *)ml_io_map(0x01fcf000, 0x1000);
++			if (macc != NULL && (macc[1] & 1u) != 0) {
++				macc[1] &= ~1u;
++				IODelay(10);
++			}
+ 		}
+ 		if (mhz == 600 && en && lv && lvl >= 0x180) {
+ 			lv_gpu_rcg(5, 1, 600);                          /* GPLL0 / 1 */
+@@ -619,7 +636,12 @@ lavender_gpu_probe(uint32_t level)
+ 				lv_gpu_rcg(1, 3, mhz);
+ 			}
+ 		} else if (dvfs && lv_gpu_hi_mhz != 600 && en && lv) {
+-			lv_gpu_pll_ok = lv_gpu_pll(0, lv_gpu_hi_mhz);   /* kept running for the governor's steps */
++			bool okp = lv_gpu_pll(0, lv_gpu_hi_mhz);       /* kept running for the governor's steps */
++			if (!okp && lv_gpu_hi_mhz > 647) {
++				lv_gpu_hi_mhz = 647;                    /* tulip 2028: 750 did not lock: the proven 647 */
++				okp = lv_gpu_pll(0, 647);
++			}
++			lv_gpu_pll_ok = okp;
+ 		}
+ 		LOG("LVGPU gfx3d %u MHz: rcg cmd %#x cfg %#x", (uint32_t)lv_gpu_now_mhz, lv_r(lv_gpucc, 0x1070), lv_r(lv_gpucc, 0x1074));
+ 	}
+@@ -1342,48 +1364,116 @@ lavender_fw(const char *name, uint32_t *size)
+ 	return lv_fw_find(ar, name, size);
+ }
+ 
++extern "C" int tulip_oc_ddr_mhz;
++extern "C" int tulip_oc_snoc_mhz;
++extern "C" int tulip_oc_cnoc_mhz;
++extern "C" int tulip_oc_periph_mhz;
++extern "C" int tulip_oc_mmnoc_mhz;
++extern "C" int tulip_oc_aggnoc_mhz;
++static uint32_t lv_ddr_active_khz;
++
+ static void
+ lavender_perf_thread(void *arg __unused, wait_result_t wr __unused)
+ {
+ 	uint32_t khz = 0, bench = 0, scale = 0;
+-	PE_parse_boot_argn("lv_ddr_khz", &khz, sizeof(khz));
++	uint32_t max_oc = 1, ddr_oc = 1, bus_oc = 1;
++	bool has_khz = PE_parse_boot_argn("lv_ddr_khz", &khz, sizeof(khz)) != FALSE;
+ 	PE_parse_boot_argn("lv_ddr_bench", &bench, sizeof(bench));
+ 	PE_parse_boot_argn("lv_rpm_scale", &scale, sizeof(scale));
+-	if (bench != 0 || khz != 0 || scale != 0) {
++	(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
++	(void)PE_parse_boot_argn("lv_ddr_oc", &ddr_oc, sizeof(ddr_oc));
++	(void)PE_parse_boot_argn("lv_bus_oc", &bus_oc, sizeof(bus_oc));
++	if (max_oc == 0) {
++		ddr_oc = 0;
++		bus_oc = 0;
++	}
++	if (bench != 0 || has_khz || ddr_oc != 0 || scale != 0) {
+ 		IOSleep(2000);
+-		lavender_memcpy_speed("before");
++		if (bench != 0) {
++			lavender_memcpy_speed("before");
++		}
++	}
++	if (ddr_oc != 0 || bus_oc != 0) {
++		for (uint32_t st = 0; st < 2; st++) {
++			(void)topaz_rpm_write(st, 0x786d7772u /* rwmx */, 0, 0x6e657773u /* swen */, 1);
++			(void)topaz_rpm_write(st, 0x786d7772u, 0, 0x6c766c76u /* vlvl */, 0x180);
++			(void)topaz_rpm_write(st, 0x78637772u /* rwcx */, 0, 0x6e657773u, 1);
++			(void)topaz_rpm_write(st, 0x78637772u, 0, 0x6c766c76u, 0x180);
++		}
++		IODelay(1500);
+ 	}
+ 	if (scale != 0) {
+-		/* mk_rpmscale.py: buses kept up in both sets, then clock scaling on (clk0 2 "Enab") */
+-		static const struct { uint32_t type, id, khz; } bus[] = {
+-			{ 0x316b6c63u /* clk1 */, 1, 200000 },  /* snoc */
+-			{ 0x316b6c63u /* clk1 */, 2, 100000 },  /* cnoc */
+-			{ 0x316b6c63u /* clk1 */, 0, 50000 },   /* cnoc_periph */
+-			{ 0x69786d6du /* mmxi */, 0, 320000 },  /* mmssnoc_axi */
+-			{ 0x616b6c63u /* clka */, 2, 150000 },  /* aggre2_noc */
++		/* tulip 2028: sleep set stays at safe nominal, active set step-probes SDM660 Max Turbo when lv_bus_oc=1 */
++		static const struct {
++			const char *name;
++			uint32_t type, id, base_khz;
++			uint32_t oc_khz[3];
++			int *out_mhz;
++		} bus[] = {
++			{ "snoc",        0x316b6c63u, 1, 200000, { 266667, 240000, 200000 }, &tulip_oc_snoc_mhz },
++			{ "cnoc",        0x316b6c63u, 2, 100000, { 133333, 100000, 100000 }, &tulip_oc_cnoc_mhz },
++			{ "cnoc_periph", 0x316b6c63u, 0,  50000, { 100000,  75000,  50000 }, &tulip_oc_periph_mhz },
++			{ "mmssnoc_axi", 0x69786d6du, 0, 320000, { 465000, 403200, 320000 }, &tulip_oc_mmnoc_mhz },
++			{ "aggre2_noc",  0x616b6c63u, 2, 150000, { 266667, 200000, 150000 }, &tulip_oc_aggnoc_mhz },
+ 		};
+ 		bool bok = true;
+ 		for (unsigned i = 0; i < sizeof(bus) / sizeof(bus[0]); i++) {
+-			bok &= topaz_rpm_write(1, bus[i].type, bus[i].id, RPM_KEY_KHZ, bus[i].khz);
+-			bok &= topaz_rpm_write(0, bus[i].type, bus[i].id, RPM_KEY_KHZ, bus[i].khz);
+-		}
+-		if (khz != 0) {
+-			bok &= topaz_rpm_write(1, RPM_MEM_CLK, 0, RPM_KEY_KHZ, khz);
++			bok &= topaz_rpm_write(1, bus[i].type, bus[i].id, RPM_KEY_KHZ, bus[i].base_khz);
++			uint32_t got = bus[i].base_khz;
++			bool aok = false;
++			if (bus_oc != 0) {
++				for (unsigned s = 0; s < 3; s++) {
++					if (topaz_rpm_write(0, bus[i].type, bus[i].id, RPM_KEY_KHZ, bus[i].oc_khz[s])) {
++						got = bus[i].oc_khz[s];
++						aok = true;
++						break;
++					}
++				}
++			}
++			if (!aok) {
++				aok = topaz_rpm_write(0, bus[i].type, bus[i].id, RPM_KEY_KHZ, bus[i].base_khz);
++				got = bus[i].base_khz;
++			}
++			bok &= aok;
++			*(bus[i].out_mhz) = (int)(got / 1000u);
+ 		}
++		uint32_t sleep_ddr = (has_khz && khz != 0) ? khz : 1804800u;
++		(void)topaz_rpm_write(1, RPM_MEM_CLK, 0, RPM_KEY_KHZ, sleep_ddr);
+ 		bool sok = bok && topaz_rpm_write(1, 0x306b6c63u /* clk0 */, 2, 0x62616e45u /* Enab */, 1) &&
+ 		    topaz_rpm_write(0, 0x306b6c63u /* clk0 */, 2, 0x62616e45u /* Enab */, 1);
+-		LOG("LVDDR bus votes %s, RPM clock scaling %s", bok ? "ok" : "FAILED", sok ? "ON" : "not on");
+-		if (khz == 0) {
++		LOG("LVBUS (%s): snoc %d cnoc %d periph %d mmnoc %d aggnoc %d MHz, scaling %s",
++		    bus_oc ? "MAX-OC" : "stock", tulip_oc_snoc_mhz, tulip_oc_cnoc_mhz,
++		    tulip_oc_periph_mhz, tulip_oc_mmnoc_mhz, tulip_oc_aggnoc_mhz, sok ? "ON" : "not on");
++	}
++	{
++		static const uint32_t ddr_steps[] = { 2112000, 1862400, 1804800, 1555200, 1296000 };
++		uint32_t picked = 0;
++		if (has_khz && khz != 0) {
++			if (topaz_rpm_write(0, RPM_MEM_CLK, 0, RPM_KEY_KHZ, khz)) {
++				picked = khz;
++			}
++		}
++		if (picked == 0 && ddr_oc != 0) {
++			for (unsigned i = 0; i < sizeof(ddr_steps) / sizeof(ddr_steps[0]); i++) {
++				if (topaz_rpm_write(0, RPM_MEM_CLK, 0, RPM_KEY_KHZ, ddr_steps[i])) {
++					picked = ddr_steps[i];
++					break;
++				}
++			}
++		} else if (picked == 0) {
++			if (topaz_rpm_write(0, RPM_MEM_CLK, 0, RPM_KEY_KHZ, 1804800)) {
++				picked = 1804800;               /* the old tulip default (lv_ddr_khz=1804800) */
++			}
++		}
++		if (picked != 0) {
++			lv_ddr_active_khz = picked;
++			tulip_oc_ddr_mhz = (int)(picked / 1000u);
++			LOG("LVDDR (%s): active BIMC vote %u kHz (%d MHz) acked",
++			    ddr_oc ? "MAX-OC" : "stock", picked, tulip_oc_ddr_mhz);
+ 			IOSleep(100);
+-			lavender_memcpy_speed("after scaling on");
++			lavender_memcpy_speed("after");
+ 		}
+ 	}
+-	if (khz != 0) {
+-		bool ok = topaz_rpm_write(0, RPM_MEM_CLK, 0, RPM_KEY_KHZ, khz);
+-		LOG("LVDDR vote %u kHz -> %s", khz, ok ? "acked" : "FAILED");
+-		IOSleep(100);
+-		lavender_memcpy_speed("after");
+-	}
+ 	uint32_t gpu = 0;
+ 	PE_parse_boot_argn("lv_gpu", &gpu, sizeof(gpu));
+ 	if (gpu) {
+@@ -1431,7 +1521,7 @@ static uint32_t lv_cx_mv(void);
+ static void
+ lv_ddr_vote(bool on)
+ {
+-	uint32_t khz = 0, off_khz = 200000;
++	uint32_t khz = lv_ddr_active_khz, off_khz = 200000;
+ 	PE_parse_boot_argn("lv_ddr_khz", &khz, sizeof(khz));
+ 	PE_parse_boot_argn("lv_ddr_off_khz", &off_khz, sizeof(off_khz));
+ 	if (khz == 0 || off_khz == 0) {
+diff --git a/iokit/Kernel/arm/hid/SweetHID.cpp b/iokit/Kernel/arm/hid/SweetHID.cpp
+index c6365fe..423ea25 100644
+--- a/iokit/Kernel/arm/hid/SweetHID.cpp
++++ b/iokit/Kernel/arm/hid/SweetHID.cpp
+@@ -379,9 +379,20 @@ public:
+ 	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
+ 	void touch(int finger, bool down, int x, int y);
+ protected:
++	static UInt32 touchTargetHz() {
++		uint32_t max_oc = 1, toc = 1, hz = 145;
++		(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
++		(void)PE_parse_boot_argn("lv_touch_oc", &toc, sizeof(toc));
++		if (max_oc == 0 || toc == 0) {
++			return 100;
++		}
++		(void)PE_parse_boot_argn("lv_touch_hz", &hz, sizeof(hz));
++		return hz < 60 ? 60 : (hz > 240 ? 240 : hz);
++	}
+ 	virtual UInt32 getPrimaryUsagePage() APPLE_KEXT_OVERRIDE { return kHIDPage_Digitizer; }
+ 	virtual UInt32 getPrimaryUsage() APPLE_KEXT_OVERRIDE { return kHIDUsage_Dig_TouchScreen; }
+ 	virtual UInt32 getProductID() APPLE_KEXT_OVERRIDE { return 2; }
++	virtual UInt32 getReportInterval() APPLE_KEXT_OVERRIDE { return 1000000u / touchTargetHz(); }
+ private:
+ 	IOLock *fLock;
+ 	int fLogicalW, fLogicalH, fOffX, fOffY;
+@@ -460,9 +471,11 @@ SweetHIDTouch::start(IOService *provider)
+ 	setProperty("DisplayIntegrated", kOSBooleanTrue);
+ 	setProperty("SurfaceWidth", (unsigned long long)(68 << 16), 32);	/* mm, 16.16 */
+ 	setProperty("SurfaceHeight", (unsigned long long)(151 << 16), 32);
++	UInt32 rep_us = getReportInterval();
++	setProperty("ReportInterval", (unsigned long long)rep_us, 32);
+ 	gSweetTouch = this;
+ 	registerService();
+-	IOLog("SWEET HID: touch registered\n");
++	IOLog("SWEET HID: touch registered (%u Hz, %u us report interval)\n", (unsigned)touchTargetHz(), (unsigned)rep_us);
+ 	return true;
+ }
+ 
+diff --git a/pexpert/gen/bootargs.c b/pexpert/gen/bootargs.c
+index 2e2a9fc..95076c2 100644
+--- a/pexpert/gen/bootargs.c
++++ b/pexpert/gen/bootargs.c
+@@ -187,7 +187,7 @@ gotit:
+ 	return arg_found;
+ }
+ 
+-static char tulip_def[] = "debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_silver_l=91 lv_silver_dvfs=1 lv_silver_max_l=105 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=0 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_rpm_scale=1 lv_ddr_khz=1804800 lv_cpu_max_l=128 lv_therm_ios=0 lv_haptics=1 bt=1 lv_recorder=1 lv_emmc_kb=32 lv_vfe_still=0 lv_shot=0 lv_metal_plugin=LVMetal lv_metal_procs=AegirPoster,SpringBoard,mediaserverd,nebulad,Camera,assetsd,Maps,Weather lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500 lv_sleep=1 lv_sns_lphz=1 lv_pool_keep_mb=48 lv_panel_sleep=3 lv_pds=1 lv_usb_irq_ms=200 lv_bt_idle_ms=50 lv_cpu_touch_ms=600 lv_cell=1";
++static char tulip_def[] = "debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 sweetfb_hz=75 cpus=8 lv_silver_lmax=105 lv_silver_l=91 lv_silver_dvfs=1 lv_silver_max_l=105 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=0 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=750 lv_gpu_dvfs_up=35 lv_rpm_scale=1 lv_cpu_max_l=128 lv_therm_ios=0 lv_haptics=1 bt=1 lv_recorder=1 lv_emmc_kb=512 lv_vfe_still=0 lv_shot=0 lv_metal_plugin=LVMetal lv_metal_procs=AegirPoster,SpringBoard,mediaserverd,nebulad,Camera,assetsd,Maps,Weather lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500 lv_sleep=1 lv_sns_lphz=1 lv_pool_keep_mb=48 lv_panel_sleep=3 lv_pds=1 lv_usb_irq_ms=200 lv_bt_idle_ms=50 lv_cpu_touch_ms=600 lv_cell=1 lv_max_oc=1 lv_cpu_oc=1 lv_gpu_oc=1 lv_disp_oc=1 lv_disp_hz=75 lv_touch_oc=1 lv_touch_hz=145 lv_touch_i2c_oc=1 lv_ddr_oc=1 lv_bus_oc=1 lv_emmc_oc=1 lv_mm_oc=1 lv_cam_oc=1 lv_jpeg_oc=1 lv_venus_oc=1";
+ static boolean_t tulip_def_on(char *a){int o=1;return !(PE_parse_boot_argn_internal(a,"tulip_defaults",&o,sizeof(o),FALSE)&&o==0);}
+ 
+ boolean_t
