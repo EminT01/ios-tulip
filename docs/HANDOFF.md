@@ -93,12 +93,16 @@ Native **iOS 16.7.16 (`20H392`, iPhone X `D22AP`)** running directly on Xiaomi R
 - **Fixes:** `2022` AppStore inject dropped (CPU drain, Weather kept); `2025` v3 auto LED + `38.095 kHz` IR; `2027` `lv_cell=0` (early boot hang).
 
 ### Opt-In OC Table (`2028`, default `lv_max_oc=0`)
-| Area | Flag | Target | Status |
-|---|---|---|---|
-| CPU | `lv_cpu_oc` | 2.457 / 2.016 GHz | OK |
-| Touch | `lv_touch_oc`/`_hz`/`_i2c_oc` | 145 Hz + 900 kHz I2C | OK |
-| Display | `lv_disp_oc`/`_hz`+`sweetfb_hz` | 70/75 Hz DSI PLL | Fix pending test |
-| DDR/NoC | `lv_ddr_oc`/`lv_bus_oc` | DDR + NoC OC | OK |
-| eMMC | `lv_emmc_oc`/`lv_emmc_kb` | 512 KiB | OK |
-| Media | `lv_mm`/`cam`/`jpeg`/`venus_oc` | 480 MHz VFE/CPP/JPEG/Venus | OK |
-| GPU | `lv_gpu_oc=0`, `lv_gpu_hi=430` | 430 cap (150-200 idle) | >430 unstable |
+All OCs default OFF (`lv_max_oc=0`, opt-in `=1`). Live check: `sysctl kern.tulip.oc_state` (also in `TulipSettings`).
+
+| Subsystem | Stock | Opt-In OC | Safety / Rollback | Flag |
+|---|---|---|---|---|
+| **Display (DSI 14nm PLL)** | `60 Hz` (`~200M` MDP) | **`70–75 Hz`** (`300/412.5M` MDP5, on wake `0x28/0x10->0x11/0x29`) | Auto-rollback to ABL `60 Hz` on fault | `lv_disp_oc=1 lv_disp_hz=70` |
+| **Touch (`NT36672A`)** | `100 Hz` (`10ms`, pri 81) | **`145 Hz`** (`6.9ms`, RT pri 93) | IRQ/poll 145 Hz | `lv_touch_oc=1 lv_touch_hz=145` |
+| **Touch I2C (FM+)** | `~330 kHz` (`2 mA`) | **`~900 kHz`** (`450ns`, `8 mA`) | Auto-fallback to `330 kHz` on >=3 errors | `lv_touch_i2c_oc=1` |
+| **LPDDR4X (`BIMC`)** | `1296/1804.8 MHz` | **`2112->1862.4->1804.8 MHz`** | Highest RPM-accepted XBL clock | `lv_ddr_oc=1` |
+| **5x NoC Buses** | `200/100/50/320/150M` | **`266.7/133.3/100/465/266.7M`** | RPM ACK step-down; sleep set stock | `lv_bus_oc=1` |
+| **eMMC 5.1 (`SDCC1`)** | `32 KiB` ADMA2 | **`512 KiB`** chained (`160/25 us`) | Boot `memcmp` -> `60 KiB` fallback | `lv_emmc_oc=1 lv_emmc_kb=512` |
+| **Cam / JPEG / Venus** | `120–400 MHz` | **`480 MHz`** VFE/CPP/JPEG/Venus, CSI `404`, PHY `269` | `MMPLL7->MMPLL0->GPLL0` cascade | `lv_mm`/`cam`/`jpeg`/`venus_oc=1` |
+| **CPU (`Kryo 260`)** | `1.80 / 1.61 GHz` | **`2.46 / 2.02 GHz`** (`2.21/1.84` touch) | TSENS `thermal_guard()` | `lv_cpu_oc=1` |
+| **GPU (`Adreno 509`)** | `430 MHz` | **Stock `430 MHz`** (`150–200M` idle) | `>430 MHz` unstable on `tulip` | `lv_gpu_oc=0 lv_gpu_hi=430` |

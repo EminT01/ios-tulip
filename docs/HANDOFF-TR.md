@@ -93,12 +93,16 @@ Xiaomi Redmi Note 6 Pro (`tulip`, Qualcomm SDM636, Adreno 509, 3 GB RAM) üzerin
 - **Diğer:** `2022` AppStore inject kapalı (CPU, Hava Durumu OK); `2025` v3 oto LED + `38.095 kHz` IR; `2027` `lv_cell=0`.
 
 ### Opsiyonel OC Tablosu (`2028`, varsayılan `lv_max_oc=0`)
-| Bileşen | Flag | Hedef | Durum |
-|---|---|---|---|
-| CPU | `lv_cpu_oc` | 2.457 / 2.016 GHz | OK |
-| Touch | `lv_touch_oc`/`_hz`/`_i2c_oc` | 145 Hz + 900 kHz I2C | OK |
-| Ekran | `lv_disp_oc`/`_hz`+`sweetfb_hz` | 70/75 Hz DSI PLL | Fix test bekliyor |
-| DDR/NoC | `lv_ddr_oc`/`lv_bus_oc` | DDR + NoC OC | OK |
-| eMMC | `lv_emmc_oc`/`lv_emmc_kb` | 512 KiB | OK |
-| Medya | `lv_mm`/`cam`/`jpeg`/`venus_oc` | 480 MHz VFE/CPP/JPEG/Venus | OK |
-| GPU | `lv_gpu_oc=0`, `lv_gpu_hi=430` | 430 tavan (150-200 idle) | >430 kararsız |
+Tüm OC'ler varsayılan kapalı (`lv_max_oc=0`, `=1` ile açılır). Canlı kontrol: `sysctl kern.tulip.oc_state` (ve `TulipSettings`).
+
+| Alt Sistem | Stok | Opsiyonel OC | Güvenlik / Geri Dönüş | Boot-Arg |
+|---|---|---|---|---|
+| **Ekran (DSI 14nm PLL)** | `60 Hz` (`~200M` MDP) | **`70–75 Hz`** (`300/412.5M` MDP5, uyanırken `0x28/0x10->0x11/0x29`) | Hata olursa ABL `60 Hz`'e döner | `lv_disp_oc=1 lv_disp_hz=70` |
+| **Dokunmatik (`NT36672A`)** | `100 Hz` (`10ms`, pri 81) | **`145 Hz`** (`6.9ms`, RT pri 93) | IRQ/poll 145 Hz | `lv_touch_oc=1 lv_touch_hz=145` |
+| **Touch I2C (FM+)** | `~330 kHz` (`2 mA`) | **`~900 kHz`** (`450ns`, `8 mA`) | >=3 hatada `330 kHz` stoka döner | `lv_touch_i2c_oc=1` |
+| **LPDDR4X (`BIMC`)** | `1296/1804.8 MHz` | **`2112->1862.4->1804.8 MHz`** | RPM'in kabul ettiği en yüksek XBL hızı | `lv_ddr_oc=1` |
+| **5x NoC Veri Yolu** | `200/100/50/320/150M` | **`266.7/133.3/100/465/266.7M`** | RPM ACK adımlı; uyku seti stok | `lv_bus_oc=1` |
+| **eMMC 5.1 (`SDCC1`)** | `32 KiB` ADMA2 | **`512 KiB`** zincirli (`160/25 us`) | Boot `memcmp` -> `60 KiB` yedek | `lv_emmc_oc=1 lv_emmc_kb=512` |
+| **Kamera / JPEG / Venus** | `120–400 MHz` | **`480 MHz`** VFE/CPP/JPEG/Venus, CSI `404`, PHY `269` | `MMPLL7->MMPLL0->GPLL0` kademeli | `lv_mm`/`cam`/`jpeg`/`venus_oc=1` |
+| **CPU (`Kryo 260`)** | `1.80 / 1.61 GHz` | **`2.46 / 2.02 GHz`** (`2.21/1.84` touch) | TSENS `thermal_guard()` | `lv_cpu_oc=1` |
+| **GPU (`Adreno 509`)** | `430 MHz` | **Stok `430 MHz`** (`150–200M` idle) | `>430 MHz` `tulip`'te kararsız | `lv_gpu_oc=0 lv_gpu_hi=430` |
