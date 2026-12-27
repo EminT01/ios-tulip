@@ -119,7 +119,7 @@ index e218360..8423e5c 100644
 +bool
 +lv_mm_oc_on(const char *which)
 +{
-+	uint32_t max_oc = 1, mm_oc = 1, own = 1;
++	uint32_t max_oc = 0, mm_oc = 1, own = 1;
 +	(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
 +	(void)PE_parse_boot_argn("lv_mm_oc", &mm_oc, sizeof(mm_oc));
 +	if (which != NULL) {
@@ -468,7 +468,7 @@ index 2476bb1..f78b333 100644
  	lt.irq = north + 0x1000 * (PIN_IRQ - 64);
  	printf("SWEET TOUCH: pins before: SDA cfg 0x%x SCL cfg 0x%x IRQ cfg 0x%x in %u\n",
  	    pin_rd(lt.sda, 0), pin_rd(lt.scl, 0), pin_rd(lt.irq, 0), pin_rd(lt.irq, 4) & IO_IN);
-+	uint32_t max_oc = 1;
++	uint32_t max_oc = 0;
 +	(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
 +	(void)PE_parse_boot_argn("lv_touch_oc", &lv_touch_oc_on, sizeof(lv_touch_oc_on));
 +	(void)PE_parse_boot_argn("lv_touch_i2c_oc", &lv_touch_i2c_oc_on, sizeof(lv_touch_i2c_oc_on));
@@ -519,7 +519,7 @@ index fbaf430..1e0b4f5 100644
  lv_emmc_chain_check(void)
  {
 -	uint32_t kb = 1024;
-+	uint32_t max_oc = 1, emmc_oc = 1, kb = 512;
++	uint32_t max_oc = 0, emmc_oc = 1, kb = 512;
 +	(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
 +	(void)PE_parse_boot_argn("lv_emmc_oc", &emmc_oc, sizeof(emmc_oc));
  	PE_parse_boot_argn("lv_emmc_kb", &kb, sizeof(kb));
@@ -550,7 +550,7 @@ index fbaf430..1e0b4f5 100644
  	wait = 1;                       /* lavender (mk_emmcwait.py): sleep while a command runs; ufswait=0 spins */
  	PE_parse_boot_argn("ufswait", &wait, sizeof(wait));
 +	{
-+		uint32_t max_oc = 1, emmc_oc = 1;
++		uint32_t max_oc = 0, emmc_oc = 1;
 +		(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
 +		(void)PE_parse_boot_argn("lv_emmc_oc", &emmc_oc, sizeof(emmc_oc));
 +		if (max_oc != 0 && emmc_oc != 0) {
@@ -572,7 +572,7 @@ index cfe2284..27ada26 100644
  	PE_parse_boot_argn("lv_jpeg_hw", &s_jpeg_hw, sizeof(s_jpeg_hw));
  	s_jpeg_lock = IOLockAlloc();
 +	{
-+		uint32_t max_oc = 1, mm_oc = 1, jpeg_oc = 1;
++		uint32_t max_oc = 0, mm_oc = 1, jpeg_oc = 1;
 +		(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
 +		(void)PE_parse_boot_argn("lv_mm_oc", &mm_oc, sizeof(mm_oc));
 +		(void)PE_parse_boot_argn("lv_jpeg_oc", &jpeg_oc, sizeof(jpeg_oc));
@@ -593,7 +593,7 @@ index f41e0e2..60c40e3 100644
  		(void)PE_parse_boot_argn("lv_silver_mv_300", &sv_mv_300, sizeof(sv_mv_300));
  		(void)PE_parse_boot_argn("lv_silver_touch_l", &sv_touch_l, sizeof(sv_touch_l));
 +		{
-+			uint32_t max_oc = 1, cpu_oc = 1;
++			uint32_t max_oc = 0, cpu_oc = 1;
 +			(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
 +			(void)PE_parse_boot_argn("lv_cpu_oc", &cpu_oc, sizeof(cpu_oc));
 +			if (max_oc != 0 && cpu_oc != 0) {
@@ -614,7 +614,7 @@ index f41e0e2..60c40e3 100644
 -	(void)PE_parse_boot_argn("lv_cpu_min_l", &cd_min, sizeof(cd_min));
 -	(void)PE_parse_boot_argn("lv_cpu_max_l", &cd_max, sizeof(cd_max));
 +	{
-+		uint32_t max_oc = 1, cpu_oc = 1;
++		uint32_t max_oc = 0, cpu_oc = 1;
 +		(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
 +		(void)PE_parse_boot_argn("lv_cpu_oc", &cpu_oc, sizeof(cpu_oc));
 +		if (max_oc != 0 && cpu_oc != 0) {
@@ -684,7 +684,7 @@ index 740fad0..f43f447 100644
 +static uint32_t
 +lv_disp_want_hz(void)
 +{
-+	uint32_t max_oc = 1, disp_oc = 0, hz = 75;
++	uint32_t max_oc = 0, disp_oc = 0, hz = 75;
 +	(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
 +	(void)PE_parse_boot_argn("lv_disp_oc", &disp_oc, sizeof(disp_oc));
 +	if (max_oc == 0 || disp_oc == 0) {
@@ -1076,7 +1076,7 @@ index 57ca6bc..fd50540 100644
  	if (mhz > 300 || dvfs) {
  		lvl = 0x180;                    /* lv_gpu_dvfs (mk_gpudvfs.py): the rail for the top clock from the start */
  	}
-+	uint32_t max_oc = 1, gpu_oc = 1;
++	uint32_t max_oc = 0, gpu_oc = 0;
 +	(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
 +	(void)PE_parse_boot_argn("lv_gpu_oc", &gpu_oc, sizeof(gpu_oc));
  	PE_parse_boot_argn("lv_gpu_hi", &lv_gpu_hi_mhz, sizeof(lv_gpu_hi_mhz));
@@ -1151,7 +1151,7 @@ index 57ca6bc..fd50540 100644
  {
  	uint32_t khz = 0, bench = 0, scale = 0;
 -	PE_parse_boot_argn("lv_ddr_khz", &khz, sizeof(khz));
-+	uint32_t max_oc = 1, ddr_oc = 1, bus_oc = 1;
++	uint32_t max_oc = 0, ddr_oc = 1, bus_oc = 1;
 +	bool has_khz = PE_parse_boot_argn("lv_ddr_khz", &khz, sizeof(khz)) != FALSE;
  	PE_parse_boot_argn("lv_ddr_bench", &bench, sizeof(bench));
  	PE_parse_boot_argn("lv_rpm_scale", &scale, sizeof(scale));
@@ -1293,7 +1293,7 @@ index c6365fe..423ea25 100644
  	void touch(int finger, bool down, int x, int y);
  protected:
 +	static UInt32 touchTargetHz() {
-+		uint32_t max_oc = 1, toc = 1, hz = 145;
++		uint32_t max_oc = 0, toc = 1, hz = 145;
 +		(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
 +		(void)PE_parse_boot_argn("lv_touch_oc", &toc, sizeof(toc));
 +		if (max_oc == 0 || toc == 0) {
@@ -1331,7 +1331,7 @@ index 2e2a9fc..95076c2 100644
  }
  
 -static char tulip_def[] = "debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_silver_l=91 lv_silver_dvfs=1 lv_silver_max_l=105 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=0 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_rpm_scale=1 lv_ddr_khz=1804800 lv_cpu_max_l=128 lv_therm_ios=0 lv_haptics=1 bt=1 lv_recorder=1 lv_emmc_kb=32 lv_vfe_still=0 lv_shot=0 lv_metal_plugin=LVMetal lv_metal_procs=AegirPoster,SpringBoard,mediaserverd,nebulad,Camera,assetsd,Maps,Weather lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500 lv_sleep=1 lv_sns_lphz=1 lv_pool_keep_mb=48 lv_panel_sleep=3 lv_pds=1 lv_usb_irq_ms=200 lv_bt_idle_ms=50 lv_cpu_touch_ms=600 lv_cell=1";
-+static char tulip_def[] = "debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_silver_l=91 lv_silver_dvfs=1 lv_silver_max_l=105 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=0 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=647 lv_gpu_dvfs_up=35 lv_rpm_scale=1 lv_cpu_max_l=128 lv_therm_ios=0 lv_haptics=1 bt=1 lv_recorder=1 lv_emmc_kb=512 lv_vfe_still=0 lv_shot=0 lv_metal_plugin=LVMetal lv_metal_procs=AegirPoster,SpringBoard,mediaserverd,nebulad,Camera,assetsd,Maps,Weather lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500 lv_sleep=1 lv_sns_lphz=1 lv_pool_keep_mb=48 lv_panel_sleep=3 lv_pds=1 lv_usb_irq_ms=200 lv_bt_idle_ms=50 lv_cpu_touch_ms=600 lv_cell=0 lv_max_oc=1 lv_cpu_oc=1 lv_gpu_oc=1 lv_disp_oc=0 lv_disp_hz=75 lv_touch_oc=1 lv_touch_hz=145 lv_touch_i2c_oc=1 lv_ddr_oc=1 lv_bus_oc=1 lv_emmc_oc=1 lv_mm_oc=1 lv_cam_oc=1 lv_jpeg_oc=1 lv_venus_oc=1";
++static char tulip_def[] = "debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_silver_l=91 lv_silver_dvfs=1 lv_silver_max_l=105 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=0 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_rpm_scale=1 lv_cpu_max_l=128 lv_therm_ios=0 lv_haptics=1 bt=1 lv_recorder=1 lv_emmc_kb=512 lv_vfe_still=0 lv_shot=0 lv_metal_plugin=LVMetal lv_metal_procs=AegirPoster,SpringBoard,mediaserverd,nebulad,Camera,assetsd,Maps,Weather lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500 lv_sleep=1 lv_sns_lphz=1 lv_pool_keep_mb=48 lv_panel_sleep=3 lv_pds=1 lv_usb_irq_ms=200 lv_bt_idle_ms=50 lv_cpu_touch_ms=600 lv_cell=0 lv_max_oc=0 lv_cpu_oc=1 lv_gpu_oc=0 lv_disp_oc=0 lv_disp_hz=75 lv_touch_oc=1 lv_touch_hz=145 lv_touch_i2c_oc=1 lv_ddr_oc=1 lv_bus_oc=1 lv_emmc_oc=1 lv_mm_oc=1 lv_cam_oc=1 lv_jpeg_oc=1 lv_venus_oc=1";
  static boolean_t tulip_def_on(char *a){int o=1;return !(PE_parse_boot_argn_internal(a,"tulip_defaults",&o,sizeof(o),FALSE)&&o==0);}
  
  boolean_t
