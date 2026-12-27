@@ -10,8 +10,8 @@ diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
  /* lavender (mk_idleflush.py): 1 = flush the data cache before WFI as before; 0 (default) = WFI keeps the caches */
  TUNABLE(unsigned int, lv_idle_flush, "lv_idle_flush", 0);
 +extern volatile uint32_t lv_gpu_scr_off;
-+TUNABLE(unsigned int, tulip_idle_pc, "lv_idle_pc", 1);
-+TUNABLE(unsigned int, tulip_idle_st, "lv_idle_st", 0x22);
++unsigned int tulip_idle_pc = 1;
++unsigned int tulip_idle_st = 0x22;
 +uint64_t tulip_psci_ok_g, tulip_psci_ok_s, tulip_psci_err;
 +int64_t tulip_psci_rc;
 +uint32_t tulip_psci_ver, tulip_psci_feat;

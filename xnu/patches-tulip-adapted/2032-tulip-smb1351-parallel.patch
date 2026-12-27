@@ -5,15 +5,14 @@ Subject: [PATCH] tulip: SMB1351 parallel charger (i2c@c176000 @ 0x1d)
 diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
 --- a/bsd/dev/redwood_net.c
 +++ b/bsd/dev/redwood_net.c
-@@ -186,9 +186,41 @@
+@@ -186,9 +186,40 @@
  static int tulip_fast_chg = 1, tulip_chg_last = -1;
 +static int tulip_par_chg = 1, tulip_smb_on = 0;
 +static volatile uint32_t *smb_da, *smb_cl;
-+static void smb_hi(volatile uint32_t *g) { g[0] = 3u; delay(5); }
-+static void smb_lo(volatile uint32_t *g) { g[1] = 0u; g[0] = (1u<<9); delay(5); }
++static void smb_hi(volatile uint32_t *g) { g[0] = 3u; __asm__ volatile("dsb sy"); delay(15); }
++static void smb_lo(volatile uint32_t *g) { g[1] = 0u; g[0] = (1u<<9); __asm__ volatile("dsb sy"); delay(15); }
 +static void smb_init_io(void) {
-+	if (!smb_da) smb_da = (volatile uint32_t *)ml_io_map(0x03106000u, 0x1000);
-+	if (!smb_cl) smb_cl = (volatile uint32_t *)ml_io_map(0x03107000u, 0x1000);
++	if (!smb_da) { volatile uint32_t *b = (volatile uint32_t *)ml_io_map(0x03104000u, 0x4000); if (b) { smb_da = b + 0x800; smb_cl = b + 0xc00; } }
 +	if (smb_da && smb_cl) { smb_hi(smb_da); smb_hi(smb_cl); }
 +}
 +static void smb_st(void) { smb_hi(smb_da); smb_hi(smb_cl); smb_lo(smb_da); smb_lo(smb_cl); }
@@ -48,13 +47,13 @@ diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
 +	int wp = (w == 2 && !full && tulip_par_chg && (apsd & 0x60u)) ? 1 : 0;
 +	if (wp != tulip_smb_on) tulip_smb_set(wp);
  	if (w == tulip_chg_last) return; tulip_chg_last = w;
-@@ -315,11 +347,13 @@
+@@ -315,11 +346,13 @@
  static int tulip_sysctl_chg_state SYSCTL_HANDLER_ARGS {
 -	uint8_t r[6]={0}; unsigned a[6]={0x1308,0x1061,0x1370,0x1360,0x1362,0x1366}; char b[128];
 +	uint8_t r[6]={0},sr=0,s0=0,s4=0; unsigned a[6]={0x1308,0x1061,0x1370,0x1360,0x1362,0x1366}; char b[160];
  	for (int i=0;i<6;i++) lv_pmic_byte(0,a[i],&r[i]);
 -	int n = snprintf(b,sizeof(b),"mode=%d apsd=%#x fcc=%umA icl=%umA allow=%#x opt1=%#x iclopt=%#x",tulip_fast_chg,r[0],r[1]*25u,r[2]*25u,r[3],r[4],r[5]);
-+	int sok = smb_rd(0x3f,&sr); if(sok){smb_rd(0x36,&s0);smb_rd(0x3a,&s4);}
++	int sok = smb_rd(0x3f,&sr); if(sok){smb_rd(0x36,&s0);smb_rd(0x3a,&s4);} else { s0=(smb_da?(smb_da[1]&1):9)*10+(smb_cl?(smb_cl[1]&1):9); for(uint8_t a7=8;a7<0x78&&!s4;a7++){smb_st();if(smb_tx((uint8_t)(a7<<1)))s4=a7;smb_sp();} }
 +	int n = snprintf(b,sizeof(b),"mode=%d apsd=%#x fcc=%umA icl=%umA smb=%s(%#x/%#x/%#x) par=%d",tulip_fast_chg,r[0],r[1]*25u,r[2]*25u,sok?"ok":"nack",sr,s0,s4,tulip_smb_on);
  	return SYSCTL_OUT(req, b, n > 0 ? (size_t)n + 1 : 1);
  }
