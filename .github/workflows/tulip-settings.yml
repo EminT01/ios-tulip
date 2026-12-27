@@ -12,7 +12,7 @@ jobs:
     - run: |
         S=$(xcrun --sdk iphoneos --show-sdk-path); U=userland/tulip-settings
         A=TulipSettings; D=out/Payload/$A.app; mkdir -p "$D"
-        xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -isysroot "$S" -fobjc-arc -Os -Wall $U/main.m -framework UIKit -framework Foundation -framework CoreGraphics -o "$D/$A"
+        xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -isysroot "$S" -fobjc-arc -Os -Wall $U/main.m -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -o "$D/$A"
         cp $U/Info.plist "$D/"
         swift $U/mkicon.swift "$D/AppIcon.png"
         swift $U/mkicon.swift "$D/AppIcon.png"
