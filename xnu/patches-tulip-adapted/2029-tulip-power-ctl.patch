@@ -1,0 +1,72 @@
+From: tulip <tulip@localhost>
+Subject: [PATCH] tulip 2029: kern.tulip.power_action
+
+---
+ bsd/dev/sweet_usb.c   | 35 +++++++++++++++++++++++++++++++++++
+ bsd/dev/redwood_net.c |  9 +++++++++
+ 2 files changed, 44 insertions(+)
+
+diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
+--- a/bsd/dev/sweet_usb.c
++++ b/bsd/dev/sweet_usb.c
+@@ -970,6 +970,41 @@ ud_system_reset(void)
+ 	register uint64_t x0 __asm__("x0") = 0x84000009ULL;
+ 	__asm__ volatile ("smc #0" : "+r"(x0) : : "x1", "x2", "x3", "memory");
+ }
++
++static int tulip_kill_cb(proc_t p, void *arg) {
++	char nm[32]; proc_name(proc_pid(p), nm, sizeof(nm));
++	if (strcmp(nm, (const char *)arg) == 0) psignal(p, SIGKILL);
++	return PROC_RETURNED;
++}
++static void tulip_pon_go(uint8_t r, uint8_t t) {
++	(void)spmi_update(PON_SOFT_RB_SPARE, 0xfe, (uint8_t)(r << 1));
++	(void)spmi_update(PON_PS_HOLD_RST_CTL2, 0x80, 0); delay(500);
++	(void)spmi_update(PON_PS_HOLD_RST_CTL, 0x0f, t);
++	(void)spmi_update(PON_PS_HOLD_RST_CTL2, 0x80, 0x80); delay(500);
++	vm_offset_t ps = ml_io_map(PS_HOLD_PA, 0x1000);
++	if (ps) { *(volatile uint32_t *)ps = 0; __asm__ volatile("dsb sy":::"memory"); delay(2000000); }
++}
++int tulip_power_action(int act);
++int tulip_power_action(int act) {
++	if (act == 1) { ud_reboot_sync("tulip:sync"); return 0; }
++	if (act == 2) { ud_reboot_sync("tulip:reboot"); (void)spmi_update(PON_SOFT_RB_SPARE, 0xfe, 0); ud_system_reset(); return 0; }
++	if (act == 3) { ud_reboot_sync("tulip:fastboot"); tulip_pon_go(PON_REASON_BOOTLOADER, 1); return 0; }
++	if (act == 4) { ud_reboot_sync("tulip:twrp"); tulip_pon_go(1, 1); return 0; }
++	if (act == 5) { ud_reboot_sync("tulip:poweroff"); tulip_pon_go(0, 4); return 0; }
++	if (act == 6) {
++		ud_reboot_sync("tulip:softreboot");
++		proc_iterate(PROC_ALLPROCLIST, tulip_kill_cb, (void *)"SpringBoard", NULL, NULL);
++		proc_iterate(PROC_ALLPROCLIST, tulip_kill_cb, (void *)"backboardd", NULL, NULL);
++		return 0;
++	}
++	if (act == 7) {
++		proc_iterate(PROC_ALLPROCLIST, tulip_kill_cb, (void *)"wifid", NULL, NULL);
++		proc_iterate(PROC_ALLPROCLIST, tulip_kill_cb, (void *)"CommCenter", NULL, NULL);
++		proc_iterate(PROC_ALLPROCLIST, tulip_kill_cb, (void *)"mDNSResponder", NULL, NULL);
++		return 0;
++	}
++	return EINVAL;
++}
+ 
+ /* One command per bulk OUT packet. */
+ static void
+diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
+--- a/bsd/dev/redwood_net.c
++++ b/bsd/dev/redwood_net.c
+@@ -260,6 +260,15 @@ SYSCTL_INT(_kern_tulip, OID_AUTO, jpeg_mhz, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_
+ SYSCTL_INT(_kern_tulip, OID_AUTO, venus_mhz, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_oc_venus_mhz, 0, "");
+ SYSCTL_PROC(_kern_tulip, OID_AUTO, oc_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, tulip_sysctl_oc_state, "A", "");
+ 
++extern int tulip_power_action(int act);
++static int tulip_sysctl_power_action SYSCTL_HANDLER_ARGS {
++	int v = 0, err = SYSCTL_OUT(req, &v, sizeof(v));
++	if (err || !req->newptr) return err;
++	err = SYSCTL_IN(req, &v, sizeof(v));
++	return err ? err : tulip_power_action(v);
++}
++SYSCTL_PROC(_kern_tulip, OID_AUTO, power_action, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, 0, 0, tulip_sysctl_power_action, "I", "");
++
+ void
+ redwood_net_init(void)
+ {

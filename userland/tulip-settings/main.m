@@ -42,7 +42,7 @@
 @property UISegmentedControl *cpuS,*gpuS,*uvS,*logS;
 @property UISwitch *capSw,*teleSw;
 @property UITextView *logV;
-@property UILabel *fpsL;
+@property UILabel *fpsL,*pwrActL;
 @property UISwitch *benchSw;
 @property UIView *bTrk,*bDot;
 @property CADisplayLink *dl;
@@ -109,6 +109,12 @@
     self.bDot.layer.cornerRadius=5; [self.bTrk addSubview:self.bDot]; self.bDir=1;
     self.benchSw=[UISwitch new]; [self.benchSw addTarget:self action:@selector(onBench:) forControlEvents:4096];
     for(id v in @[self.fpsL,self.bTrk,[self swRow:@"Canli FPS Bench (VSync)" sw:self.benchSw]])[cB addArrangedSubview:v];
+    UIStackView *cP=[self card:@"GUC, SYNC & KURTARMA" in:st];
+    self.pwrActL=[self lbl:11 c:RGB(185,185,195)]; self.pwrActL.text=@"Her islem oncesi rootfs sync + eMMC flush";
+    UIStackView *r1=[[UIStackView alloc]initWithArrangedSubviews:@[[self pB:@"Sync" t:1 c:RGB(48,209,88)],[self pB:@"Soft Reboot" t:6 c:RGB(255,159,10)],[self pB:@"Wi-Fi/Modem" t:7 c:RGB(100,210,255)]]];
+    UIStackView *r2=[[UIStackView alloc]initWithArrangedSubviews:@[[self pB:@"Reboot" t:2 c:RGB(10,132,255)],[self pB:@"Fastboot" t:3 c:RGB(191,90,242)],[self pB:@"TWRP" t:4 c:RGB(48,176,199)],[self pB:@"Kapat" t:5 c:RGB(255,69,58)]]];
+    for(UIStackView *r in @[r1,r2]){r.spacing=6; r.distribution=1;}
+    for(id v in @[self.pwrActL,r1,r2])[cP addArrangedSubview:v];
     UIStackView *c4=[self card:@"CANLI KERNEL KONTROL (kern.tulip)" in:st];
     self.kBadge=[self lbl:11 c:RGB(255,214,10)];
     self.cpuS=[[UISegmentedControl alloc] initWithItems:@[@"Stok 1.8G",@"Dengeli",@"OC 2.46G"]];
@@ -147,6 +153,22 @@
     if (sysGetI("kern.tulip.off_cap",&v)) self.capSw.on=v!=0;
     if (sysGetI("kern.tulip.cam_tele",&v)) self.teleSw.on=v!=0;
 }
+extern void sync(void);
+- (UIButton*)pB:(NSString*)t t:(int)g c:(UIColor*)c{
+ UIButton *b=[UIButton buttonWithType:1]; [b setTitle:t forState:0]; b.tag=g;
+ b.backgroundColor=[c colorWithAlphaComponent:.2]; [b setTitleColor:c forState:0];
+ b.titleLabel.font=[UIFont boldSystemFontOfSize:11]; b.layer.cornerRadius=8;
+ [b.heightAnchor constraintEqualToConstant:34].active=YES;
+ [b addTarget:self action:@selector(onPwr:) forControlEvents:64]; return b;}
+- (void)onPwr:(UIButton*)b{
+ int a=(int)b.tag; NSString *n=b.currentTitle;
+ void(^go)(void)=^{sync(); BOOL ok=sysSetI("kern.tulip.power_action",a);
+  self.pwrActL.text=ok?[NSString stringWithFormat:@"%@ OK",n]:@"2029 kernel gerekli";};
+ if(a==1){go();return;}
+ UIAlertController *al=[UIAlertController alertControllerWithTitle:n message:@"Sync + eMMC flush yapilacak?" preferredStyle:1];
+ [al addAction:[UIAlertAction actionWithTitle:@"Iptal" style:1 handler:nil]];
+ [al addAction:[UIAlertAction actionWithTitle:@"Devam" style:2 handler:^(id _){go();}]];
+ [self presentViewController:al animated:YES completion:nil];}
 - (void)onCtrl:(id)s {
     static const int g[]={430,600,647,700,750}, u[]={640,600,572};
     if (s==self.cpuS) sysSetI("kern.tulip.cpu_profile",(int)self.cpuS.selectedSegmentIndex);
