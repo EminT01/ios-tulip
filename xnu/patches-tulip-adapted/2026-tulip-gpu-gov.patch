@@ -26,34 +26,32 @@ diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMet
 diff --git a/iokit/Kernel/arm/TopazRpm.cpp b/iokit/Kernel/arm/TopazRpm.cpp
 --- a/iokit/Kernel/arm/TopazRpm.cpp
 +++ b/iokit/Kernel/arm/TopazRpm.cpp
-@@ -1532,11 +1532,36 @@ static void
+@@ -1532,11 +1532,51 @@ static void
  lv_gpu_clock(bool high)
  {
-+	static uint32_t pll_cur = 0;
-+	static bool mx_hi = false;
-+	static volatile uint32_t *lv_ma = NULL;
++	static uint32_t pll_cur = 0; static bool mx_hi = false; static volatile uint32_t *lv_ma = NULL;
 +	uint32_t hi = lv_gpu_hi_mhz;
 +	if (!pll_cur) pll_cur = hi;
-+	if (hi > 430) {
-+		if (!mx_hi) {
-+			for (uint32_t st = 0; st < 2; st++) {
-+				topaz_rpm_write(st, 0x786d7772u, 0, 0x6e657773u, 1);
-+				topaz_rpm_write(st, 0x786d7772u, 0, 0x6c766c76u, 0x180);
-+			}
-+			IODelay(3000); mx_hi = true;
++	if (hi > 430 && !mx_hi) {
++		for (uint32_t st = 0; st < 2; st++) {
++			topaz_rpm_write(st, 0x786d7772u, 0, 0x6e657773u, 1);
++			topaz_rpm_write(st, 0x786d7772u, 0, 0x6c766c76u, 0x180);
 +		}
-+		if (!lv_ma) lv_ma = (volatile uint32_t *)ml_io_map(0x01fcf000, 0x1000);
-+		if (lv_ma && (lv_ma[1] & 1u)) { lv_ma[1] &= ~1u; IODelay(10); }
++		IODelay(3000); mx_hi = true;
 +	}
 +	if (hi > 300 && hi != 600 && hi <= 750 && hi != pll_cur && lv_gpucc) {
 +		lv_gpu_rcg(5, 3, 300); IODelay(50);
++		if (hi > 430) {
++			if (!lv_ma) lv_ma = (volatile uint32_t *)ml_io_map(0x01fcf000, 0x1000);
++			if (lv_ma && (lv_ma[1] & 1u)) { lv_ma[1] &= ~1u; IODelay(10); }
++		}
 +		if (lv_gpu_pll(0, hi)) { lv_gpu_pll_ok = true; pll_cur = hi; }
 +		else if (lv_gpu_pll(0, 647)) { lv_gpu_pll_ok = true; pll_cur = lv_gpu_hi_mhz = 647; }
 +		else lv_gpu_pll_ok = false;
 +	}
  	if (!high) {
 +		if (lv_gpu_scr_off) lv_gpu_rcg(5, 7, 150);
-+		else lv_gpu_rcg(5, 5, 200);
++		else lv_gpu_rcg(5, 3, 300);
 +	} else if (hi <= 300) {
  		lv_gpu_rcg(5, 3, 300);
 -	} else if (lv_gpu_pll_ok) {
@@ -65,4 +63,21 @@ diff --git a/iokit/Kernel/arm/TopazRpm.cpp b/iokit/Kernel/arm/TopazRpm.cpp
  		lv_gpu_rcg(5, 1, 600);
  	}
  }
++extern "C" int tulip_gpu_cx_mv(int mv) {
++	if (mv >= 750 && mv <= 960) {
++		uint8_t lo = (uint8_t)(mv & 0xff), hi = (uint8_t)((mv >> 8) & 0xff);
++		lv_pmic_byte(1, 0x31a40, &lo); lv_pmic_byte(1, 0x31a41, &hi); IODelay(2000);
++	}
++	return (int)lv_cx_mv();
++}
++extern "C" void tulip_gpu_diag_read(uint32_t *o) {
++	static volatile uint32_t *ma, *ldo, *fu; uint8_t lo = 0, hi = 0;
++	if (!ma) ma = (volatile uint32_t *)ml_io_map(0x01fcf000, 0x1000);
++	if (!ldo) ldo = (volatile uint32_t *)ml_io_map(0x0506e000, 0x1000);
++	if (!fu) fu = (volatile uint32_t *)ml_io_map(0x00784000, 0x1000);
++	o[0] = lv_cx_mv();
++	o[1] = (!lv_pmic_byte(0, 0x32040, &lo) && !lv_pmic_byte(0, 0x32041, &hi)) ? (((uint32_t)hi << 8) | lo) : 0;
++	o[2] = ma ? ma[1] : 0; o[3] = ldo ? ldo[0] : 0;
++	o[4] = fu ? ((fu[0x1a0/4] >> 21) & 0xffu) : 0; o[5] = lv_gpucc ? lv_r(lv_gpucc, 4) : 0;
++}
  

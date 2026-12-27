@@ -1,0 +1,52 @@
+From: tulip <tulip@localhost>
+Subject: [PATCH] tulip: GPU CX/MX/LDO/bin diag + kern.tulip.cx_mv
+
+---
+diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
+--- a/bsd/dev/redwood_net.c
++++ b/bsd/dev/redwood_net.c
+@@ -220,19 +220,25 @@ int tulip_oc_jpeg_mhz = 200;
+ int tulip_oc_venus_mhz = 400;
+ 
++extern void tulip_gpu_diag_read(uint32_t *o);
++extern int tulip_gpu_cx_mv(int mv);
+ static int
+ tulip_sysctl_oc_state(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)
+ {
+ 	char buf[384];
+-	int n = snprintf(buf, sizeof(buf),
++	uint32_t gd[6] = {0};
++	int n;
++	tulip_gpu_diag_read(gd);
++	n = snprintf(buf, sizeof(buf),
+ 	    "cpu=%d/%dMHz gpu=%u/%uMHz disp=%dHz touch=%dHz(%dkHz) ddr=%dMHz "
+ 	    "bus=snoc:%d/cnoc:%d/per:%d/mm:%d/agg:%dMHz emmc=%dKB "
+-	    "mm=vfe:%d/cpp:%d/jpg:%d/venus:%dMHz",
++	    "mm=vfe:%d/cpp:%d/jpg:%d/venus:%dMHz cx=%umV mx=%umV ma=%#x ldo=%#x bin=%#x pllL=%u",
+ 	    tulip_get_gold_mhz(), tulip_get_silver_mhz(),
+ 	    (unsigned)lv_gpu_now_mhz, (unsigned)lv_gpu_hi_mhz,
+ 	    tulip_oc_disp_hz, tulip_oc_touch_hz, tulip_oc_touch_i2c_khz,
+ 	    tulip_oc_ddr_mhz,
+ 	    tulip_oc_snoc_mhz, tulip_oc_cnoc_mhz, tulip_oc_periph_mhz,
+ 	    tulip_oc_mmnoc_mhz, tulip_oc_aggnoc_mhz,
+ 	    tulip_oc_emmc_kb,
+-	    tulip_oc_vfe_mhz, tulip_oc_cpp_mhz, tulip_oc_jpeg_mhz, tulip_oc_venus_mhz);
++	    tulip_oc_vfe_mhz, tulip_oc_cpp_mhz, tulip_oc_jpeg_mhz, tulip_oc_venus_mhz,
++	    gd[0], gd[1], gd[2], gd[3], gd[4], gd[5]);
+ 	if (n < 0) {
+@@ -270,5 +276,15 @@ static int tulip_sysctl_power_action SYSCTL_HANDLER_ARGS {
+ SYSCTL_PROC(_kern_tulip, OID_AUTO, power_action, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, 0, 0, tulip_sysctl_power_action, "I", "");
+ 
++static int tulip_sysctl_cx_mv SYSCTL_HANDLER_ARGS {
++	int v = tulip_gpu_cx_mv(0), err = SYSCTL_OUT(req, &v, sizeof(v));
++	if (err || !req->newptr) return err;
++	err = SYSCTL_IN(req, &v, sizeof(v));
++	if (err) return err;
++	tulip_gpu_cx_mv(v);
++	return 0;
++}
++SYSCTL_PROC(_kern_tulip, OID_AUTO, cx_mv, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, 0, 0, tulip_sysctl_cx_mv, "I", "");
++
+ void
+ redwood_net_init(void)
+ {
