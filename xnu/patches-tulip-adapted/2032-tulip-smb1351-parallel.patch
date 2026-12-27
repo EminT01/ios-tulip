@@ -1,0 +1,63 @@
+From: tulip <tulip@localhost>
+Subject: [PATCH] tulip: SMB1351 parallel charger (i2c@c176000 @ 0x1d)
+
+---
+diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
+--- a/bsd/dev/redwood_net.c
++++ b/bsd/dev/redwood_net.c
+@@ -186,9 +186,41 @@
+ static int tulip_fast_chg = 1, tulip_chg_last = -1;
++static int tulip_par_chg = 1, tulip_smb_on = 0;
++static volatile uint32_t *smb_da, *smb_cl;
++static void smb_hi(volatile uint32_t *g) { g[0] = 3u; delay(5); }
++static void smb_lo(volatile uint32_t *g) { g[1] = 0u; g[0] = (1u<<9); delay(5); }
++static void smb_init_io(void) {
++	if (!smb_da) smb_da = (volatile uint32_t *)ml_io_map(0x03106000u, 0x1000);
++	if (!smb_cl) smb_cl = (volatile uint32_t *)ml_io_map(0x03107000u, 0x1000);
++	if (smb_da && smb_cl) { smb_hi(smb_da); smb_hi(smb_cl); }
++}
++static void smb_st(void) { smb_hi(smb_da); smb_hi(smb_cl); smb_lo(smb_da); smb_lo(smb_cl); }
++static void smb_sp(void) { smb_lo(smb_da); smb_hi(smb_cl); smb_hi(smb_da); }
++static int smb_tx(uint8_t b) {
++	for (int i=7;i>=0;i--) { if((b>>i)&1) smb_hi(smb_da); else smb_lo(smb_da); smb_hi(smb_cl); smb_lo(smb_cl); }
++	smb_hi(smb_da); smb_hi(smb_cl); int a = !(smb_da[1] & 1u); smb_lo(smb_cl); return a;
++}
++static uint8_t smb_rx(void) {
++	uint8_t v = 0; smb_hi(smb_da);
++	for (int i=7;i>=0;i--) { smb_hi(smb_cl); if(smb_da[1]&1u) v|=(uint8_t)(1u<<i); smb_lo(smb_cl); }
++	smb_hi(smb_da); smb_hi(smb_cl); smb_lo(smb_cl); return v;
++}
++static int smb_wr(uint8_t r, uint8_t v) { smb_init_io(); if(!smb_da||!smb_cl) return 0; smb_st(); int o=smb_tx(0x3a)&&smb_tx(r)&&smb_tx(v); smb_sp(); return o; }
++static int smb_rd(uint8_t r, uint8_t *v) { smb_init_io(); if(!smb_da||!smb_cl) return 0; smb_st(); int o=smb_tx(0x3a)&&smb_tx(r); if(o){smb_st();o=smb_tx(0x3b);if(o)*v=smb_rx();} smb_sp(); return o; }
++static void smb_rmw(uint8_t r, uint8_t m, uint8_t v) { uint8_t b=0; if(smb_rd(r,&b)) smb_wr(r,(uint8_t)((b&~m)|(v&m))); }
++static void tulip_smb_set(int en) {
++	uint8_t rev = 0; if (!smb_rd(0x3f, &rev)) { tulip_smb_on = 0; return; }
++	smb_wr(0x30, 0x40);
++	if (!en) { smb_wr(0x32, 0x00); smb_wr(0x31, 0x40); tulip_smb_on = 0; return; }
++	smb_rmw(0x02, 0x94, 0x80); smb_rmw(0x04, 0xc0, 0xc0); smb_rmw(0x06, 0x70, 0x00);
++	smb_rmw(0x03, 0x3f, 0x2d); smb_wr(0x00, 0x22); smb_wr(0x31, 0x89); smb_wr(0x32, 0x02); tulip_smb_on = 1;
++}
+ static void tulip_pm_rmw(unsigned a, uint8_t m, uint8_t v) {
+ 	uint8_t b = 0; if (!lv_pmic_byte(0, a, &b)) { b = (uint8_t)((b & ~m) | (v & m)); lv_pmic_byte(1, a, &b); }
+ }
+ static void tulip_fast_charge_tick(int chg, int full) {
+-	if (!chg) { tulip_chg_last = -1; return; }
++	if (!chg) { if (tulip_smb_on) tulip_smb_set(0); tulip_chg_last = -1; return; }
+ 	uint8_t apsd = 0, b; lv_pmic_byte(0, 0x1308, &apsd);
+ 	int w = !tulip_fast_chg ? 0 : ((tulip_fast_chg == 2 || (apsd & 0x7eu)) ? 2 : 1);
++	int wp = (w == 2 && !full && tulip_par_chg && (apsd & 0x60u)) ? 1 : 0;
++	if (wp != tulip_smb_on) tulip_smb_set(wp);
+ 	if (w == tulip_chg_last) return; tulip_chg_last = w;
+@@ -315,8 +315,10 @@
+ static int tulip_sysctl_chg_state SYSCTL_HANDLER_ARGS {
+-	uint8_t r[6]={0}; unsigned a[6]={0x1308,0x1061,0x1370,0x1360,0x1362,0x1366}; char b[128];
++	uint8_t r[6]={0},sr=0,s0=0,s4=0; unsigned a[6]={0x1308,0x1061,0x1370,0x1360,0x1362,0x1366}; char b[160];
+ 	for (int i=0;i<6;i++) lv_pmic_byte(0,a[i],&r[i]);
+-	int n = snprintf(b,sizeof(b),"mode=%d apsd=%#x fcc=%umA icl=%umA allow=%#x opt1=%#x iclopt=%#x",tulip_fast_chg,r[0],r[1]*25u,r[2]*25u,r[3],r[4],r[5]);
++	int sok = smb_rd(0x3f,&sr); if(sok){smb_rd(0x36,&s0);smb_rd(0x3a,&s4);}
++	int n = snprintf(b,sizeof(b),"mode=%d apsd=%#x fcc=%umA icl=%umA smb=%s(%#x/%#x/%#x) par=%d",tulip_fast_chg,r[0],r[1]*25u,r[2]*25u,sok?"ok":"nack",sr,s0,s4,tulip_smb_on);
+ 	return SYSCTL_OUT(req, b, n > 0 ? (size_t)n + 1 : 1);
+ }
+ SYSCTL_PROC(_kern_tulip, OID_AUTO, fast_chg, CTLTYPE_INT|CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 0, tulip_sysctl_fast_chg, "I", "");
+ SYSCTL_PROC(_kern_tulip, OID_AUTO, chg_state, CTLTYPE_STRING|CTLFLAG_RD|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 0, tulip_sysctl_chg_state, "A", "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, par_chg, CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, &tulip_par_chg, 0, "");
