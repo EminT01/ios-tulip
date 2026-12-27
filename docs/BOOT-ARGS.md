@@ -571,3 +571,16 @@ Toplam **515** benzersiz boot-arg.
 | `lv_shot_gain` | 1516,2012 | 2012-tulip-shot12-vfe1.patch |
 | `lv_shot_skip` | 1516,1531 | [PATCH] lavender: a shorter pause around a 12 megapixel photo |
 | `lv_shot_y` | 1516,1544 | [PATCH] lavender: photos developed by the second VFE out of memory |
+
+## Opt-In OC (`2028`)
+All OCs default OFF (`lv_max_oc=0`). Pass `lv_max_oc=1` to opt in:
+
+| Boot-arg | Default | Effect |
+|---|:-:|---|
+| `lv_max_oc` | `0` | Master switch (`1`=on) |
+| `lv_touch_oc`/`lv_touch_hz`/`lv_touch_i2c_oc` | `0`/`145`/`0` | 145 Hz touch + 900 kHz I2C |
+| `lv_disp_oc`/`lv_disp_hz` | `0`/`75` | 70/75 Hz DSI PLL (+`sweetfb_hz`) |
+| `lv_ddr_oc`/`lv_bus_oc` | `0` | DDR & NoC bus OC |
+| `lv_emmc_oc`/`lv_emmc_kb` | `0`/`512` | eMMC 512 KiB OC |
+| `lv_mm_oc`/`lv_cam_oc`/`lv_jpeg_oc`/`lv_venus_oc` | `0` | 480 MHz VFE/CPP/JPEG/Venus |
+| `lv_gpu_oc`/`lv_gpu_hi` | `0`/`430` | GPU (>430 MHz unstable) |

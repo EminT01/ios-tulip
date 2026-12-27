@@ -46,6 +46,7 @@ _Last updated: 2026-12-27_
 | 🧪 | Portrait mode | Dual rear + depth verified (`lv_cam_tele=1`); renderer needs A509 `LVMetal.cache` |
 | ✅ | GPS / Location, Privacy & Date/Time | `libtulip-locfix.dylib` (`2020`) + `lv_pds=1` — Location Services & Date/Time work |
 | ✅ | Apple Weather & App Store (on-device SAP) | Live Weather & App Store catalog/search via `sapd-ios` (Unicorn+CoreFP) + `libtulip-mescal.dylib` (`inject_mescal` + `inject_store`, TR `143480-2,29`; App Store inject off by default to save CPU) |
+| ⚡ | Opt-in OC (`2028`) | Default OFF (`lv_max_oc=0`); opt-in unlocks **145 Hz** touch + **900 kHz** I2C, **DDR/NoC**, **512 KiB** eMMC, **480 MHz** VFE/CPP/JPEG/Venus, **70/75 Hz** DSI (`lv_disp_oc=1`); GPU safe cap **430 MHz** (`lv_gpu_oc=0`) |
 | ❌ | Cellular calls, App Store GET, USB `lockdownd` | Baseband activation / `fairplayd.H2` (use `TulipIPA` for `.ipa` installs) |
 
 ✅ works · 🧪 in testing · 🟡 partial · ❌ not working
