@@ -198,7 +198,7 @@
         sysGetI("kern.tulip.cellular_dbm",&cd); sysGetI("kern.tulip.cellular_bars",&cb);
         self.sysL.text=[NSString stringWithFormat:@"4G:%@ (%db %ddBm) %@",
             sysGetS("kern.tulip.cellular_operator")?:@"--",cb,cd,sysGetS("kern.tulip.cellular_ip")?:@"--"];
-    } else self.sysL.text=@"Modem: 4G pasif | Wi-Fi aktif";
+    } else { NSString *oc=sysGetS("kern.tulip.oc_state"); self.sysL.text=oc?[NSString stringWithFormat:@"OC: %@",oc]:@"Modem: 4G pasif | Wi-Fi aktif"; }
 }
 @end
 @interface AppD:UIResponder<UIApplicationDelegate>
