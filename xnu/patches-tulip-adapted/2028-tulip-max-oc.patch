@@ -671,7 +671,7 @@ diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFrame
 index 740fad0..f43f447 100644
 --- a/iokit/Kernel/arm/SweetFramebuffer.cpp
 +++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
-@@ -342,17 +342,43 @@ enum {
+@@ -342,17 +342,304 @@ enum {
  #define SWEET_FB_MAX_NITS               500     /* IOMFBBrightnessLevel at panel DBV 0x7ff */
  #define SWEET_FB_NOTIFY_TYPES           8
  #define SWEET_FB_NOTIFY_VSYNC           5
@@ -680,6 +680,267 @@ index 740fad0..f43f447 100644
 +extern "C" bool topaz_rpm_write(uint32_t set, uint32_t type, uint32_t id, uint32_t key, uint32_t value);
 +static uint32_t lv_disp_hw_hz;
 +static uint32_t lv_disp_hw_us;
++static uint32_t lv_disp_boot_hz;
++static bool lv_disp_oc_done;
++static uint32_t lv_measure_intf_us(volatile uint32_t *r, uint32_t nf) {
++	if ((r[0] & 1u) == 0 || nf == 0) return 0;
++	uint32_t f0 = r[0x0ac / 4]; int w = 0;
++	while (r[0x0ac / 4] == f0 && w < 3000) { IODelay(10); w++; }
++	if (r[0x0ac / 4] == f0) return 0;
++	f0 = r[0x0ac / 4]; uint64_t t0 = mach_absolute_time(), ns = 0; w = 0;
++	while ((uint32_t)(r[0x0ac / 4] - f0) < nf && w < (int)(3000 * nf)) { IODelay(10); w++; }
++	uint32_t df = r[0x0ac / 4] - f0; if (df < nf) return 0;
++	absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
++	return (uint32_t)(ns / 1000 / df);
++}
++static bool lv_dsi_oc_apply(volatile uint8_t *fDsi, volatile uint32_t *r, uint32_t boot_hz, uint32_t want_hz) {
++		volatile uint32_t *cmn = (volatile uint32_t *)(fDsi + 0x400);
++		volatile uint32_t *lane = (volatile uint32_t *)(fDsi + 0x500);
++		volatile uint32_t *pll = (volatile uint32_t *)(fDsi + 0x800);
++		uint32_t pll_st = pll[0x0cc / 4];
++		uint32_t clk_cfg0 = cmn[0x010 / 4];
++		uint32_t n1_boot = (clk_cfg0 & 0xfu) != 0 ? (clk_cfg0 & 0xfu) : 1u;
++		uint32_t n2_boot = ((clk_cfg0 >> 4) & 0xfu) != 0 ? ((clk_cfg0 >> 4) & 0xfu) : 1u;
++		uint32_t dec_boot = pll[0x090 / 4] & 0xffu;
++		uint32_t frac_boot = (pll[0x0b4 / 4] & 0xffu) | ((pll[0x0b8 / 4] & 0xffu) << 8) | ((pll[0x0bc / 4] & 0xfu) << 16);
++		uint64_t vco_boot = 19200000ULL * dec_boot + ((19200000ULL * frac_boot) >> 20);
++		if ((pll_st & 0x21u) == 0x21u && vco_boot >= 1000000000ULL && vco_boot <= 2800000000ULL) {
++			uint64_t bit_boot = vco_boot / n1_boot;
++			uint64_t bit_want = (bit_boot * (uint64_t)want_hz + boot_hz / 2) / boot_hz;
++			uint32_t n1_new = 0;
++			if (bit_want * n1_boot >= 1300000000ULL && bit_want * n1_boot <= 2600000000ULL) {
++				n1_new = n1_boot;
++			} else {
++				for (uint32_t cand = 1; cand <= 15; cand++) {
++					uint64_t v = bit_want * cand;
++					if (v >= 1300000000ULL && v <= 2600000000ULL) {
++						n1_new = cand;
++						break;
++					}
++				}
++			}
++			if (n1_new != 0) {
++				/* Raise VDD_CX + VDD_MX to Turbo (0x180) and MDP5 core clock >= 300 MHz before increasing pclk */
++				for (uint32_t st = 0; st < 2; st++) {
++					(void)topaz_rpm_write(st, 0x78637772u /* rwcx */, 0, 0x6e657773u /* swen */, 1);
++					(void)topaz_rpm_write(st, 0x78637772u, 0, 0x6c766c76u /* vlvl */, 0x180);
++					(void)topaz_rpm_write(st, 0x786d7772u /* rwmx */, 0, 0x6e657773u, 1);
++					(void)topaz_rpm_write(st, 0x786d7772u, 0, 0x6c766c76u, 0x180);
++				}
++				IODelay(2000);
++				volatile uint32_t *mmcc = (volatile uint32_t *)ml_io_map(0x0c8c0000, 0x4000);
++				if (mmcc != NULL && ((mmcc[0x2044 / 4] >> 8) & 7u) != 2u) {
++					/* mdp_clk_src @ 0x2040: MMPLL5/2 = 412.5 MHz (0x203) if MMPLL5 locked, else GPLL0/2 = 300 MHz (0x503) */
++					bool mmpll5_ok = (mmcc[0x00a0 / 4] & 0x80000001u) == 0x80000001u;
++					uint32_t mdp_cfg = mmpll5_ok ? 0x203u : 0x503u;
++					mmcc[0x2044 / 4] = mdp_cfg;
++					__asm__ volatile("dsb sy" ::: "memory");
++					mmcc[0x2040 / 4] |= 1u;
++					for (int k = 0; k < 500 && (mmcc[0x2040 / 4] & 1u); k++) {
++						IODelay(1);
++					}
++					IOLog("SWEET FB OC: MDP5 core RCG -> %#x (%s)\n", mdp_cfg, mmpll5_ok ? "412.5 MHz" : "300 MHz");
++				}
++				/* Snapshot ABL DSI0 CTRL / CMN / LANE / PLL registers for atomic rollback */
++				uint32_t sv_dsi_ctrl = *(volatile uint32_t *)(fDsi + 0x004);
++				uint32_t sv_dsi_clkout = *(volatile uint32_t *)(fDsi + 0x0c0);
++				uint32_t sv_cmn_cfg0 = cmn[0x010 / 4], sv_cmn_cfg1 = cmn[0x014 / 4];
++				uint32_t sv_cmn_glbl = cmn[0x018 / 4], sv_cmn_ctrl0 = cmn[0x01c / 4], sv_cmn_ldo = cmn[0x04c / 4];
++				uint32_t sv_ln[5][5];
++				for (int li = 0; li < 5; li++) {
++					for (int ti = 0; ti < 5; ti++) {
++						sv_ln[li][ti] = lane[(0x80 * li + 0x18 + 4 * ti) / 4];
++					}
++				}
++				static const uint16_t pll_offs[] = {
++					0x040, 0x044, 0x048, 0x04c, 0x05c, 0x06c, 0x070, 0x074, 0x078,
++					0x07c, 0x080, 0x084, 0x088, 0x090, 0x094, 0x098, 0x09c, 0x0a0,
++					0x0a4, 0x0a8, 0x0ac, 0x0b4, 0x0b8, 0x0bc, 0x104
++				};
++				uint32_t sv_pll[sizeof(pll_offs) / sizeof(pll_offs[0])];
++				for (unsigned pi = 0; pi < sizeof(pll_offs) / sizeof(pll_offs[0]); pi++) {
++					sv_pll[pi] = pll[pll_offs[pi] / 4];
++				}
++				/* Compute new 14nm PLL parameters (dsi_phy_14nm.c exact formulas) */
++				uint64_t vco_new = bit_want * n1_new;
++				uint64_t dec_mult = (vco_new << 20) / 19200000ULL;
++				uint32_t dec_new = (uint32_t)(dec_mult >> 20);
++				uint32_t frac_new = (uint32_t)(dec_mult & 0xfffffu);
++				uint32_t lock_cnt = (pll[0x088 / 4] >> 1) & 3u;
++				uint32_t dur = lock_cnt == 0 ? 1024u : (lock_cnt == 1 ? 256u : (lock_cnt == 2 ? 128u : 32u));
++				uint32_t plllock_cmp = (uint32_t)(((dur * dec_mult) >> 20) / 10ULL);
++				uint32_t vco_count = (uint32_t)(((vco_new / 1000000ULL) * 5ULL) / 10ULL);
++				uint32_t slop = vco_new <= 1800000000ULL ? 600u : (vco_new < 2300000000ULL ? 400u : 280u);
++				uint32_t kvco_count = (slop * 2u / 100u) * 5u;
++				uint32_t ssc_en = pll[0x094 / 4];
++				uint32_t ssc_step_new = (pll[0x0a8 / 4] & 0xffu) | ((pll[0x0ac / 4] & 0xffu) << 8);
++				if (ssc_en & 1u) {
++					uint32_t ssc_adj = (pll[0x098 / 4] & 0xffu) | ((pll[0x09c / 4] & 0x3u) << 8);
++					uint32_t ssc_per = (pll[0x0a0 / 4] & 0xffu) | ((pll[0x0a4 / 4] & 0xffu) << 8);
++					if (ssc_per != 0) {
++						uint64_t stp = ((vco_new / 19200ULL) << 20) / 1000ULL;
++						stp = (stp * 5ULL) / 1000ULL;
++						stp *= (uint64_t)(ssc_adj + 1u);
++						uint64_t rem = stp % (uint64_t)(ssc_per + 1u);
++						stp /= (uint64_t)(ssc_per + 1u);
++						if (rem) {
++							stp++;
++						}
++						ssc_step_new = (uint32_t)(stp & 0xffffu);
++					}
++				}
++				/* Compute D-PHY v2 timings for bit_want */
++				int32_t coeff = 1000;
++				int32_t br_khz = (int32_t)(bit_want / 1000ULL);
++				int32_t ui = br_khz > 0 ? (1000000 * coeff) / br_khz : 900;
++				int32_t ui_x8 = ui << 3;
++				auto sdiv_up = [](int32_t a, int32_t b) -> int32_t {
++					return a <= 0 ? 0 : (a + b - 1) / b;
++				};
++				auto linter = [](int32_t tmax, int32_t tmin, int32_t p) -> uint32_t {
++					if (tmax < tmin) {
++						tmax = tmin;
++					}
++					int32_t v = tmin + ((tmax - tmin) * p) / 100;
++					return v < 0 ? 0u : (v > 255 ? 255u : (uint32_t)v);
++				};
++				uint32_t c_prep = linter((95 * coeff) / ui_x8, sdiv_up(38 * coeff, ui_x8), 50);
++				int32_t cz_min = sdiv_up(300 * coeff - ((int32_t)c_prep << 3) * ui - 11 * ui, ui_x8) - 3;
++				if (cz_min < 0) cz_min = 0;
++				uint32_t c_zero = linter(255, cz_min, 2);
++				uint32_t c_trail = linter((85 * coeff + 15 * ui) / ui_x8, sdiv_up(60 * coeff + 3 * ui, ui_x8), 30);
++				uint32_t d_prep = linter((85 * coeff + 6 * ui) / ui_x8, sdiv_up(40 * coeff + 4 * ui, ui_x8), 50);
++				int32_t dz_min = sdiv_up(145 * coeff + 10 * ui - ((int32_t)d_prep << 3) * ui - 11 * ui, ui_x8) - 3;
++				if (dz_min < 0) dz_min = 0;
++				uint32_t d_zero = linter(255, dz_min, 10);
++				uint32_t d_trail = linter((85 * coeff + 15 * ui) / ui_x8, sdiv_up(60 * coeff + 7 * ui, ui_x8), 30);
++				uint32_t d_rqst = (uint32_t)sdiv_up(50 * coeff - 8 * ui, ui_x8);
++				uint32_t d_exit = linter(255, sdiv_up(100 * coeff, ui_x8) - 1, 10);
++
++				r[0x000 / 4] = 0;               /* INTF_1 timing engine off */
++				__asm__ volatile("dsb sy" ::: "memory");
++				IODelay(500);
++				*(volatile uint32_t *)(fDsi + 0x004) = sv_dsi_ctrl & ~3u;
++				__asm__ volatile("dsb sy" ::: "memory");
++				IODelay(50);
++
++				/* Stop & SW-reset 14nm DSI0 PLL */
++				cmn[0x048 / 4] = 0;
++				__asm__ volatile("dsb sy" ::: "memory");
++				cmn[0x020 / 4] = 0x20;
++				__asm__ volatile("dsb sy" ::: "memory");
++				IODelay(20);
++				cmn[0x020 / 4] = 0;
++				__asm__ volatile("dsb sy" ::: "memory");
++
++				cmn[0x010 / 4] = (sv_cmn_cfg0 & ~0xfu) | (n1_new & 0xfu);
++				cmn[0x014 / 4] = sv_cmn_cfg1 ? sv_cmn_cfg1 : 1u;
++				cmn[0x01c / 4] = sv_cmn_ctrl0 ? sv_cmn_ctrl0 : 0xffu;
++				cmn[0x018 / 4] = sv_cmn_glbl; cmn[0x04c / 4] = sv_cmn_ldo;
++				for (unsigned pi=0; pi<sizeof(pll_offs)/2; pi++) pll[pll_offs[pi]/4]=sv_pll[pi];
++
++				for (int li = 0; li < 5; li++) {
++					bool ck = (li == 4);
++					uint32_t z = ck ? c_zero : d_zero;
++					uint32_t pr = ck ? c_prep : d_prep;
++					uint32_t tr = ck ? c_trail : d_trail;
++					lane[(0x80 * li + 0x18) / 4] = d_exit > sv_ln[li][0] ? d_exit : sv_ln[li][0];
++					lane[(0x80 * li + 0x1c) / 4] = z > sv_ln[li][1] ? z : sv_ln[li][1];
++					lane[(0x80 * li + 0x20) / 4] = pr > sv_ln[li][2] ? pr : sv_ln[li][2];
++					lane[(0x80 * li + 0x24) / 4] = tr > sv_ln[li][3] ? tr : sv_ln[li][3];
++					lane[(0x80 * li + 0x28) / 4] = d_rqst > sv_ln[li][4] ? d_rqst : sv_ln[li][4];
++				}
++
++				pll[0x090 / 4] = dec_new & 0xffu;
++				pll[0x0b4 / 4] = frac_new & 0xffu;
++				pll[0x0b8 / 4] = (frac_new >> 8) & 0xffu;
++				pll[0x0bc / 4] = (frac_new >> 16) & 0xfu;
++				pll[0x07c / 4] = plllock_cmp & 0xffu;
++				pll[0x080 / 4] = (plllock_cmp >> 8) & 0xffu;
++				pll[0x084 / 4] = (plllock_cmp >> 16) & 0x3u;
++				pll[0x074 / 4] = vco_count & 0xffu;
++				pll[0x078 / 4] = (vco_count >> 8) & 0xffu;
++				pll[0x048 / 4] = kvco_count & 0xffu;
++				pll[0x04c / 4] = (kvco_count >> 8) & 0x3u;
++				if (ssc_en & 1u) {
++					pll[0x0a8 / 4] = ssc_step_new & 0xffu;
++					pll[0x0ac / 4] = (ssc_step_new >> 8) & 0xffu;
++				}
++				if ((pll[0x05c / 4] & 0xffu) == 0) {
++					pll[0x05c / 4] = 0x10u;
++				}
++				__asm__ volatile("dsb sy" ::: "memory");
++				cmn[0x048 / 4] = 1u;            /* PLL_START */
++				__asm__ volatile("dsb sy" ::: "memory");
++
++				bool locked = false;
++				for (int tries = 0; tries < 200; tries++) {
++					if ((pll[0x0cc / 4] & 0x21u) == 0x21u) {
++						locked = true;
++						break;
++					}
++					IODelay(25);
++				}
++				if (locked) {
++					*(volatile uint32_t *)(fDsi + 0x004) = sv_dsi_ctrl;
++					__asm__ volatile("dsb sy" ::: "memory");
++					IODelay(50);
++					r[0x000 / 4] = 1u;
++					__asm__ volatile("dsb sy" ::: "memory");
++				}
++				uint32_t new_us = locked ? lv_measure_intf_us(r, 3) : 0;
++				uint32_t new_hz = (new_us >= 5000 && new_us <= 25000) ? ((1000000u + new_us / 2) / new_us) : 0;
++				if (!locked || new_hz < want_hz - 8 || new_hz > want_hz + 8) {
++					/* Rollback cleanly to saved ABL 60 Hz registers */
++					r[0x000 / 4] = 0;
++					*(volatile uint32_t *)(fDsi + 0x004) = sv_dsi_ctrl & ~3u;
++					__asm__ volatile("dsb sy" ::: "memory");
++					IODelay(200);
++					cmn[0x048 / 4] = 0;
++					cmn[0x020 / 4] = 0x20;
++					__asm__ volatile("dsb sy" ::: "memory");
++					IODelay(20);
++					cmn[0x020 / 4] = 0;
++					cmn[0x010 / 4] = sv_cmn_cfg0;
++					cmn[0x014 / 4] = sv_cmn_cfg1;
++					cmn[0x018 / 4] = sv_cmn_glbl;
++					cmn[0x01c / 4] = sv_cmn_ctrl0;
++					cmn[0x04c / 4] = sv_cmn_ldo;
++					for (int li = 0; li < 5; li++) {
++						for (int ti = 0; ti < 5; ti++) {
++							lane[(0x80 * li + 0x18 + 4 * ti) / 4] = sv_ln[li][ti];
++						}
++					}
++					for (unsigned pi = 0; pi < sizeof(pll_offs) / sizeof(pll_offs[0]); pi++) {
++						pll[pll_offs[pi] / 4] = sv_pll[pi];
++					}
++					*(volatile uint32_t *)(fDsi + 0x0c0) = sv_dsi_clkout;
++					__asm__ volatile("dsb sy" ::: "memory");
++					cmn[0x048 / 4] = 1u;
++					for (int tries = 0; tries < 200 && (pll[0x0cc / 4] & 0x21u) != 0x21u; tries++) {
++						IODelay(25);
++					}
++					*(volatile uint32_t *)(fDsi + 0x004) = sv_dsi_ctrl;
++					__asm__ volatile("dsb sy" ::: "memory");
++					IODelay(50);
++					r[0x000 / 4] = 1u;
++					__asm__ volatile("dsb sy" ::: "memory");
++					IOLog("SWEET FB OC: rollback to stock %u Hz (locked=%d new_us=%u st=%#x)\n",
++					    boot_hz, locked, new_us, pll[0x0cc / 4]);
++				} else {
++					lv_disp_hw_hz = new_hz;
++					lv_disp_hw_us = new_us;
++					tulip_oc_disp_hz = (int)new_hz;
++					IOLog("SWEET FB OC: 14nm DSI0 PLL %llu -> %llu MHz (N1 %u->%u N2 %u), panel %u -> %u Hz (%u us/frame)\n",
++					    (unsigned long long)(vco_boot / 1000000ULL),
++					    (unsigned long long)(vco_new / 1000000ULL),
++					    n1_boot, n1_new, n2_boot, boot_hz, new_hz, new_us);
++					return true;
++				}
++			}
++		}
++	return false;
++}
 +
 +static uint32_t
 +lv_disp_want_hz(void)
@@ -711,7 +972,7 @@ index 740fad0..f43f447 100644
 +		return vhz_cache;
  	}
 -	return vhz;
-+	uint32_t v = (lv_disp_hw_hz >= 30 && lv_disp_hw_hz <= 240) ? lv_disp_hw_hz : 60;
++	uint32_t w = lv_disp_want_hz(); uint32_t v = w != 60 ? w : (lv_disp_hw_hz >= 30 ? lv_disp_hw_hz : 60);
 +	if (PE_parse_boot_argn("sweetfb_vhz", &v, sizeof(v))) {
 +		v = (v >= 30 && v <= 240) ? v : 60;
 +	}
@@ -731,7 +992,7 @@ index 740fad0..f43f447 100644
  		fDsi = (volatile uint8_t *)ml_io_map(0x0c994000, 0x1000);
  	}
  	fDsiBuf = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
-@@ -753,6 +779,301 @@ AppleCLCD::start(IOService *provider)
+@@ -753,6 +779,18 @@ AppleCLCD::start(IOService *provider)
  		IOLog("SWEET INTF1: te_en %#x config %#x hsync %#x vsync_period %#x hctl %#x active_hctl %#x vstart %#x vend %#x fmt %#x cmd_trig %#x\n",
  		    r[0x000 / 4], r[0x004 / 4], r[0x008 / 4], r[0x00c / 4], r[0x03c / 4], r[0x040 / 4],
  		    r[0x01c / 4], r[0x024 / 4], r[0x090 / 4], r[0x084 / 4]);
@@ -742,294 +1003,11 @@ index 740fad0..f43f447 100644
 +		 * inside [1.3 GHz, 2.6 GHz] and D-PHY v2 timings, verifies PLL_LOCKED|PLL_READY
 +		 * and real INTF_1 frame progression, and auto-rolls back to ABL stock on any fault.
 +		 */
-+		auto measure_intf_us = [&](uint32_t nframes) -> uint32_t {
-+			if ((r[0x000 / 4] & 1u) == 0 || nframes == 0) {
-+				return 0;
-+			}
-+			uint32_t f0 = r[0x0ac / 4];
-+			int w = 0;
-+			while (r[0x0ac / 4] == f0 && w < 3000) {
-+				IODelay(10);
-+				w++;
-+			}
-+			if (r[0x0ac / 4] == f0) {
-+				return 0;
-+			}
-+			f0 = r[0x0ac / 4];
-+			uint64_t t0 = mach_absolute_time(), ns = 0;
-+			w = 0;
-+			while ((uint32_t)(r[0x0ac / 4] - f0) < nframes && w < (int)(3000 * nframes)) {
-+				IODelay(10);
-+				w++;
-+			}
-+			uint32_t df = r[0x0ac / 4] - f0;
-+			if (df < nframes) {
-+				return 0;
-+			}
-+			absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
-+			return (uint32_t)(ns / 1000 / df);
-+		};
-+		uint32_t boot_us = measure_intf_us(3);
++		uint32_t boot_us = lv_measure_intf_us(r, 3);
 +		uint32_t boot_hz = (boot_us >= 5000 && boot_us <= 25000) ? ((1000000u + boot_us / 2) / boot_us) : 60;
-+		if (boot_hz >= 58 && boot_hz <= 62) {
-+			boot_hz = 60;
-+		}
-+		lv_disp_hw_hz = boot_hz;
-+		lv_disp_hw_us = boot_us != 0 ? boot_us : (1000000u / boot_hz);
-+		tulip_oc_disp_hz = (int)boot_hz;
-+		uint32_t want_hz = lv_disp_want_hz();
-+		IOLog("SWEET FB OC: boot panel period %u us (~%u Hz), target %u Hz\n", boot_us, boot_hz, want_hz);
-+		if (fDsi != NULL && boot_us >= 8000 && want_hz != boot_hz) {
-+			volatile uint32_t *cmn = (volatile uint32_t *)(fDsi + 0x400);
-+			volatile uint32_t *lane = (volatile uint32_t *)(fDsi + 0x500);
-+			volatile uint32_t *pll = (volatile uint32_t *)(fDsi + 0x800);
-+			uint32_t pll_st = pll[0x0cc / 4];
-+			uint32_t clk_cfg0 = cmn[0x010 / 4];
-+			uint32_t n1_boot = (clk_cfg0 & 0xfu) != 0 ? (clk_cfg0 & 0xfu) : 1u;
-+			uint32_t n2_boot = ((clk_cfg0 >> 4) & 0xfu) != 0 ? ((clk_cfg0 >> 4) & 0xfu) : 1u;
-+			uint32_t dec_boot = pll[0x090 / 4] & 0xffu;
-+			uint32_t frac_boot = (pll[0x0b4 / 4] & 0xffu) | ((pll[0x0b8 / 4] & 0xffu) << 8) | ((pll[0x0bc / 4] & 0xfu) << 16);
-+			uint64_t vco_boot = 19200000ULL * dec_boot + ((19200000ULL * frac_boot) >> 20);
-+			if ((pll_st & 0x21u) == 0x21u && vco_boot >= 1000000000ULL && vco_boot <= 2800000000ULL) {
-+				uint64_t bit_boot = vco_boot / n1_boot;
-+				uint64_t bit_want = (bit_boot * (uint64_t)want_hz + boot_hz / 2) / boot_hz;
-+				uint32_t n1_new = 0;
-+				if (bit_want * n1_boot >= 1300000000ULL && bit_want * n1_boot <= 2600000000ULL) {
-+					n1_new = n1_boot;
-+				} else {
-+					for (uint32_t cand = 1; cand <= 15; cand++) {
-+						uint64_t v = bit_want * cand;
-+						if (v >= 1300000000ULL && v <= 2600000000ULL) {
-+							n1_new = cand;
-+							break;
-+						}
-+					}
-+				}
-+				if (n1_new != 0) {
-+					/* Raise VDD_CX + VDD_MX to Turbo (0x180) and MDP5 core clock >= 300 MHz before increasing pclk */
-+					for (uint32_t st = 0; st < 2; st++) {
-+						(void)topaz_rpm_write(st, 0x78637772u /* rwcx */, 0, 0x6e657773u /* swen */, 1);
-+						(void)topaz_rpm_write(st, 0x78637772u, 0, 0x6c766c76u /* vlvl */, 0x180);
-+						(void)topaz_rpm_write(st, 0x786d7772u /* rwmx */, 0, 0x6e657773u, 1);
-+						(void)topaz_rpm_write(st, 0x786d7772u, 0, 0x6c766c76u, 0x180);
-+					}
-+					IODelay(2000);
-+					volatile uint32_t *mmcc = (volatile uint32_t *)ml_io_map(0x0c8c0000, 0x4000);
-+					if (mmcc != NULL && ((mmcc[0x2044 / 4] >> 8) & 7u) != 2u) {
-+						/* mdp_clk_src @ 0x2040: MMPLL5/2 = 412.5 MHz (0x203) if MMPLL5 locked, else GPLL0/2 = 300 MHz (0x503) */
-+						bool mmpll5_ok = (mmcc[0x00a0 / 4] & 0x80000001u) == 0x80000001u;
-+						uint32_t mdp_cfg = mmpll5_ok ? 0x203u : 0x503u;
-+						mmcc[0x2044 / 4] = mdp_cfg;
-+						__asm__ volatile("dsb sy" ::: "memory");
-+						mmcc[0x2040 / 4] |= 1u;
-+						for (int k = 0; k < 500 && (mmcc[0x2040 / 4] & 1u); k++) {
-+							IODelay(1);
-+						}
-+						IOLog("SWEET FB OC: MDP5 core RCG -> %#x (%s)\n", mdp_cfg, mmpll5_ok ? "412.5 MHz" : "300 MHz");
-+					}
-+					/* Snapshot ABL DSI0 CTRL / CMN / LANE / PLL registers for atomic rollback */
-+					uint32_t sv_dsi_ctrl = *(volatile uint32_t *)(fDsi + 0x004);
-+					uint32_t sv_dsi_clkout = *(volatile uint32_t *)(fDsi + 0x0c0);
-+					uint32_t sv_cmn_cfg0 = cmn[0x010 / 4], sv_cmn_cfg1 = cmn[0x014 / 4];
-+					uint32_t sv_cmn_glbl = cmn[0x018 / 4], sv_cmn_ctrl0 = cmn[0x01c / 4], sv_cmn_ldo = cmn[0x04c / 4];
-+					uint32_t sv_ln[5][5];
-+					for (int li = 0; li < 5; li++) {
-+						for (int ti = 0; ti < 5; ti++) {
-+							sv_ln[li][ti] = lane[(0x80 * li + 0x18 + 4 * ti) / 4];
-+						}
-+					}
-+					static const uint16_t pll_offs[] = {
-+						0x040, 0x044, 0x048, 0x04c, 0x05c, 0x06c, 0x070, 0x074, 0x078,
-+						0x07c, 0x080, 0x084, 0x088, 0x090, 0x094, 0x098, 0x09c, 0x0a0,
-+						0x0a4, 0x0a8, 0x0ac, 0x0b4, 0x0b8, 0x0bc, 0x104
-+					};
-+					uint32_t sv_pll[sizeof(pll_offs) / sizeof(pll_offs[0])];
-+					for (unsigned pi = 0; pi < sizeof(pll_offs) / sizeof(pll_offs[0]); pi++) {
-+						sv_pll[pi] = pll[pll_offs[pi] / 4];
-+					}
-+					/* Compute new 14nm PLL parameters (dsi_phy_14nm.c exact formulas) */
-+					uint64_t vco_new = bit_want * n1_new;
-+					uint64_t dec_mult = (vco_new << 20) / 19200000ULL;
-+					uint32_t dec_new = (uint32_t)(dec_mult >> 20);
-+					uint32_t frac_new = (uint32_t)(dec_mult & 0xfffffu);
-+					uint32_t lock_cnt = (pll[0x088 / 4] >> 1) & 3u;
-+					uint32_t dur = lock_cnt == 0 ? 1024u : (lock_cnt == 1 ? 256u : (lock_cnt == 2 ? 128u : 32u));
-+					uint32_t plllock_cmp = (uint32_t)(((dur * dec_mult) >> 20) / 10ULL);
-+					uint32_t vco_count = (uint32_t)(((vco_new / 1000000ULL) * 5ULL) / 10ULL);
-+					uint32_t slop = vco_new <= 1800000000ULL ? 600u : (vco_new < 2300000000ULL ? 400u : 280u);
-+					uint32_t kvco_count = (slop * 2u / 100u) * 5u;
-+					uint32_t ssc_en = pll[0x094 / 4];
-+					uint32_t ssc_step_new = (pll[0x0a8 / 4] & 0xffu) | ((pll[0x0ac / 4] & 0xffu) << 8);
-+					if (ssc_en & 1u) {
-+						uint32_t ssc_adj = (pll[0x098 / 4] & 0xffu) | ((pll[0x09c / 4] & 0x3u) << 8);
-+						uint32_t ssc_per = (pll[0x0a0 / 4] & 0xffu) | ((pll[0x0a4 / 4] & 0xffu) << 8);
-+						if (ssc_per != 0) {
-+							uint64_t stp = ((vco_new / 19200ULL) << 20) / 1000ULL;
-+							stp = (stp * 5ULL) / 1000ULL;
-+							stp *= (uint64_t)(ssc_adj + 1u);
-+							uint64_t rem = stp % (uint64_t)(ssc_per + 1u);
-+							stp /= (uint64_t)(ssc_per + 1u);
-+							if (rem) {
-+								stp++;
-+							}
-+							ssc_step_new = (uint32_t)(stp & 0xffffu);
-+						}
-+					}
-+					/* Compute D-PHY v2 timings for bit_want */
-+					int32_t coeff = 1000;
-+					int32_t br_khz = (int32_t)(bit_want / 1000ULL);
-+					int32_t ui = br_khz > 0 ? (1000000 * coeff) / br_khz : 900;
-+					int32_t ui_x8 = ui << 3;
-+					auto sdiv_up = [](int32_t a, int32_t b) -> int32_t {
-+						return a <= 0 ? 0 : (a + b - 1) / b;
-+					};
-+					auto linter = [](int32_t tmax, int32_t tmin, int32_t p) -> uint32_t {
-+						if (tmax < tmin) {
-+							tmax = tmin;
-+						}
-+						int32_t v = tmin + ((tmax - tmin) * p) / 100;
-+						return v < 0 ? 0u : (v > 255 ? 255u : (uint32_t)v);
-+					};
-+					uint32_t c_prep = linter((95 * coeff) / ui_x8, sdiv_up(38 * coeff, ui_x8), 50);
-+					int32_t cz_min = sdiv_up(300 * coeff - ((int32_t)c_prep << 3) * ui - 11 * ui, ui_x8) - 3;
-+					if (cz_min < 0) cz_min = 0;
-+					uint32_t c_zero = linter(255, cz_min, 2);
-+					uint32_t c_trail = linter((85 * coeff + 15 * ui) / ui_x8, sdiv_up(60 * coeff + 3 * ui, ui_x8), 30);
-+					uint32_t d_prep = linter((85 * coeff + 6 * ui) / ui_x8, sdiv_up(40 * coeff + 4 * ui, ui_x8), 50);
-+					int32_t dz_min = sdiv_up(145 * coeff + 10 * ui - ((int32_t)d_prep << 3) * ui - 11 * ui, ui_x8) - 3;
-+					if (dz_min < 0) dz_min = 0;
-+					uint32_t d_zero = linter(255, dz_min, 10);
-+					uint32_t d_trail = linter((85 * coeff + 15 * ui) / ui_x8, sdiv_up(60 * coeff + 7 * ui, ui_x8), 30);
-+					uint32_t d_rqst = (uint32_t)sdiv_up(50 * coeff - 8 * ui, ui_x8);
-+					uint32_t d_exit = linter(255, sdiv_up(100 * coeff, ui_x8) - 1, 10);
-+
-+					/* Align pause to INTF_1 frame boundary */
-+					uint32_t f_edge = r[0x0ac / 4];
-+					for (int w = 0; r[0x0ac / 4] == f_edge && w < 2500; w++) {
-+						IODelay(10);
-+					}
-+					r[0x000 / 4] = 0;               /* INTF_1 timing engine off */
-+					__asm__ volatile("dsb sy" ::: "memory");
-+					IODelay(500);
-+					*(volatile uint32_t *)(fDsi + 0x004) = sv_dsi_ctrl & ~3u;
-+					__asm__ volatile("dsb sy" ::: "memory");
-+					IODelay(50);
-+
-+					/* Stop & SW-reset 14nm DSI0 PLL */
-+					cmn[0x048 / 4] = 0;
-+					__asm__ volatile("dsb sy" ::: "memory");
-+					cmn[0x020 / 4] = 0x20;
-+					__asm__ volatile("dsb sy" ::: "memory");
-+					IODelay(20);
-+					cmn[0x020 / 4] = 0;
-+					__asm__ volatile("dsb sy" ::: "memory");
-+
-+					cmn[0x010 / 4] = (sv_cmn_cfg0 & ~0xfu) | (n1_new & 0xfu);
-+					cmn[0x014 / 4] = sv_cmn_cfg1 ? sv_cmn_cfg1 : 1u;
-+					cmn[0x01c / 4] = sv_cmn_ctrl0 ? sv_cmn_ctrl0 : 0xffu;
-+					cmn[0x018 / 4] = sv_cmn_glbl; cmn[0x04c / 4] = sv_cmn_ldo;
-+					for (unsigned pi=0; pi<sizeof(pll_offs)/2; pi++) pll[pll_offs[pi]/4]=sv_pll[pi];
-+
-+					for (int li = 0; li < 5; li++) {
-+						bool ck = (li == 4);
-+						uint32_t z = ck ? c_zero : d_zero;
-+						uint32_t pr = ck ? c_prep : d_prep;
-+						uint32_t tr = ck ? c_trail : d_trail;
-+						lane[(0x80 * li + 0x18) / 4] = d_exit > sv_ln[li][0] ? d_exit : sv_ln[li][0];
-+						lane[(0x80 * li + 0x1c) / 4] = z > sv_ln[li][1] ? z : sv_ln[li][1];
-+						lane[(0x80 * li + 0x20) / 4] = pr > sv_ln[li][2] ? pr : sv_ln[li][2];
-+						lane[(0x80 * li + 0x24) / 4] = tr > sv_ln[li][3] ? tr : sv_ln[li][3];
-+						lane[(0x80 * li + 0x28) / 4] = d_rqst > sv_ln[li][4] ? d_rqst : sv_ln[li][4];
-+					}
-+
-+					pll[0x090 / 4] = dec_new & 0xffu;
-+					pll[0x0b4 / 4] = frac_new & 0xffu;
-+					pll[0x0b8 / 4] = (frac_new >> 8) & 0xffu;
-+					pll[0x0bc / 4] = (frac_new >> 16) & 0xfu;
-+					pll[0x07c / 4] = plllock_cmp & 0xffu;
-+					pll[0x080 / 4] = (plllock_cmp >> 8) & 0xffu;
-+					pll[0x084 / 4] = (plllock_cmp >> 16) & 0x3u;
-+					pll[0x074 / 4] = vco_count & 0xffu;
-+					pll[0x078 / 4] = (vco_count >> 8) & 0xffu;
-+					pll[0x048 / 4] = kvco_count & 0xffu;
-+					pll[0x04c / 4] = (kvco_count >> 8) & 0x3u;
-+					if (ssc_en & 1u) {
-+						pll[0x0a8 / 4] = ssc_step_new & 0xffu;
-+						pll[0x0ac / 4] = (ssc_step_new >> 8) & 0xffu;
-+					}
-+					if ((pll[0x05c / 4] & 0xffu) == 0) {
-+						pll[0x05c / 4] = 0x10u;
-+					}
-+					__asm__ volatile("dsb sy" ::: "memory");
-+					cmn[0x048 / 4] = 1u;            /* PLL_START */
-+					__asm__ volatile("dsb sy" ::: "memory");
-+
-+					bool locked = false;
-+					for (int tries = 0; tries < 200; tries++) {
-+						if ((pll[0x0cc / 4] & 0x21u) == 0x21u) {
-+							locked = true;
-+							break;
-+						}
-+						IODelay(25);
-+					}
-+					if (locked) {
-+						*(volatile uint32_t *)(fDsi + 0x004) = sv_dsi_ctrl;
-+						__asm__ volatile("dsb sy" ::: "memory");
-+						IODelay(50);
-+						r[0x000 / 4] = 1u;
-+						__asm__ volatile("dsb sy" ::: "memory");
-+					}
-+					uint32_t new_us = locked ? measure_intf_us(3) : 0;
-+					uint32_t new_hz = (new_us >= 5000 && new_us <= 25000) ? ((1000000u + new_us / 2) / new_us) : 0;
-+					if (!locked || new_hz < want_hz - 8 || new_hz > want_hz + 8) {
-+						/* Rollback cleanly to saved ABL 60 Hz registers */
-+						r[0x000 / 4] = 0;
-+						*(volatile uint32_t *)(fDsi + 0x004) = sv_dsi_ctrl & ~3u;
-+						__asm__ volatile("dsb sy" ::: "memory");
-+						IODelay(200);
-+						cmn[0x048 / 4] = 0;
-+						cmn[0x020 / 4] = 0x20;
-+						__asm__ volatile("dsb sy" ::: "memory");
-+						IODelay(20);
-+						cmn[0x020 / 4] = 0;
-+						cmn[0x010 / 4] = sv_cmn_cfg0;
-+						cmn[0x014 / 4] = sv_cmn_cfg1;
-+						cmn[0x018 / 4] = sv_cmn_glbl;
-+						cmn[0x01c / 4] = sv_cmn_ctrl0;
-+						cmn[0x04c / 4] = sv_cmn_ldo;
-+						for (int li = 0; li < 5; li++) {
-+							for (int ti = 0; ti < 5; ti++) {
-+								lane[(0x80 * li + 0x18 + 4 * ti) / 4] = sv_ln[li][ti];
-+							}
-+						}
-+						for (unsigned pi = 0; pi < sizeof(pll_offs) / sizeof(pll_offs[0]); pi++) {
-+							pll[pll_offs[pi] / 4] = sv_pll[pi];
-+						}
-+						*(volatile uint32_t *)(fDsi + 0x0c0) = sv_dsi_clkout;
-+						__asm__ volatile("dsb sy" ::: "memory");
-+						cmn[0x048 / 4] = 1u;
-+						for (int tries = 0; tries < 200 && (pll[0x0cc / 4] & 0x21u) != 0x21u; tries++) {
-+							IODelay(25);
-+						}
-+						*(volatile uint32_t *)(fDsi + 0x004) = sv_dsi_ctrl;
-+						__asm__ volatile("dsb sy" ::: "memory");
-+						IODelay(50);
-+						r[0x000 / 4] = 1u;
-+						__asm__ volatile("dsb sy" ::: "memory");
-+						IOLog("SWEET FB OC: rollback to stock %u Hz (locked=%d new_us=%u st=%#x)\n",
-+						    boot_hz, locked, new_us, pll[0x0cc / 4]);
-+					} else {
-+						lv_disp_hw_hz = new_hz;
-+						lv_disp_hw_us = new_us;
-+						tulip_oc_disp_hz = (int)new_hz;
-+						IOLog("SWEET FB OC: 14nm DSI0 PLL %llu -> %llu MHz (N1 %u->%u N2 %u), panel %u -> %u Hz (%u us/frame)\n",
-+						    (unsigned long long)(vco_boot / 1000000ULL),
-+						    (unsigned long long)(vco_new / 1000000ULL),
-+						    n1_boot, n1_new, n2_boot, boot_hz, new_hz, new_us);
-+					}
-+				}
-+			}
-+		}
++		if (boot_hz >= 58 && boot_hz <= 62) boot_hz = 60;
++		lv_disp_boot_hz = boot_hz; lv_disp_hw_hz = boot_hz; tulip_oc_disp_hz = (int)boot_hz;
++		lv_disp_hw_us = boot_us ? boot_us : (1000000u / boot_hz);
  	}
  	if (fVig0 != NULL && fCtl0 != NULL) {
  		fBootSrc = fVig0[0x14 / 4];
@@ -1050,6 +1028,20 @@ index 740fad0..f43f447 100644
  	IOLog("SWEET FB: vsync %s the panel (%u lines a frame)\n", fVLock ? "follows" : "does not follow", fVTotal);
  	fVsync->setTimeoutUS(SWEET_FB_VSYNC_US);
  	uint32_t sync = 0;
+@@ -1600,6 +1600,13 @@ AppleCLCD::setPanelOn(bool on)
+ 		return;
+ 	}
+ 	if (on && fScanStopped && fIntf1 != NULL) {
++		uint32_t wh = lv_disp_want_hz();
++		if (!lv_disp_oc_done && fDsi && wh != 60 && lv_disp_boot_hz >= 50) {
++			lv_disp_oc_done = true;
++			if (lv_dsi_oc_apply(fDsi, fIntf1 + (0x800 / 4), lv_disp_boot_hz, wh)) {
++				fPanelUS = lv_disp_hw_us; if (fVsync) fVsync->setTimeoutUS(lv_disp_hw_us);
++			}
++		}
+ 		fIntf1[0x800 / 4] = 1;          /* lavender (mk_panelsleep.py): scanout again, a frame before sleep out */
+ 		__asm__ volatile ("dsb sy" ::: "memory");
+ 		fScanStopped = false;
 @@ -1782,7 +2104,7 @@ AppleCLCD::vsyncNext(void)
  		min_read = 1;
  		PE_parse_boot_argn("sweetfb_lock_min_us", &min_arg, sizeof(min_arg));

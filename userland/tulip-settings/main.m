@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import "sensors.h"
 #define RGB(r,g,b) [UIColor colorWithRed:(r)/255.0 green:(g)/255.0 blue:(b)/255.0 alpha:1]
 @interface GraphView : UIView { double ma[60], tmp[60]; int n; BOOL chg; }
@@ -41,6 +42,13 @@
 @property UISegmentedControl *cpuS,*gpuS,*uvS,*logS;
 @property UISwitch *capSw,*teleSw;
 @property UITextView *logV;
+@property UILabel *fpsL;
+@property UISwitch *benchSw;
+@property UIView *bTrk,*bDot;
+@property CADisplayLink *dl;
+@property CFTimeInterval fT0;
+@property int fCnt;
+@property double fMin,fMax,bX,bDir;
 @end
 @implementation VC
 - (UIStackView*)card:(NSString*)t in:(UIStackView*)p {
@@ -93,6 +101,14 @@
     self.cpuL=[self lbl:12 c:UIColor.whiteColor]; self.gpuL=[self lbl:12 c:RGB(185,185,195)];
     self.gBar=[self bar:RGB(255,159,10)]; self.sBar=[self bar:RGB(48,209,88)]; self.gpuBar=[self bar:RGB(100,210,255)];
     for (id v in @[self.cpuL,self.gBar,self.sBar,self.gpuL,self.gpuBar]) [c2 addArrangedSubview:v];
+    UIStackView *cB=[self card:@"EKRAN HZ & FPS BENCH" in:st];
+    self.fpsL=[self lbl:12 c:RGB(100,210,255)]; self.fpsL.text=@"HW: -- Hz | Bench kapali";
+    self.bTrk=[UIView new]; self.bTrk.backgroundColor=RGB(14,14,20); self.bTrk.layer.cornerRadius=6;
+    [self.bTrk.heightAnchor constraintEqualToConstant:16].active=YES;
+    self.bDot=[[UIView alloc]initWithFrame:CGRectMake(2,2,28,12)]; self.bDot.backgroundColor=RGB(48,209,88);
+    self.bDot.layer.cornerRadius=5; [self.bTrk addSubview:self.bDot]; self.bDir=1;
+    self.benchSw=[UISwitch new]; [self.benchSw addTarget:self action:@selector(onBench:) forControlEvents:4096];
+    for(id v in @[self.fpsL,self.bTrk,[self swRow:@"Canli FPS Bench (VSync)" sw:self.benchSw]])[cB addArrangedSubview:v];
     UIStackView *c4=[self card:@"CANLI KERNEL KONTROL (kern.tulip)" in:st];
     self.kBadge=[self lbl:11 c:RGB(255,214,10)];
     self.cpuS=[[UISegmentedControl alloc] initWithItems:@[@"Stok 1.8G",@"Dengeli",@"OC 2.46G"]];
@@ -139,6 +155,25 @@
     if (s==self.capSw) sysSetI("kern.tulip.off_cap",self.capSw.on?1:0);
     if (s==self.teleSw) sysSetI("kern.tulip.cam_tele",self.teleSw.on?1:0);
 }
+- (void)onBench:(UISwitch*)sw {
+    [self.dl invalidate]; self.dl=nil; self.fCnt=0; self.fT0=0; self.fMin=999; self.fMax=0;
+    if (!sw.on) { [self tick]; return; }
+    self.dl=[CADisplayLink displayLinkWithTarget:self selector:@selector(onF:)];
+    [self.dl addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+- (void)onF:(CADisplayLink*)d {
+    CGFloat mx=MAX(4,self.bTrk.bounds.size.width-30);
+    self.bX+=self.bDir*4; if(self.bX>=mx){self.bX=mx;self.bDir=-1;} else if(self.bX<=2){self.bX=2;self.bDir=1;}
+    self.bDot.frame=CGRectMake(self.bX,2,28,12);
+    if (!self.fT0) { self.fT0=d.timestamp; return; }
+    self.fCnt++; double dt=d.timestamp-self.fT0;
+    if (dt>=0.5) {
+        double fps=self.fCnt/dt; int hz=60; sysGetI("kern.tulip.disp_hz",&hz);
+        if(fps<self.fMin)self.fMin=fps; if(fps>self.fMax)self.fMax=fps;
+        self.fpsL.text=[NSString stringWithFormat:@"HW: %d Hz | %.1f FPS (%.1f ms) [%.0f-%.0f]",hz,fps,1000.0/fps,self.fMin,self.fMax];
+        self.fT0=d.timestamp; self.fCnt=0;
+    }
+}
 - (void)reloadLog { self.logV.text=self.logS.selectedSegmentIndex?latestCrash():(sysGetS("kern.tulip.klog")?:@"SWEETLOG icin 2024 kernel gerekli."); }
 - (void)copyLog { UIPasteboard.generalPasteboard.string=self.logV.text?:@""; }
 - (void)tick {
@@ -158,7 +193,7 @@
     self.gpuL.text=[NSString stringWithFormat:@"GPU %@ (%@) | RAM %d MB | sapd:%@",
         gb0?[NSString stringWithFormat:@"%d%%",gpb]:@"--%",gp0?[NSString stringWithFormat:@"%dM",gpm]:@"--",freeRamMB(),probeSapd()?@"OK":@"OFF"];
     self.gBar.progress=gl/100.0f; self.sBar.progress=sl/100.0f; self.gpuBar.progress=gb0?gpb/100.0f:0;
-    self.topL.text=readTopProcs(); int cu=0,cd=0,cb=0;
+    if(!self.benchSw.on){int dh=60;sysGetI("kern.tulip.disp_hz",&dh);self.fpsL.text=[NSString stringWithFormat:@"HW: %d Hz | Bench kapali",dh];} self.topL.text=readTopProcs(); int cu=0,cd=0,cb=0;
     if (sysGetI("kern.tulip.cellular_up",&cu)&&cu) {
         sysGetI("kern.tulip.cellular_dbm",&cd); sysGetI("kern.tulip.cellular_bars",&cb);
         self.sysL.text=[NSString stringWithFormat:@"4G:%@ (%db %ddBm) %@",
