@@ -20,7 +20,7 @@ static UITextView *setupTulipUI(UIViewController *vc, NSString *url, SEL pS, SEL
     UILabel *sb=[UILabel new]; sb.text=@"1. Ayni Wi-Fi  2. PC tarayicida ac  3. .ipa surukle-birak"; sb.textColor=TRGB(160,165,175); sb.font=[UIFont systemFontOfSize:11];
     for (id v in @[ul,sb,mkBtn(@"Adresi Kopyala",TRGB(36,38,48),vc,cpS)]) [cs addArrangedSubview:v];
     [st addArrangedSubview:c]; [st addArrangedSubview:mkBtn(@"Select .ipa File / URL",TRGB(10,132,255),vc,pS)];
-    UIStackView *r=[[UIStackView alloc] initWithArrangedSubviews:@[mkBtn(@"Uygulamalar",TRGB(34,36,46),vc,lS),mkBtn(@"4G / LTE Status",TRGB(34,36,46),vc,cS)]];
+    UIStackView *r=[[UIStackView alloc] initWithArrangedSubviews:@[mkBtn(@"Uygulamalar",TRGB(34,36,46),vc,lS),mkBtn(@"Messenger",TRGB(36,150,72),vc,@selector(openChat))]];
     r.distribution=1; r.spacing=8; [st addArrangedSubview:r];
     UITextView *tv=[UITextView new]; tv.editable=NO; tv.backgroundColor=TRGB(16,16,22); tv.layer.cornerRadius=12;
     tv.textColor=TRGB(210,220,230); tv.font=[UIFont monospacedSystemFontOfSize:11.5 weight:0];
