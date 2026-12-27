@@ -159,6 +159,7 @@
     [self.dl invalidate]; self.dl=nil; self.fCnt=0; self.fT0=0; self.fMin=999; self.fMax=0;
     if (!sw.on) { [self tick]; return; }
     self.dl=[CADisplayLink displayLinkWithTarget:self selector:@selector(onF:)];
+    if(@available(iOS 15,*)) self.dl.preferredFrameRateRange=CAFrameRateRangeMake(60,120,120);
     [self.dl addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 - (void)onF:(CADisplayLink*)d {
