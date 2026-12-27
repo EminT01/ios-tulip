@@ -48,7 +48,7 @@ diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
 +	int wp = (w == 2 && !full && tulip_par_chg && (apsd & 0x60u)) ? 1 : 0;
 +	if (wp != tulip_smb_on) tulip_smb_set(wp);
  	if (w == tulip_chg_last) return; tulip_chg_last = w;
-@@ -315,8 +315,10 @@
+@@ -315,11 +347,13 @@
  static int tulip_sysctl_chg_state SYSCTL_HANDLER_ARGS {
 -	uint8_t r[6]={0}; unsigned a[6]={0x1308,0x1061,0x1370,0x1360,0x1362,0x1366}; char b[128];
 +	uint8_t r[6]={0},sr=0,s0=0,s4=0; unsigned a[6]={0x1308,0x1061,0x1370,0x1360,0x1362,0x1366}; char b[160];
@@ -61,3 +61,6 @@ diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
  SYSCTL_PROC(_kern_tulip, OID_AUTO, fast_chg, CTLTYPE_INT|CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 0, tulip_sysctl_fast_chg, "I", "");
  SYSCTL_PROC(_kern_tulip, OID_AUTO, chg_state, CTLTYPE_STRING|CTLFLAG_RD|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 0, tulip_sysctl_chg_state, "A", "");
 +SYSCTL_INT(_kern_tulip, OID_AUTO, par_chg, CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, &tulip_par_chg, 0, "");
+ 
+ void
+ redwood_net_init(void)
