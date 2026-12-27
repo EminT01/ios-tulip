@@ -5,7 +5,7 @@ Subject: [PATCH] tulip: SIGSTOP idle CPU-hog daemons (lv_stop_agg)
 diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 --- a/bsd/dev/sweet_usb.c
 +++ b/bsd/dev/sweet_usb.c
-@@ -50,5 +50,53 @@
+@@ -50,5 +50,57 @@
  	}
  	return PROC_RETURNED;
  }
@@ -15,6 +15,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 +extern volatile uint32_t lv_gpu_scr_off;
 +static const char * const lv_scr_names[] = { "coreduetd", "biomed", "dasd", "duetexpertd" };
 +static int lv_scr_pids[4];
++static uint32_t lv_bg_duty = 4, lv_bg_tk;
 +static int
 +lv_stop_agg_one(proc_t p, __unused void *arg)
 +{
@@ -36,8 +37,9 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 +	}
 +	for (unsigned i = 0; i < 4; i++) {
 +		if (strncmp(comm, lv_scr_names[i], MAXCOMLEN) == 0) {
-+			if (lv_gpu_scr_off && pid != lv_scr_pids[i]) { psignal(p, SIGSTOP); lv_scr_pids[i] = pid; }
-+			else if (!lv_gpu_scr_off && lv_scr_pids[i]) { psignal(p, SIGCONT); lv_scr_pids[i] = 0; }
++			bool ps = lv_gpu_scr_off || (lv_bg_duty > 1 && (lv_bg_tk % lv_bg_duty) != 0);
++			if (ps && pid != lv_scr_pids[i]) { psignal(p, SIGSTOP); lv_scr_pids[i] = pid; }
++			else if (!ps && lv_scr_pids[i]) { psignal(p, SIGCONT); lv_scr_pids[i] = 0; }
 +			break;
 +		}
 +	}
@@ -51,9 +53,11 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 +	if (en < 0) {
 +		uint32_t v = 1;
 +		(void)PE_parse_boot_argn("lv_stop_agg", &v, sizeof(v));
++		(void)PE_parse_boot_argn("lv_bg_duty", &lv_bg_duty, sizeof(lv_bg_duty));
 +		en = v != 0 ? 1 : 0;
 +	}
 +	if (en) {
++		lv_bg_tk++;
 +		proc_iterate(PROC_ALLPROCLIST, lv_stop_agg_one, NULL, NULL, NULL);
 +	}
 +}
@@ -71,7 +75,7 @@ diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMet
  	char line[256];
  	int n;
 +	static unsigned agg_tick;
-+	if (++agg_tick >= 10) {
++	if (++agg_tick >= 1) {
 +		agg_tick = 0;
 +		lv_stop_agg_poll();
 +	}
