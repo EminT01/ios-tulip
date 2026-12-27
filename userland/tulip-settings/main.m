@@ -39,10 +39,10 @@
 @property UILabel *pwrL,*subL,*cpuL,*gpuL,*topL,*kBadge,*sysL;
 @property UIProgressView *gBar,*sBar,*gpuBar;
 @property GraphView *gr;
-@property UISegmentedControl *cpuS,*gpuS,*uvS,*logS;
+@property UISegmentedControl *cpuS,*gpuS,*uvS,*logS,*chgS;
 @property UISwitch *capSw,*teleSw;
 @property UITextView *logV;
-@property UILabel *fpsL,*pwrActL;
+@property UILabel *fpsL,*pwrActL,*chgL;
 @property UISwitch *benchSw;
 @property UIView *bTrk,*bDot;
 @property CADisplayLink *dl;
@@ -115,6 +115,11 @@
     UIStackView *r2=[[UIStackView alloc]initWithArrangedSubviews:@[[self pB:@"Reboot" t:2 c:RGB(10,132,255)],[self pB:@"Fastboot" t:3 c:RGB(191,90,242)],[self pB:@"TWRP" t:4 c:RGB(48,176,199)],[self pB:@"Kapat" t:5 c:RGB(255,69,58)]]];
     for(UIStackView *r in @[r1,r2]){r.spacing=6; r.distribution=1;}
     for(id v in @[self.pwrActL,r1,r2])[cP addArrangedSubview:v];
+    UIStackView *cCh=[self card:@"HIZLI SARJ (PM660)" in:st];
+    self.chgL=[self lbl:11 c:RGB(100,210,255)]; self.chgL.numberOfLines=0;
+    self.chgS=[[UISegmentedControl alloc] initWithItems:@[@"500mA",@"Oto 2.5A",@"Zorla 2.5A"]];
+    [self.chgS addTarget:self action:@selector(onCtrl:) forControlEvents:4096];
+    for(id v in @[self.chgL,self.chgS])[cCh addArrangedSubview:v];
     UIStackView *c4=[self card:@"CANLI KERNEL KONTROL (kern.tulip)" in:st];
     self.kBadge=[self lbl:11 c:RGB(255,214,10)];
     self.cpuS=[[UISegmentedControl alloc] initWithItems:@[@"Stok 1.8G",@"Dengeli",@"OC 2.46G"]];
@@ -152,6 +157,8 @@
     if (sysGetI("kern.tulip.off_uv_mv",&v)) self.uvS.selectedSegmentIndex=v<=585?2:v<=620?1:0;
     if (sysGetI("kern.tulip.off_cap",&v)) self.capSw.on=v!=0;
     if (sysGetI("kern.tulip.cam_tele",&v)) self.teleSw.on=v!=0;
+    if (sysGetI("kern.tulip.fast_chg",&v) && v>=0 && v<=2) self.chgS.selectedSegmentIndex=v;
+    { char cs[128]=""; size_t cl=127; self.chgL.text=(!sysctlbyname("kern.tulip.chg_state",cs,&cl,NULL,0))?@(cs):@"2031 gerekli"; }
 }
 extern void sync(void);
 - (UIButton*)pB:(NSString*)t t:(int)g c:(UIColor*)c{
@@ -175,6 +182,7 @@ extern void sync(void);
     if (s==self.gpuS) sysSetI("kern.tulip.gpu_hi",g[self.gpuS.selectedSegmentIndex]);
     if (s==self.uvS) sysSetI("kern.tulip.off_uv_mv",u[self.uvS.selectedSegmentIndex]);
     if (s==self.capSw) sysSetI("kern.tulip.off_cap",self.capSw.on?1:0);
+    if (s==self.chgS) { sysSetI("kern.tulip.fast_chg",(int)self.chgS.selectedSegmentIndex); char cs[128]=""; size_t cl=127; if(!sysctlbyname("kern.tulip.chg_state",cs,&cl,NULL,0)) self.chgL.text=@(cs); }
     if (s==self.teleSw) sysSetI("kern.tulip.cam_tele",self.teleSw.on?1:0);
 }
 - (void)onBench:(UISwitch*)sw {
