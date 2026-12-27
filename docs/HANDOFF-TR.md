@@ -91,3 +91,14 @@ Xiaomi Redmi Note 6 Pro (`tulip`, Qualcomm SDM636, Adreno 509, 3 GB RAM) üzerin
 - **GPU (`2026`):** `150/200 MHz` idle + `572 mV` uV doğrulandı; >430 MHz kararsız, tavan `430 MHz`.
 - **OC (`2028`):** Varsayılan kapalı (`lv_max_oc=0`). `145 Hz` touch, I2C, DDR/NoC, eMMC ve MM OC OK; `70/75 Hz` DSI PLL SW-reset (`sv_pll[]`) düzeltildi.
 - **Diğer:** `2022` AppStore inject kapalı (CPU, Hava Durumu OK); `2025` v3 oto LED + `38.095 kHz` IR; `2027` `lv_cell=0`.
+
+### Opsiyonel OC Tablosu (`2028`, varsayılan `lv_max_oc=0`)
+| Bileşen | Flag | Hedef | Durum |
+|---|---|---|---|
+| CPU | `lv_cpu_oc` | 2.457 / 2.016 GHz | OK |
+| Touch | `lv_touch_oc`/`_hz`/`_i2c_oc` | 145 Hz + 900 kHz I2C | OK |
+| Ekran | `lv_disp_oc`/`_hz`+`sweetfb_hz` | 70/75 Hz DSI PLL | Fix test bekliyor |
+| DDR/NoC | `lv_ddr_oc`/`lv_bus_oc` | DDR + NoC OC | OK |
+| eMMC | `lv_emmc_oc`/`lv_emmc_kb` | 512 KiB | OK |
+| Medya | `lv_mm`/`cam`/`jpeg`/`venus_oc` | 480 MHz VFE/CPP/JPEG/Venus | OK |
+| GPU | `lv_gpu_oc=0`, `lv_gpu_hi=430` | 430 tavan (150-200 idle) | >430 kararsız |

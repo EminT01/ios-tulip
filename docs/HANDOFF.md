@@ -91,3 +91,14 @@ Native **iOS 16.7.16 (`20H392`, iPhone X `D22AP`)** running directly on Xiaomi R
 - **GPU (`2026`):** `150/200 MHz` idle + `572 mV` uV verified; >430 MHz unstable on A509, capped at `430 MHz`.
 - **OC (`2028`):** Default OFF (`lv_max_oc=0`, opt-in `=1`). `145 Hz` touch, `900 kHz` I2C, DDR/NoC, `512 KiB` eMMC & `480 MHz` MM OC verified; fixed DSI 14nm PLL SW-reset (`sv_pll[]`/`cmn`) for `70/75 Hz`.
 - **Fixes:** `2022` AppStore inject dropped (CPU drain, Weather kept); `2025` v3 auto LED + `38.095 kHz` IR; `2027` `lv_cell=0` (early boot hang).
+
+### Opt-In OC Table (`2028`, default `lv_max_oc=0`)
+| Area | Flag | Target | Status |
+|---|---|---|---|
+| CPU | `lv_cpu_oc` | 2.457 / 2.016 GHz | OK |
+| Touch | `lv_touch_oc`/`_hz`/`_i2c_oc` | 145 Hz + 900 kHz I2C | OK |
+| Display | `lv_disp_oc`/`_hz`+`sweetfb_hz` | 70/75 Hz DSI PLL | Fix pending test |
+| DDR/NoC | `lv_ddr_oc`/`lv_bus_oc` | DDR + NoC OC | OK |
+| eMMC | `lv_emmc_oc`/`lv_emmc_kb` | 512 KiB | OK |
+| Media | `lv_mm`/`cam`/`jpeg`/`venus_oc` | 480 MHz VFE/CPP/JPEG/Venus | OK |
+| GPU | `lv_gpu_oc=0`, `lv_gpu_hi=430` | 430 cap (150-200 idle) | >430 unstable |
