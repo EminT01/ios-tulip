@@ -731,7 +731,7 @@ index 740fad0..f43f447 100644
  		fDsi = (volatile uint8_t *)ml_io_map(0x0c994000, 0x1000);
  	}
  	fDsiBuf = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
-@@ -753,6 +779,299 @@ AppleCLCD::start(IOService *provider)
+@@ -753,6 +779,301 @@ AppleCLCD::start(IOService *provider)
  		IOLog("SWEET INTF1: te_en %#x config %#x hsync %#x vsync_period %#x hctl %#x active_hctl %#x vstart %#x vend %#x fmt %#x cmd_trig %#x\n",
  		    r[0x000 / 4], r[0x004 / 4], r[0x008 / 4], r[0x00c / 4], r[0x03c / 4], r[0x040 / 4],
  		    r[0x01c / 4], r[0x024 / 4], r[0x090 / 4], r[0x084 / 4]);
@@ -927,6 +927,8 @@ index 740fad0..f43f447 100644
 +					cmn[0x010 / 4] = (sv_cmn_cfg0 & ~0xfu) | (n1_new & 0xfu);
 +					cmn[0x014 / 4] = sv_cmn_cfg1 ? sv_cmn_cfg1 : 1u;
 +					cmn[0x01c / 4] = sv_cmn_ctrl0 ? sv_cmn_ctrl0 : 0xffu;
++					cmn[0x018 / 4] = sv_cmn_glbl; cmn[0x04c / 4] = sv_cmn_ldo;
++					for (unsigned pi=0; pi<sizeof(pll_offs)/2; pi++) pll[pll_offs[pi]/4]=sv_pll[pi];
 +
 +					for (int li = 0; li < 5; li++) {
 +						bool ck = (li == 4);
@@ -935,7 +937,7 @@ index 740fad0..f43f447 100644
 +						uint32_t tr = ck ? c_trail : d_trail;
 +						lane[(0x80 * li + 0x18) / 4] = d_exit > sv_ln[li][0] ? d_exit : sv_ln[li][0];
 +						lane[(0x80 * li + 0x1c) / 4] = z > sv_ln[li][1] ? z : sv_ln[li][1];
-+						lane[(0x80 * li + 0x20) / 4] = pr;
++						lane[(0x80 * li + 0x20) / 4] = pr > sv_ln[li][2] ? pr : sv_ln[li][2];
 +						lane[(0x80 * li + 0x24) / 4] = tr > sv_ln[li][3] ? tr : sv_ln[li][3];
 +						lane[(0x80 * li + 0x28) / 4] = d_rqst > sv_ln[li][4] ? d_rqst : sv_ln[li][4];
 +					}
