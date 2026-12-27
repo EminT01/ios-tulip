@@ -106,3 +106,7 @@ Tüm OC'ler varsayılan kapalı (`lv_max_oc=0`, `=1` ile açılır). Canlı kont
 | **Kamera / JPEG / Venus** | `120–400 MHz` | **`480 MHz`** VFE/CPP/JPEG/Venus, CSI `404`, PHY `269` | `MMPLL7->MMPLL0->GPLL0` kademeli | `lv_mm`/`cam`/`jpeg`/`venus_oc=1` |
 | **CPU (`Kryo 260`)** | `1.80 / 1.61 GHz` | **`2.46 / 2.02 GHz`** (`2.21/1.84` touch) | TSENS `thermal_guard()` | `lv_cpu_oc=1` |
 | **GPU (`Adreno 509`)** | `430 MHz` | **Stok `430 MHz`** (`150–200M` idle) | `>430 MHz` `tulip`'te kararsız | `lv_gpu_oc=0 lv_gpu_hi=430` |
+
+## Ekran 70 Hz & GPU > 430 MHz OC — Kapatıldı (2026-12-27)
+- **Ekran 70 Hz OC (`lv_disp_oc=0`, 60 Hz):** DSI0 PLL 70 Hz çalışıyor ama iOS 16 `D22AP` `CADisplayLink` 60.0 FPS'e kilitli (`sweetfb_vhz=120 sweetfb_lock=0` ile doğrulandı). 30/60 FPS videoda çizgi/titreme yaptığı için kapatıldı; ileride userland ProMotion hook yazılırsa açılır.
+- **GPU > 430 MHz OC (`lv_gpu_oc=0`, 430 MHz):** Adreno 509'da `rwcx/rwmx 0x180` + `mem_acc` (`0x1fcf004`) ile 465 MHz'te bile ekran bozulup gidiyor (CPU/ses devam). 430 MHz + 300/150 MHz idle stabil; `2030` sadece `/api/oc` voltaj/fuse okuması bırakır.

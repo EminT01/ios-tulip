@@ -106,3 +106,7 @@ All OCs default OFF (`lv_max_oc=0`, opt-in `=1`). Live check: `sysctl kern.tulip
 | **Cam / JPEG / Venus** | `120–400 MHz` | **`480 MHz`** VFE/CPP/JPEG/Venus, CSI `404`, PHY `269` | `MMPLL7->MMPLL0->GPLL0` cascade | `lv_mm`/`cam`/`jpeg`/`venus_oc=1` |
 | **CPU (`Kryo 260`)** | `1.80 / 1.61 GHz` | **`2.46 / 2.02 GHz`** (`2.21/1.84` touch) | TSENS `thermal_guard()` | `lv_cpu_oc=1` |
 | **GPU (`Adreno 509`)** | `430 MHz` | **Stock `430 MHz`** (`150–200M` idle) | `>430 MHz` unstable on `tulip` | `lv_gpu_oc=0 lv_gpu_hi=430` |
+
+## Display 70 Hz & GPU > 430 MHz OC — Closed (2026-12-27)
+- **Display 70 Hz OC (`lv_disp_oc=0`, native 60 Hz):** DSI0 PLL runs at 70 Hz in HW, but iOS 16 `D22AP` `CADisplayLink` is hard-capped at 60.0 FPS (verified with `sweetfb_vhz=120 sweetfb_lock=0`). Caused scanline shimmer in 30/60 FPS video; closed unless a userland ProMotion hook is added.
+- **GPU > 430 MHz OC (`lv_gpu_oc=0`, stock 430 MHz):** Adreno 509 glitches/blacks out even at 465 MHz despite `rwcx/rwmx 0x180` + `mem_acc` (`0x1fcf004`) (CPU/audio stay alive). Stock 430 MHz + 300/150 MHz idle is stable; `2030` keeps read-only `/api/oc` voltage/fuse diag.
