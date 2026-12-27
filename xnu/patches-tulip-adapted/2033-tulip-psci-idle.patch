@@ -1,0 +1,75 @@
+From: tulip <tulip@localhost>
+Subject: [PATCH] tulip: PSCI 1.0 CPU_SUSPEND retention idle (0x22)
+
+---
+diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -122,6 +122,35 @@
+ TUNABLE(unsigned int, wfi, "wfi", 1);
+ /* lavender (mk_idleflush.py): 1 = flush the data cache before WFI as before; 0 (default) = WFI keeps the caches */
+ TUNABLE(unsigned int, lv_idle_flush, "lv_idle_flush", 0);
++extern volatile uint32_t lv_gpu_scr_off;
++TUNABLE(unsigned int, tulip_idle_pc, "lv_idle_pc", 1);
++TUNABLE(unsigned int, tulip_idle_st, "lv_idle_st", 0x22);
++uint64_t tulip_psci_ok_g, tulip_psci_ok_s, tulip_psci_err;
++int64_t tulip_psci_rc;
++uint32_t tulip_psci_ver, tulip_psci_feat;
++static uint32_t tulip_psci_probed;
++static __attribute__((noinline, unused)) int64_t tulip_smc4(uint64_t f, uint64_t a1, uint64_t a2, uint64_t a3) {
++	register uint64_t x0 __asm__("x0") = f, x1 __asm__("x1") = a1, x2 __asm__("x2") = a2, x3 __asm__("x3") = a3;
++	__asm__ volatile ("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3) : : "x4","x5","x6","x7","x8","x9","x10","x11","x12","x13","x14","x15","x16","x17","memory");
++	return (int64_t)x0;
++}
++static __attribute__((noinline, unused)) void tulip_psci_wfi(void) {
++	uint32_t m = tulip_idle_pc, st = tulip_idle_st;
++	if (!m || (m == 1 && !lv_gpu_scr_off) || (st & 0x40010000u)) { __builtin_arm_wfi(); return; }
++	if (!tulip_psci_probed && __sync_bool_compare_and_swap(&tulip_psci_probed, 0, 1)) {
++		tulip_psci_ver = (uint32_t)tulip_smc4(0x84000000ULL, 0, 0, 0);
++		tulip_psci_feat = (uint32_t)tulip_smc4(0x8400000AULL, 0xC4000001ULL, 0, 0);
++	}
++	int64_t rc = tulip_smc4(0xC4000001ULL, (uint64_t)st, 0, 0);
++	if (rc == 0) {
++		uint64_t mp; __asm__ volatile ("mrs %0, mpidr_el1" : "=r"(mp));
++		__atomic_add_fetch((mp & 0xff00ULL) ? &tulip_psci_ok_g : &tulip_psci_ok_s, 1, __ATOMIC_RELAXED);
++		return;
++	}
++	tulip_psci_rc = rc;
++	if (__atomic_add_fetch(&tulip_psci_err, 1, __ATOMIC_RELAXED) >= 16 && !tulip_psci_ok_g && !tulip_psci_ok_s) tulip_idle_pc = 0;
++	__builtin_arm_wfi();
++}
+ #if DEVELOPMENT || DEBUG
+ 
+ // wfi_flags
+@@ -589,8 +618,8 @@
+ 		__builtin_arm_dsb(DSB_SY);
+ #if HAS_RETENTION_STATE
+ 		arm64_retention_wfi();
+ #else
+-		__builtin_arm_wfi();
++		tulip_psci_wfi();
+ #endif
+ 
+ #if defined(APPLETYPHOON)
+diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
+--- a/bsd/dev/redwood_net.c
++++ b/bsd/dev/redwood_net.c
+@@ -322,6 +322,18 @@
+ SYSCTL_PROC(_kern_tulip, OID_AUTO, fast_chg, CTLTYPE_INT|CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 0, tulip_sysctl_fast_chg, "I", "");
+ SYSCTL_PROC(_kern_tulip, OID_AUTO, chg_state, CTLTYPE_STRING|CTLFLAG_RD|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 0, tulip_sysctl_chg_state, "A", "");
+ SYSCTL_INT(_kern_tulip, OID_AUTO, par_chg, CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, &tulip_par_chg, 0, "");
++extern unsigned int tulip_idle_pc, tulip_idle_st;
++extern uint64_t tulip_psci_ok_g, tulip_psci_ok_s, tulip_psci_err;
++extern int64_t tulip_psci_rc;
++extern uint32_t tulip_psci_ver, tulip_psci_feat;
++static int tulip_sysctl_idle_state SYSCTL_HANDLER_ARGS {
++	char b[160];
++	int n = snprintf(b, sizeof(b), "m=%u st=%#x v=%#x f=%#x g=%llu s=%llu e=%llu rc=%lld", tulip_idle_pc, tulip_idle_st, tulip_psci_ver, tulip_psci_feat, (unsigned long long)tulip_psci_ok_g, (unsigned long long)tulip_psci_ok_s, (unsigned long long)tulip_psci_err, (long long)tulip_psci_rc);
++	return SYSCTL_OUT(req, b, n > 0 ? (size_t)n + 1 : 1);
++}
++SYSCTL_UINT(_kern_tulip, OID_AUTO, idle_pc, CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, &tulip_idle_pc, 0, "");
++SYSCTL_UINT(_kern_tulip, OID_AUTO, idle_st, CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, &tulip_idle_st, 0, "");
++SYSCTL_PROC(_kern_tulip, OID_AUTO, idle_state, CTLTYPE_STRING|CTLFLAG_RD|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 0, tulip_sysctl_idle_state, "A", "");
+ 
+ void
+ redwood_net_init(void)
