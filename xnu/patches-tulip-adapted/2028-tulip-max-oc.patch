@@ -684,7 +684,7 @@ index 740fad0..f43f447 100644
 +static uint32_t
 +lv_disp_want_hz(void)
 +{
-+	uint32_t max_oc = 1, disp_oc = 1, hz = 75;
++	uint32_t max_oc = 1, disp_oc = 0, hz = 75;
 +	(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
 +	(void)PE_parse_boot_argn("lv_disp_oc", &disp_oc, sizeof(disp_oc));
 +	if (max_oc == 0 || disp_oc == 0) {
@@ -1091,7 +1091,7 @@ index 57ca6bc..fd50540 100644
 -	if (lv_gpu_hi_mhz <= 300 || lv_gpu_hi_mhz > 647) {
 -		lv_gpu_hi_mhz = 588;            /* mk_gpu588.py: 647 hangs / computes noise on 848 mV now and then */
 +	if (lv_gpu_hi_mhz <= 300 || lv_gpu_hi_mhz > 750) {
-+		lv_gpu_hi_mhz = (max_oc != 0 && gpu_oc != 0) ? 750 : 430;
++		lv_gpu_hi_mhz = (max_oc != 0 && gpu_oc != 0) ? 647 : 430;
  	}
  	PE_parse_boot_argn("lv_gfx_lvl", &lvl, sizeof(lvl));
  	lv_gpu_boot_lvl = lvl;                  /* (mk_gpurail.py) */
@@ -1110,7 +1110,7 @@ index 57ca6bc..fd50540 100644
 +				(void)topaz_rpm_write(st, 0x786d7772u, 0, 0x6c766c76u /* vlvl */, 0x180);
 +			}
 +			IODelay(2000);
-+			volatile uint32_t *macc = (volatile uint32_t *)ml_io_map(0x01fcf000, 0x1000);
++			uint32_t ma = 0; (void)PE_parse_boot_argn("lv_gpu_memacc", &ma, sizeof(ma)); volatile uint32_t *macc = ma ? (volatile uint32_t *)ml_io_map(0x01fcf000, 0x1000) : NULL;
 +			if (macc != NULL && (macc[1] & 1u) != 0) {
 +				macc[1] &= ~1u;
 +				IODelay(10);
@@ -1329,7 +1329,7 @@ index 2e2a9fc..95076c2 100644
  }
  
 -static char tulip_def[] = "debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_silver_l=91 lv_silver_dvfs=1 lv_silver_max_l=105 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=0 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=430 lv_gpu_dvfs_up=35 lv_rpm_scale=1 lv_ddr_khz=1804800 lv_cpu_max_l=128 lv_therm_ios=0 lv_haptics=1 bt=1 lv_recorder=1 lv_emmc_kb=32 lv_vfe_still=0 lv_shot=0 lv_metal_plugin=LVMetal lv_metal_procs=AegirPoster,SpringBoard,mediaserverd,nebulad,Camera,assetsd,Maps,Weather lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500 lv_sleep=1 lv_sns_lphz=1 lv_pool_keep_mb=48 lv_panel_sleep=3 lv_pds=1 lv_usb_irq_ms=200 lv_bt_idle_ms=50 lv_cpu_touch_ms=600 lv_cell=1";
-+static char tulip_def[] = "debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 sweetfb_hz=75 cpus=8 lv_silver_lmax=105 lv_silver_l=91 lv_silver_dvfs=1 lv_silver_max_l=105 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=0 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=750 lv_gpu_dvfs_up=35 lv_rpm_scale=1 lv_cpu_max_l=128 lv_therm_ios=0 lv_haptics=1 bt=1 lv_recorder=1 lv_emmc_kb=512 lv_vfe_still=0 lv_shot=0 lv_metal_plugin=LVMetal lv_metal_procs=AegirPoster,SpringBoard,mediaserverd,nebulad,Camera,assetsd,Maps,Weather lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500 lv_sleep=1 lv_sns_lphz=1 lv_pool_keep_mb=48 lv_panel_sleep=3 lv_pds=1 lv_usb_irq_ms=200 lv_bt_idle_ms=50 lv_cpu_touch_ms=600 lv_cell=1 lv_max_oc=1 lv_cpu_oc=1 lv_gpu_oc=1 lv_disp_oc=1 lv_disp_hz=75 lv_touch_oc=1 lv_touch_hz=145 lv_touch_i2c_oc=1 lv_ddr_oc=1 lv_bus_oc=1 lv_emmc_oc=1 lv_mm_oc=1 lv_cam_oc=1 lv_jpeg_oc=1 lv_venus_oc=1";
++static char tulip_def[] = "debug=0xc serial=3 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 wdt=-1 sweetfb_hz=60 cpus=8 lv_silver_lmax=105 lv_silver_l=91 lv_silver_dvfs=1 lv_silver_max_l=105 lv_mix_e=1 lv_mix_auto=1 lv_mix_slots=65536 sweetkeys=1 sweetbl=1 modem=1 wifi=1 adsp=1 audio=1 audio_ios=1 lv_stall=0 gpu=1 lv_gpu_dvfs=1 lv_gpu_hi=647 lv_gpu_dvfs_up=35 lv_rpm_scale=1 lv_cpu_max_l=128 lv_therm_ios=0 lv_haptics=1 bt=1 lv_recorder=1 lv_emmc_kb=512 lv_vfe_still=0 lv_shot=0 lv_metal_plugin=LVMetal lv_metal_procs=AegirPoster,SpringBoard,mediaserverd,nebulad,Camera,assetsd,Maps,Weather lv_hap_cfg=1 lv_hap_hold_ms=5 lv_hap_level=500 lv_sleep=1 lv_sns_lphz=1 lv_pool_keep_mb=48 lv_panel_sleep=3 lv_pds=1 lv_usb_irq_ms=200 lv_bt_idle_ms=50 lv_cpu_touch_ms=600 lv_cell=0 lv_max_oc=1 lv_cpu_oc=1 lv_gpu_oc=1 lv_disp_oc=0 lv_disp_hz=75 lv_touch_oc=1 lv_touch_hz=145 lv_touch_i2c_oc=1 lv_ddr_oc=1 lv_bus_oc=1 lv_emmc_oc=1 lv_mm_oc=1 lv_cam_oc=1 lv_jpeg_oc=1 lv_venus_oc=1";
  static boolean_t tulip_def_on(char *a){int o=1;return !(PE_parse_boot_argn_internal(a,"tulip_defaults",&o,sizeof(o),FALSE)&&o==0);}
  
  boolean_t

@@ -42,7 +42,7 @@ diff --git a/iokit/Kernel/arm/TopazRpm.cpp b/iokit/Kernel/arm/TopazRpm.cpp
 +			}
 +			IODelay(3000); mx_hi = true;
 +		}
-+		if (!lv_ma) lv_ma = (volatile uint32_t *)ml_io_map(0x01fcf000, 0x1000);
++		if (!lv_ma && hi > 647) lv_ma = (volatile uint32_t *)ml_io_map(0x01fcf000, 0x1000);
 +		if (lv_ma && (lv_ma[1] & 1u)) { lv_ma[1] &= ~1u; IODelay(10); }
 +	}
 +	if (hi > 610 && hi <= 750 && hi != pll_cur && lv_gpucc) {
