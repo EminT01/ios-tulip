@@ -9,11 +9,12 @@ Subject: [PATCH] tulip 2029: kern.tulip.power_action
 diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 --- a/bsd/dev/sweet_usb.c
 +++ b/bsd/dev/sweet_usb.c
-@@ -970,6 +970,41 @@ ud_system_reset(void)
- 	register uint64_t x0 __asm__("x0") = 0x84000009ULL;
- 	__asm__ volatile ("smc #0" : "+r"(x0) : : "x1", "x2", "x3", "memory");
+@@ -970,6 +970,42 @@ lv_halt_restart(unsigned int type)
+ 	ud_reboot_bootloader();
+ 	return -1;
  }
 +
++static void ud_system_reset(void);
 +static int tulip_kill_cb(proc_t p, void *arg) {
 +	char nm[32]; proc_name(proc_pid(p), nm, sizeof(nm));
 +	if (strcmp(nm, (const char *)arg) == 0) psignal(p, SIGKILL);
@@ -49,7 +50,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 +	return EINVAL;
 +}
  
- /* One command per bulk OUT packet. */
+ /* PSCI SYSTEM_RESET: a cold reset, the phone then boots its installed system. */
  static void
 diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
 --- a/bsd/dev/redwood_net.c
