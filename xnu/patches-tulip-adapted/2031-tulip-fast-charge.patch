@@ -18,8 +18,8 @@ diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
 +	if (w == tulip_chg_last) return; tulip_chg_last = w;
 +	if (w == 2) {
 +		b = 3; lv_pmic_byte(1, 0x1360, &b); tulip_pm_rmw(0x1362, 0x6cu, 0x6cu);
-+		b = 0x50; lv_pmic_byte(1, 0x1370, &b);
-+		b = full ? 0x28 : 0x64; lv_pmic_byte(1, 0x1061, &b);
++		b = 0x64; lv_pmic_byte(1, 0x1370, &b);
++		b = full ? 0x28 : 0x8c; lv_pmic_byte(1, 0x1061, &b);
 +		tulip_pm_rmw(0x1365, 0x10u, 0x10u); tulip_pm_rmw(0x1366, 0x01u, 0x01u);
 +	} else if (w == 1) {
 +		b = 0x24; lv_pmic_byte(1, 0x1370, &b); b = 0x28; lv_pmic_byte(1, 0x1061, &b);
