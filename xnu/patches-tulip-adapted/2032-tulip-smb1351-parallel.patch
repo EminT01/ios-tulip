@@ -53,7 +53,7 @@ diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
 +	uint8_t r[6]={0},sr=0,s0=0,s4=0; unsigned a[6]={0x1308,0x1061,0x1370,0x1360,0x1362,0x1366}; char b[160];
  	for (int i=0;i<6;i++) lv_pmic_byte(0,a[i],&r[i]);
 -	int n = snprintf(b,sizeof(b),"mode=%d apsd=%#x fcc=%umA icl=%umA allow=%#x opt1=%#x iclopt=%#x",tulip_fast_chg,r[0],r[1]*25u,r[2]*25u,r[3],r[4],r[5]);
-+	int sok = smb_rd(0x3f,&sr); if(sok){smb_rd(0x36,&s0);smb_rd(0x3a,&s4);} else { s0=(smb_da?(smb_da[1]&1):9)*10+(smb_cl?(smb_cl[1]&1):9); for(uint8_t a7=8;a7<0x78&&!s4;a7++){smb_st();if(smb_tx((uint8_t)(a7<<1)))s4=a7;smb_sp();} }
++	int sok = smb_rd(0x3f,&sr); if(sok){smb_rd(0x36,&s0);smb_rd(0x3a,&s4);} else { for(uint8_t a7=8;a7<0x78;a7++){smb_st();if(smb_tx((uint8_t)(a7<<1))){sr++;if(!s4)s4=a7;else if(!s0)s0=a7;}smb_sp();} }
 +	int n = snprintf(b,sizeof(b),"mode=%d apsd=%#x fcc=%umA icl=%umA smb=%s(%#x/%#x/%#x) par=%d",tulip_fast_chg,r[0],r[1]*25u,r[2]*25u,sok?"ok":"nack",sr,s0,s4,tulip_smb_on);
  	return SYSCTL_OUT(req, b, n > 0 ? (size_t)n + 1 : 1);
  }
