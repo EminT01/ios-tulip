@@ -43,6 +43,7 @@
 @property UISwitch *capSw,*teleSw;
 @property UITextView *logV;
 @property UILabel *fpsL,*pwrActL,*chgL,*idleL;
+@property NSArray *cLbls,*cBars;
 @property UISwitch *benchSw;
 @property UIView *bTrk,*bDot;
 @property CADisplayLink *dl;
@@ -101,6 +102,9 @@
     self.cpuL=[self lbl:12 c:UIColor.whiteColor]; self.gpuL=[self lbl:12 c:RGB(185,185,195)];
     self.gBar=[self bar:RGB(255,159,10)]; self.sBar=[self bar:RGB(48,209,88)]; self.gpuBar=[self bar:RGB(100,210,255)];
     for (id v in @[self.cpuL,self.gBar,self.sBar,self.gpuL,self.gpuBar]) [c2 addArrangedSubview:v];
+    NSMutableArray *cl=[NSMutableArray new],*cb=[NSMutableArray new]; UIStackView *gC=[UIStackView new],*sC=[UIStackView new]; gC.axis=sC.axis=1; gC.spacing=sC.spacing=3;
+    for(int i=0;i<8;i++){id l=[self lbl:10 c:RGB(185,185,195)],b=[self bar:i<4?RGB(255,159,10):RGB(48,209,88)]; [cl addObject:l]; [cb addObject:b]; [(i<4?gC:sC) addArrangedSubview:l]; [(i<4?gC:sC) addArrangedSubview:b];}
+    UIStackView *gr=[[UIStackView alloc] initWithArrangedSubviews:@[gC,sC]]; gr.spacing=10; gr.distribution=1; self.cLbls=cl; self.cBars=cb; [c2 addArrangedSubview:gr];
     UIStackView *cB=[self card:@"EKRAN HZ & FPS BENCH" in:st];
     self.fpsL=[self lbl:12 c:RGB(100,210,255)]; self.fpsL.text=@"HW: -- Hz | Bench kapali";
     self.bTrk=[UIView new]; self.bTrk.backgroundColor=RGB(14,14,20); self.bTrk.layer.cornerRadius=6;
@@ -117,7 +121,7 @@
     for(id v in @[self.pwrActL,r1,r2])[cP addArrangedSubview:v];
     UIStackView *cCh=[self card:@"HIZLI SARJ (PM660)" in:st];
     self.chgL=[self lbl:11 c:RGB(100,210,255)]; self.chgL.numberOfLines=0;
-    self.chgS=[[UISegmentedControl alloc] initWithItems:@[@"500mA",@"Oto 2.5A",@"Zorla 2.5A"]];
+    self.chgS=[[UISegmentedControl alloc] initWithItems:@[@"500mA",@"Oto 3.5A",@"Zorla 3.5A"]];
     [self.chgS addTarget:self action:@selector(onCtrl:) forControlEvents:4096];
     for(id v in @[self.chgL,self.chgS])[cCh addArrangedSubview:v];
     UIStackView *cId=[self card:@"PSCI IDLE (2033)" in:st];
@@ -233,6 +237,10 @@ extern void sync(void);
     self.gpuL.text=[NSString stringWithFormat:@"GPU %@ (%@) | RAM %d MB | sapd:%@",
         gb0?[NSString stringWithFormat:@"%d%%",gpb]:@"--%",gp0?[NSString stringWithFormat:@"%dM",gpm]:@"--",freeRamMB(),probeSapd()?@"OK":@"OFF"];
     self.gBar.progress=gl/100.0f; self.sBar.progress=sl/100.0f; self.gpuBar.progress=gb0?gpb/100.0f:0;
+    { char cs[160]=""; size_t cl=159; if(!sysctlbyname("kern.tulip.chg_state",cs,&cl,NULL,0)) self.chgL.text=@(cs); }
+    for(int i=0;i<8;i++){int pc=gCorePct[i],on=gCoreOn[i],mz=i<4?gm:sm; UILabel *l=self.cLbls[i]; UIProgressView *b=self.cBars[i];
+        l.text=[NSString stringWithFormat:@"%c%d %4dM %2d%% %s",i<4?'G':'S',i%4,on?mz:0,pc,!on?"OFF":(pc?"ON":"IDL")];
+        l.textColor=!on?RGB(100,100,110):(pc>=80?RGB(255,69,58):(pc?UIColor.whiteColor:RGB(145,155,170))); b.progress=on?pc/100.0f:0;}
     if(!self.benchSw.on){int dh=60;sysGetI("kern.tulip.disp_hz",&dh);self.fpsL.text=[NSString stringWithFormat:@"HW: %d Hz | Bench kapali",dh];} self.topL.text=readTopProcs(); int cu=0,cd=0,cb=0;
     if (sysGetI("kern.tulip.cellular_up",&cu)&&cu) {
         sysGetI("kern.tulip.cellular_dbm",&cd); sysGetI("kern.tulip.cellular_bars",&cb);

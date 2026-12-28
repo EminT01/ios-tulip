@@ -1,6 +1,7 @@
 #import <mach/mach.h>
 #import <mach/mach_time.h>
 typedef struct { uint64_t vs,rs,tu,ts,thu,ths; int32_t x[12]; } MyPti;
+static int gCorePct[8], gCoreOn[8];
 static void readCpuLoad(int *tot, int *gold, int *silv) {
     static uint32_t p[8][4]; static BOOL in;
     natural_t nc=0; processor_info_array_t inf=NULL; mach_msg_type_number_t cnt=0;
@@ -9,7 +10,7 @@ static void readCpuLoad(int *tot, int *gold, int *silv) {
     for (natural_t i=0;i<nc;i++) {
         uint32_t *c=(uint32_t*)inf+i*CPU_STATE_MAX;
         if (in){uint64_t b=(c[0]-p[i][0])+(c[1]-p[i][1])+(c[3]-p[i][3]),t=b+(c[2]-p[i][2]);
-            tb+=b;tt+=t; if(i<4){gb+=b;gt+=t;}else{sb+=b;st+=t;}}
+            gCoreOn[i]=(t>0); gCorePct[i]=t?(int)(b*100/t):0; tb+=b;tt+=t; if(i<4){gb+=b;gt+=t;}else{sb+=b;st+=t;}}
         memcpy(p[i],c,16);
     }
     vm_deallocate(mach_task_self(),(vm_address_t)inf,cnt*sizeof(integer_t)); in=YES;
