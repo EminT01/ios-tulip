@@ -1,0 +1,32 @@
+From: tulip <tulip@localhost>
+Subject: [PATCH] tulip: GPU PLL0 CONFIG_CTL + MDP5 VIG0 QoS
+
+---
+diff --git a/iokit/Kernel/arm/TopazRpm.cpp b/iokit/Kernel/arm/TopazRpm.cpp
+--- a/iokit/Kernel/arm/TopazRpm.cpp
++++ b/iokit/Kernel/arm/TopazRpm.cpp
+@@ -470,5 +470,9 @@
+ 	user |= (1u << 24) | 1u;                        /* alpha on, main output */
+ 	lv_w(lv_gpucc, base + 0x10, user);
++	{ uint32_t ctl=0,c0=lv_r(lv_gpucc,base+0x18),t0=lv_r(lv_gpucc,base+0x1c);
++	 PE_parse_boot_argn("lv_gpu_pll_ctl",&ctl,sizeof(ctl));
++	 if(ctl)lv_w(lv_gpucc,base+0x18,0x4001055bu);
++	 LOG("LVGPU PLL%u ctl: cfg %#x->%#x test %#x",which,c0,lv_r(lv_gpucc,base+0x18),t0); }
+ 	lv_w(lv_gpucc, base, mode | 2u);                /* BYPASSNL */
+ 	IODelay(10);                                    /* (5 us at least before the reset goes) */
+ 	lv_w(lv_gpucc, base, mode | 6u);                /* RESET_N */
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -520,5 +520,11 @@
+ 	/* lavender: SDM660 INTF_1 (DSI0) at 0xc96b800, counters as on topaz's DPU (xnu/src/mk_vlock.py) */
+ 	fIntf1 = fVig0 != NULL ? (volatile uint32_t *)ml_io_map(0x0c96b000, 0x1000) : NULL;
++	if (fVig0 != NULL) {
++		uint32_t mq=0,d0=fVig0[0x60/4],s0=fVig0[0x64/4],c0=fVig0[0x68/4],q0=fVig0[0x6c/4];
++		PE_parse_boot_argn("lv_mdp_qos",&mq,sizeof(mq));
++		if(mq){fVig0[0x60/4]=0xffffffffu;fVig0[0x64/4]=0;fVig0[0x68/4]=0xffffffffu;fVig0[0x6c/4]=q0|1u;}
++		IOLog("TULIP MDP QoS: d %#x->%#x s %#x->%#x c %#x->%#x q %#x->%#x\n",d0,fVig0[0x60/4],s0,fVig0[0x64/4],c0,fVig0[0x68/4],q0,fVig0[0x6c/4]);
++	}
+ 	if (fIntf1 != NULL) {
+ 		volatile uint32_t *r = fIntf1 + 0x800 / 4;
+ 		r[0x0a8 / 4] = 0x3;     /* FRAME_LINE_COUNT_EN */
