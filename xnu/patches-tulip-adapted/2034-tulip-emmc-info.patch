@@ -24,17 +24,17 @@ diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
  int tulip_oc_cpp_mhz = 300;
  int tulip_oc_jpeg_mhz = 200;
 @@ -625,4 +633,4 @@
- 	int n = snprintf(buf, sizeof(buf),
+ 	n = snprintf(buf, sizeof(buf),
  	    "cpu=%d/%dMHz gpu=%u/%uMHz disp=%dHz touch=%dHz(%dkHz) ddr=%dMHz "
 -	    "bus=snoc:%d/cnoc:%d/per:%d/mm:%d/agg:%dMHz emmc=%dKB "
 +	    "bus=snoc:%d/cnoc:%d/per:%d/mm:%d/agg:%dMHz emmc=%dKB(bw:%d/t:%d/c:%d/hc2:%x) "
- 	    "mm=vfe:%d/cpp:%d/jpg:%d/venus:%dMHz",
+ 	    "mm=vfe:%d/cpp:%d/jpg:%d/venus:%dMHz cx=%umV mx=%umV ma=%#x ldo=%#x bin=%#x pllL=%u",
 @@ -633,4 +641,4 @@
  	    tulip_oc_snoc_mhz, tulip_oc_cnoc_mhz, tulip_oc_periph_mhz,
  	    tulip_oc_mmnoc_mhz, tulip_oc_aggnoc_mhz,
 -	    tulip_oc_emmc_kb,
 +	    tulip_oc_emmc_kb, tulip_emmc_bw, tulip_emmc_timing, tulip_emmc_cache, tulip_emmc_hc2,
- 	    tulip_oc_vfe_mhz, tulip_oc_cpp_mhz, tulip_oc_jpeg_mhz, tulip_oc_venus_mhz);
+ 	    tulip_oc_vfe_mhz, tulip_oc_cpp_mhz, tulip_oc_jpeg_mhz, tulip_oc_venus_mhz,
 diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
 --- a/bsd/dev/sweet_ufs.c
 +++ b/bsd/dev/sweet_ufs.c
