@@ -105,3 +105,7 @@ assert "libchromatix_tulip_s5k2l7_ofilm_global_i_default_preview_3a.so" in Path(
 assert "lv_vfe_tint" in cam, "1542 vfetint missing!"
 assert "tulip_fs_blocks" in Path("bsd/dev/sweet_ufs.c").read_text(), "2007 HFS missing!"
 print("[+] PATCH CHECK OK: 1512-1543 + 2004-2007")
+
+# 4. GPU OC teshis dokumu (salt-okunur; lv_gpu_diag=1/2 ile acilir): tools/tulip_gpu_dump_inject.py
+import runpy
+runpy.run_path(str(Path(__file__).with_name("tulip_gpu_dump_inject.py")))
