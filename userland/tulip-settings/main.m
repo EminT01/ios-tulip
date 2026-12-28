@@ -102,9 +102,9 @@
     self.cpuL=[self lbl:12 c:UIColor.whiteColor]; self.gpuL=[self lbl:12 c:RGB(185,185,195)];
     self.gBar=[self bar:RGB(255,159,10)]; self.sBar=[self bar:RGB(48,209,88)]; self.gpuBar=[self bar:RGB(100,210,255)];
     for (id v in @[self.cpuL,self.gBar,self.sBar,self.gpuL,self.gpuBar]) [c2 addArrangedSubview:v];
-    NSMutableArray *cl=[NSMutableArray new],*cb=[NSMutableArray new]; UIStackView *gC=[UIStackView new],*sC=[UIStackView new]; gC.axis=sC.axis=1; gC.spacing=sC.spacing=3;
-    for(int i=0;i<8;i++){id l=[self lbl:10 c:RGB(185,185,195)],b=[self bar:i<4?RGB(255,159,10):RGB(48,209,88)]; [cl addObject:l]; [cb addObject:b]; [(i<4?gC:sC) addArrangedSubview:l]; [(i<4?gC:sC) addArrangedSubview:b];}
-    UIStackView *gr=[[UIStackView alloc] initWithArrangedSubviews:@[gC,sC]]; gr.spacing=10; gr.distribution=1; self.cLbls=cl; self.cBars=cb; [c2 addArrangedSubview:gr];
+    NSMutableArray *cLa=[NSMutableArray new],*cBa=[NSMutableArray new]; UIStackView *gC=[UIStackView new],*sC=[UIStackView new]; gC.axis=sC.axis=1; gC.spacing=sC.spacing=3;
+    for(int i=0;i<8;i++){id l=[self lbl:10 c:RGB(185,185,195)],b=[self bar:i<4?RGB(255,159,10):RGB(48,209,88)]; [cLa addObject:l]; [cBa addObject:b]; [(i<4?gC:sC) addArrangedSubview:l]; [(i<4?gC:sC) addArrangedSubview:b];}
+    UIStackView *cGr=[[UIStackView alloc] initWithArrangedSubviews:@[gC,sC]]; cGr.spacing=10; cGr.distribution=1; self.cLbls=cLa; self.cBars=cBa; [c2 addArrangedSubview:cGr];
     UIStackView *cB=[self card:@"EKRAN HZ & FPS BENCH" in:st];
     self.fpsL=[self lbl:12 c:RGB(100,210,255)]; self.fpsL.text=@"HW: -- Hz | Bench kapali";
     self.bTrk=[UIView new]; self.bTrk.backgroundColor=RGB(14,14,20); self.bTrk.layer.cornerRadius=6;
