@@ -1,0 +1,19 @@
+diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
+--- a/bsd/dev/sweet_ufs.c
++++ b/bsd/dev/sweet_ufs.c
+@@ -744,4 +744,15 @@
+ 	tulip_emmc_bw = ext[183];
+ 	tulip_emmc_timing = ext[185];
++	{
++		uint32_t csz = (uint32_t)ext[249] | (uint32_t)ext[250] << 8 |
++		    (uint32_t)ext[251] << 16 | (uint32_t)ext[252] << 24;
++		uint32_t en = 0;
++		PE_parse_boot_argn("lv_emmc_cache", &en, sizeof(en));
++		if (en != 0 && !su.cache_on && csz > 0 &&
++		    mmc_cmd(6, (3u << 24) | (33u << 16) | (1u << 8), R1B, 0, 0, 0, NULL) == 0) {
++			su.cache_on = true;
++			printf("SWEET EMMC: write cache ENABLED (%u KiB)\n", csz);
++		}
++	}
+ 	tulip_emmc_cache = su.cache_on ? 1 : 0;
+ 	if (part & 7) {
