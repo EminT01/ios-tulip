@@ -1126,7 +1126,7 @@ index 57ca6bc..fd50540 100644
  		}
  		LOG("LVGPU gfx3d %u MHz: rcg cmd %#x cfg %#x", (uint32_t)lv_gpu_now_mhz, lv_r(lv_gpucc, 0x1070), lv_r(lv_gpucc, 0x1074));
  	}
-@@ -1342,48 +1364,116 @@ lavender_fw(const char *name, uint32_t *size)
+@@ -1342,50 +1364,116 @@ lavender_fw(const char *name, uint32_t *size)
  	return lv_fw_find(ar, name, size);
  }
  
@@ -1147,7 +1147,7 @@ index 57ca6bc..fd50540 100644
 +	bool has_khz = PE_parse_boot_argn("lv_ddr_khz", &khz, sizeof(khz)) != FALSE;
  	PE_parse_boot_argn("lv_ddr_bench", &bench, sizeof(bench));
  	PE_parse_boot_argn("lv_rpm_scale", &scale, sizeof(scale));
--	if (bench != 0 || khz != 0 || scale != 0) {
+-	if (bench != 0) {
 +	(void)PE_parse_boot_argn("lv_max_oc", &max_oc, sizeof(max_oc));
 +	(void)PE_parse_boot_argn("lv_ddr_oc", &ddr_oc, sizeof(ddr_oc));
 +	(void)PE_parse_boot_argn("lv_bus_oc", &bus_oc, sizeof(bus_oc));
@@ -1223,7 +1223,7 @@ index 57ca6bc..fd50540 100644
  		bool sok = bok && topaz_rpm_write(1, 0x306b6c63u /* clk0 */, 2, 0x62616e45u /* Enab */, 1) &&
  		    topaz_rpm_write(0, 0x306b6c63u /* clk0 */, 2, 0x62616e45u /* Enab */, 1);
 -		LOG("LVDDR bus votes %s, RPM clock scaling %s", bok ? "ok" : "FAILED", sok ? "ON" : "not on");
--		if (khz == 0) {
+-		if (bench != 0 && khz == 0) {
 +		LOG("LVBUS (%s): snoc %d cnoc %d periph %d mmnoc %d aggnoc %d MHz, scaling %s",
 +		    bus_oc ? "MAX-OC" : "stock", tulip_oc_snoc_mhz, tulip_oc_cnoc_mhz,
 +		    tulip_oc_periph_mhz, tulip_oc_mmnoc_mhz, tulip_oc_aggnoc_mhz, sok ? "ON" : "not on");
@@ -1261,8 +1261,10 @@ index 57ca6bc..fd50540 100644
 -	if (khz != 0) {
 -		bool ok = topaz_rpm_write(0, RPM_MEM_CLK, 0, RPM_KEY_KHZ, khz);
 -		LOG("LVDDR vote %u kHz -> %s", khz, ok ? "acked" : "FAILED");
--		IOSleep(100);
--		lavender_memcpy_speed("after");
+-		if (bench != 0) {
+-			IOSleep(100);
+-			lavender_memcpy_speed("after");
+-		}
 -	}
  	uint32_t gpu = 0;
  	PE_parse_boot_argn("lv_gpu", &gpu, sizeof(gpu));
