@@ -116,3 +116,8 @@ Tüm OC'ler varsayılan kapalı (`lv_max_oc=0`, `=1` ile açılır). Canlı kont
 - **PM660 9V QC 3.0 (`2031`):** `apsd=0x48`, `fcc=2500mA`, `icl=2000mA` ile pil %41'de **+2542 mA (+11.03 W net, ~15 W prizden, 28.0 °C / Die 31.6 °C)** doğrulandı (9V aktif).
 - **SMB1351 (`2032`):** `i2c@c176000` (`GPIO 6/7`) `0x08..0x77` taramasında tek çip `0x60` (`FAN53526`) çıktı (`nack(0x1/0/0x60)`); bu kartta SMB1351 boş, tüm hızlı şarj PM660'ta.
 - **PSCI 1.0 (`2033`):** `cpu_idle()` `0x22` (CPU Ret + L2 DynRet, `v=0x10000 f=0x3`) ekran kapalı (`g=61918 s=9487`) ve açık (`m=2`, `g=29386 s=5704`) **0 hata**.
+
+### 2026-12-29 — 60 FPS Direct Scanout (`2036`), eMMC Cache (`2034`/`2035`) & GPU >430 (`2037`)
+- **60 FPS (`2036`, doğrulandı):** `828×1792` için GPU pool + MDP5 QSEED3 direct scanout açıldı: `direct 0 copied 27` → **`direct 53 copied 0`**, **`pool 43/43 MB`**, flush **`633 MB/5s → 32 KB/5s`**, **27 → 53 FPS**, Silver `%90 → %2–8`, `51–53 °C`.
+- **eMMC & QC 3.0:** `2034`/`2035` (`lv_emmc_cache=1`), `1611–1619` senkron ve PM660 pik **`+3507 mA (+15.35 W)`** doğrulandı.
+- **GPU >430 (`2037`, testte):** LDO/CX/memacc/VCO/DDR-Bus elendi; `rec 0/0` ama `dsi_video_mode` yatay kayma (MDP5 underrun). `2037`: `lv_gpu_pll_ctl=1` + `lv_mdp_qos=1`.
