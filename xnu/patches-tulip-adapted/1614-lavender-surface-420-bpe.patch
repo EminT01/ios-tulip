@@ -10,7 +10,7 @@ for '420f' and '420v'.
 diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
 --- a/iokit/Kernel/arm/SweetSurface.cpp
 +++ b/iokit/Kernel/arm/SweetSurface.cpp
-@@ -979,10 +979,11 @@ sweet_surface_layout(SweetSurface *s, OSDictionary *props)
+@@ -979,9 +979,10 @@ sweet_surface_layout(SweetSurface *s, OSDictionary *props)
  	s->width = sweet_dict_u32(props, "IOSurfaceWidth", 0);
  	s->height = sweet_dict_u32(props, "IOSurfaceHeight", 0);
 -	s->bytesPerElement = (uint16_t)sweet_dict_u32(props, "IOSurfaceBytesPerElement", 4);
