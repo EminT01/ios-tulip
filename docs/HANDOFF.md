@@ -110,3 +110,9 @@ All OCs default OFF (`lv_max_oc=0`, opt-in `=1`). Live check: `sysctl kern.tulip
 ## Display 70 Hz & GPU > 430 MHz OC — Closed (2026-12-27)
 - **Display 70 Hz OC (`lv_disp_oc=0`, native 60 Hz):** DSI0 PLL runs at 70 Hz in HW, but iOS 16 `D22AP` `CADisplayLink` is hard-capped at 60.0 FPS (verified with `sweetfb_vhz=120 sweetfb_lock=0`). Caused scanline shimmer in 30/60 FPS video; closed unless a userland ProMotion hook is added.
 - **GPU > 430 MHz OC (`lv_gpu_oc=0`, stock 430 MHz):** Adreno 509 glitches/blacks out even at 465 MHz despite `rwcx/rwmx 0x180` + `mem_acc` (`0x1fcf004`) (CPU/audio stay alive). Stock 430 MHz + 300/150 MHz idle is stable; `2030` keeps read-only `/api/oc` voltage/fuse diag.
+
+### 2026-12-28 — PM660 9V QC 3.0 (`2031`), I2C2 (`2032`), PSCI 1.0 (`2033`) & CX uV
+- **GPU/CX uV (`lv_gfx_lvl=0x100`):** Verified at 430 MHz: `cx=904→804 mV` (`-100 mV`), `mx=948→904 mV`.
+- **PM660 9V QC 3.0 (`2031`):** Verified at 41% SoC: **+2542 mA (+11.03 W net, ~15 W wall, 28.0 °C / Die 31.6 °C)** w/ `fcc=2500mA icl=2000mA` (9V HVDCP active).
+- **SMB1351 (`2032`):** Full `0x08..0x77` scan on `i2c@c176000` (`GPIO 6/7`) found only `0x60` (`FAN53526`); SMB1351 unpopulated on this board, PM660 handles all fast charging.
+- **PSCI 1.0 (`2033`):** `cpu_idle()` `0x22` (`v=0x10000 f=0x3`) verified screen-off (`g=61918 s=9487`) and always-on (`m=2`) with **0 errors**.

@@ -28,13 +28,13 @@ phone's own hardware. No emulation, no virtual machine.
 
 ## Status
 
-_Last updated: 2026-12-27_
+_Last updated: 2026-12-28_
 
 | | Feature | Notes |
 |:-:|---|---|
 | ✅ | SpringBoard, apps, keyboard, Safari | [Safari black-screen write-up](docs/SAFARI-BLACK-SCREEN-FIX.md) |
 | ✅ | 8 cores | 4× Gold (16K pages) 300 MHz–2.457 GHz + 4× Silver (4K) 300 MHz–2.016 GHz; gradual governor + 600 MHz PLL-off + uV (`2018`/`2019`/`2021`) & kernel-only thermal (`lv_therm_ios=0`) |
-| ✅ | GPU | Adreno 509 (430 MHz active / 150-200 MHz idle, `2026`), `LVMetal` + Mesa |
+| ✅ | GPU | Adreno 509 (430 MHz active / 300/150 MHz idle, `2026`, `-100 mV` CX uV via `lv_gfx_lvl=0x100`), `LVMetal` + Mesa |
 | ✅ | Display, touch, haptics | 1080×2280, 60 Hz, `@2x` 828×1792 canvas |
 | ✅ | Camera | Rear (`S5K2L7`) + front (`S5K3T1`), photo, video, fast hot-switch (`lv_cam_hot=1`); rear depth (`S5K5E8`) verified |
 | ✅ | Wi-Fi, audio, modem | TAS2557 amp, 3.5 mm jack auto-detect (`1277`/`1280`) |
@@ -42,11 +42,11 @@ _Last updated: 2026-12-27_
 | ✅ | Kernel-side default boot-args | patch `2011` (`tulip_defaults=0` to disable) |
 | ✅ | Bluetooth | WCN3990 UART1 @ 3.2 Mbit/s, A2DP audio (`tulip-mixed-gpu-cam-bt.adt`, `2015`) |
 | ✅ | On-device IPA installer | `TulipIPA.app` (`2013`) — installs decrypted `.ipa`s |
-| ✅ | Power & standby | 300 MHz + 600 MHz PLL-off + uV (`2018`/`2019`/`2021`), idle `SIGSTOP` (`2012`/`2017`) → **~65–70 mA** daily (`76 mA` w/ log) & **~297 mA** active; Power Off/Restart (`1609`) |
+| ✅ | Power & standby | 300 MHz + 600 MHz PLL-off + uV (`2018`/`2019`/`2021`), idle `SIGSTOP` (`2012`/`2017`) → **~65–70 mA** daily (`76 mA` w/ log) & **~297 mA** active; PSCI 1.0 `0x22` Retention (`2033`), PM660 9V QC 3.0 Fast Charge `+2542 mA / +11.03 W` (`2031`), Power/Sync/Fastboot/TWRP (`2029`) |
 | 🧪 | Portrait mode | Dual rear + depth verified (`lv_cam_tele=1`); renderer needs A509 `LVMetal.cache` |
 | ✅ | GPS / Location, Privacy & Date/Time | `libtulip-locfix.dylib` (`2020`) + `lv_pds=1` — Location Services & Date/Time work |
 | ✅ | Apple Weather & App Store (on-device SAP) | Live Weather & App Store catalog/search via `sapd-ios` (Unicorn+CoreFP) + `libtulip-mescal.dylib` (`inject_mescal` + `inject_store`, TR `143480-2,29`; App Store inject off by default to save CPU) |
-| ⚡ | Opt-in OC (`2028`) | Default OFF (`lv_max_oc=0`); opt-in unlocks **145 Hz** touch + **900 kHz** I2C, **DDR/NoC**, **512 KiB** eMMC, **480 MHz** VFE/CPP/JPEG/Venus, **70/75 Hz** DSI (`lv_disp_oc=1`); GPU safe cap **430 MHz** (`lv_gpu_oc=0`) |
+| ⚡ | Opt-in OC (`2028`) | Default OFF (`lv_max_oc=0`); opt-in unlocks **145 Hz** touch + **900 kHz** I2C, **DDR/NoC**, **512 KiB** eMMC, **480 MHz** VFE/CPP/JPEG/Venus, 70 Hz DSI & >430 MHz GPU closed (`lv_disp_oc=0 lv_gpu_oc=0`) |
 | ❌ | Cellular calls, App Store GET, USB `lockdownd` | Baseband activation / `fairplayd.H2` (use `TulipIPA` for `.ipa` installs) |
 
 ✅ works · 🧪 in testing · 🟡 partial · ❌ not working

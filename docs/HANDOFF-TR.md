@@ -110,3 +110,9 @@ Tüm OC'ler varsayılan kapalı (`lv_max_oc=0`, `=1` ile açılır). Canlı kont
 ## Ekran 70 Hz & GPU > 430 MHz OC — Kapatıldı (2026-12-27)
 - **Ekran 70 Hz OC (`lv_disp_oc=0`, 60 Hz):** DSI0 PLL 70 Hz çalışıyor ama iOS 16 `D22AP` `CADisplayLink` 60.0 FPS'e kilitli (`sweetfb_vhz=120 sweetfb_lock=0` ile doğrulandı). 30/60 FPS videoda çizgi/titreme yaptığı için kapatıldı; ileride userland ProMotion hook yazılırsa açılır.
 - **GPU > 430 MHz OC (`lv_gpu_oc=0`, 430 MHz):** Adreno 509'da `rwcx/rwmx 0x180` + `mem_acc` (`0x1fcf004`) ile 465 MHz'te bile ekran bozulup gidiyor (CPU/ses devam). 430 MHz + 300/150 MHz idle stabil; `2030` sadece `/api/oc` voltaj/fuse okuması bırakır.
+
+### 2026-12-28 — PM660 9V QC 3.0 (`2031`), I2C2 (`2032`), PSCI 1.0 (`2033`) & CX uV
+- **GPU/CX uV (`lv_gfx_lvl=0x100`):** `cx=904→804 mV` (`-100 mV`), `mx=948→904 mV` @ 430 MHz doğrulandı.
+- **PM660 9V QC 3.0 (`2031`):** `apsd=0x48`, `fcc=2500mA`, `icl=2000mA` ile pil %41'de **+2542 mA (+11.03 W net, ~15 W prizden, 28.0 °C / Die 31.6 °C)** doğrulandı (9V aktif).
+- **SMB1351 (`2032`):** `i2c@c176000` (`GPIO 6/7`) `0x08..0x77` taramasında tek çip `0x60` (`FAN53526`) çıktı (`nack(0x1/0/0x60)`); bu kartta SMB1351 boş, tüm hızlı şarj PM660'ta.
+- **PSCI 1.0 (`2033`):** `cpu_idle()` `0x22` (CPU Ret + L2 DynRet, `v=0x10000 f=0x3`) ekran kapalı (`g=61918 s=9487`) ve açık (`m=2`, `g=29386 s=5704`) **0 hata**.
