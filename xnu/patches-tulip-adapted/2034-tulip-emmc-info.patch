@@ -1,0 +1,64 @@
+diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
+--- a/bsd/dev/redwood_net.c
++++ b/bsd/dev/redwood_net.c
+@@ -598,6 +598,10 @@
+ extern int tulip_oc_mmnoc_mhz;
+ extern int tulip_oc_aggnoc_mhz;
+ extern int tulip_oc_emmc_kb;
++extern int tulip_emmc_bw;
++extern int tulip_emmc_timing;
++extern int tulip_emmc_cache;
++extern unsigned int tulip_emmc_hc2;
+ extern int tulip_oc_vfe_mhz;
+ extern int tulip_oc_cpp_mhz;
+ extern int tulip_oc_jpeg_mhz;
+@@ -613,6 +617,10 @@
+ int tulip_oc_mmnoc_mhz = 320;
+ int tulip_oc_aggnoc_mhz = 150;
+ int tulip_oc_emmc_kb = 32;
++int tulip_emmc_bw = -1;
++int tulip_emmc_timing = -1;
++int tulip_emmc_cache = -1;
++unsigned int tulip_emmc_hc2 = 0;
+ int tulip_oc_vfe_mhz = 120;
+ int tulip_oc_cpp_mhz = 300;
+ int tulip_oc_jpeg_mhz = 200;
+@@ -625,4 +633,4 @@
+ 	int n = snprintf(buf, sizeof(buf),
+ 	    "cpu=%d/%dMHz gpu=%u/%uMHz disp=%dHz touch=%dHz(%dkHz) ddr=%dMHz "
+-	    "bus=snoc:%d/cnoc:%d/per:%d/mm:%d/agg:%dMHz emmc=%dKB "
++	    "bus=snoc:%d/cnoc:%d/per:%d/mm:%d/agg:%dMHz emmc=%dKB(bw:%d/t:%d/c:%d/hc2:%x) "
+ 	    "mm=vfe:%d/cpp:%d/jpg:%d/venus:%dMHz",
+@@ -633,4 +641,4 @@
+ 	    tulip_oc_snoc_mhz, tulip_oc_cnoc_mhz, tulip_oc_periph_mhz,
+ 	    tulip_oc_mmnoc_mhz, tulip_oc_aggnoc_mhz,
+-	    tulip_oc_emmc_kb,
++	    tulip_oc_emmc_kb, tulip_emmc_bw, tulip_emmc_timing, tulip_emmc_cache, tulip_emmc_hc2,
+ 	    tulip_oc_vfe_mhz, tulip_oc_cpp_mhz, tulip_oc_jpeg_mhz, tulip_oc_venus_mhz);
+diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
+--- a/bsd/dev/sweet_ufs.c
++++ b/bsd/dev/sweet_ufs.c
+@@ -57,4 +57,8 @@
+ extern int hz;
+ extern int tulip_oc_emmc_kb;
++extern int tulip_emmc_bw;
++extern int tulip_emmc_timing;
++extern int tulip_emmc_cache;
++extern unsigned int tulip_emmc_hc2;
+ static void sweet_log_start(void);
+ static void tulip_sync_start(void);     /* TULIP 2007 */
+@@ -680,4 +684,5 @@
+ 	printf("SWEET EMMC: host version 0x%x caps 0x%08x hc1 0x%08x hc2 0x%08x present 0x%08x cqcfg 0x%x\n",
+ 	    ver, caps, hc1, hc2, present, cqcfg);
++	tulip_emmc_hc2 = hc2;
+ 	if (cqcfg & 1) {
+ 		printf("SWEET EMMC: command queueing is on: not supported\n");
+@@ -740,5 +745,8 @@
+ 	printf("SWEET EMMC: %llu MiB, EXT_CSD rev %u, partition config 0x%02x, cache %s (%u KiB), "
+ 	    "bus width %u, timing %u\n", su.sectors >> 11, ext[192], part, su.cache_on ? "on" : "off",
+ 	    (uint32_t)ext[249] | (uint32_t)ext[250] << 8 | (uint32_t)ext[251] << 16 | (uint32_t)ext[252] << 24,
+ 	    ext[183], ext[185]);
++	tulip_emmc_bw = ext[183];
++	tulip_emmc_timing = ext[185];
++	tulip_emmc_cache = su.cache_on ? 1 : 0;
+ 	if (part & 7) {
