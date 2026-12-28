@@ -41,7 +41,7 @@ diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
  }
  static void tulip_fast_charge_tick(int chg, int full) {
 -	if (!chg) { tulip_chg_last = -1; return; }
-+	if (!chg) { (void)tulip_smb_on; tulip_chg_last = -1; return; }
++	if (!chg) { if (0) tulip_smb_set(0); tulip_chg_last = -1; return; }
  	uint8_t apsd = 0, b; lv_pmic_byte(0, 0x1308, &apsd);
  	int w = !tulip_fast_chg ? 0 : ((tulip_fast_chg == 2 || (apsd & 0x7eu)) ? 2 : 1);
 +	int wp = (w == 2 && !full && tulip_par_chg && (apsd & 0x60u)) ? 1 : 0;
