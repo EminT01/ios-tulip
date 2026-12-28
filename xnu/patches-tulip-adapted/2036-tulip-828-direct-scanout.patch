@@ -1,0 +1,43 @@
+tulip: 828x1792 GPU pool + MDP5 QSEED3 direct scanout
+
+diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
+--- a/iokit/Kernel/arm/SweetSurface.cpp
++++ b/iokit/Kernel/arm/SweetSurface.cpp
+@@ -818,6 +818,6 @@
+ 			return true;
+ 		}
+ 	}
+-	if (!(gpu && s->bytesPerElement == 4 && s->planeCount <= 1 && s->elementWidth == 1 && s->elementHeight == 1 &&
+-	    s->width >= 1000 && s->height >= 2000 && s->allocSize <= (48u << 20))) {
++	if (!(gpu && s->bytesPerElement == 4 && s->planeCount <= 1 && s->elementWidth == 1 && s->elementHeight == 1 &&
++	    s->width >= 800 && s->height >= 1600 && s->allocSize <= (48u << 20))) {
+ 		return false;
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -3150,7 +3150,9 @@
+ 	(void)topaz_surface_drawn(s, 100);
+ 	lv_fps_gpu_abs += mach_absolute_time() - lv_t0;
+-	if (s->scanoutPhys != 0 && s->bytesPerElement == 4 && s->planeCount <= 1 &&     /* (mk_vidsolo.py: no 4:2:0 as BGRA) */
+-	    s->width >= fWidth && s->height >= fHeight) {
++	if (s->scanoutPhys != 0 && s->bytesPerElement == 4 && s->planeCount <= 1 &&     /* (mk_vidsolo.py: no 4:2:0 as BGRA) */
++	    ((s->width >= fWidth && s->height >= fHeight) ||
++	     (s->gpuPool && sweet_fb_fit_on() && s->width == fLogicalW && s->height == fLogicalH))) {
+ 		/* full-screen surface: panel window at the logical offset */
+-		uint32_t ox = (s->width - fWidth) / 2, oy = (s->height - fHeight) / 2;
++		uint32_t ox = s->width >= fWidth ? (s->width - fWidth) / 2 : 0;
++		uint32_t oy = s->height >= fHeight ? (s->height - fHeight) / 2 : 0;
+ 		if (s->width == fLogicalW && s->height == fLogicalH) {
+@@ -3170,3 +3172,4 @@
+ 		uint64_t pa = s->scanoutPhys + s->offset + (uint64_t)oy * s->bytesPerRow + (uint64_t)ox * 4;
+-		if ((pa & 0xf) == 0 && pa + (uint64_t)(scaled ? fLogicalH : fHeight) * s->bytesPerRow < (1ull << 32)) {
++		if ((scaled || (s->width >= fWidth && s->height >= fHeight)) &&
++		    (pa & 0xf) == 0 && pa + (uint64_t)(scaled ? fLogicalH : fHeight) * s->bytesPerRow < (1ull << 32)) {
+ 			uintptr_t va = s->kernelAddress();
+@@ -3240,5 +3243,5 @@
+ 	if (directPresent(rec)) {
+ 		IOLockLock(fLock);
+-		lv_shown_va = fLastVA;
++		lv_shown_va = (fScaleOn && (fLogicalW < fWidth || fLogicalH < fHeight)) ? NULL : fLastVA;
+ 		lv_shown_stride = fLastStride;
+ 		IOLockUnlock(fLock);
