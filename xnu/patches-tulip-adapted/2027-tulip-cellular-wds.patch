@@ -177,7 +177,7 @@ index c532a8e..11d96f5 100644
  	PE_parse_boot_argn("net_names", &net_names, sizeof(net_names));
  }
 diff --git a/iokit/Kernel/arm/TopazModem.cpp b/iokit/Kernel/arm/TopazModem.cpp
-index 9b2ebaa..47dc70d 100644
+index 9b2ebaa..1d8bcc9 100644
 --- a/iokit/Kernel/arm/TopazModem.cpp
 +++ b/iokit/Kernel/arm/TopazModem.cpp
 @@ -975,6 +975,7 @@ svc_name(uint32_t svc)
@@ -298,7 +298,7 @@ index 9b2ebaa..47dc70d 100644
  	uint8_t req[7 + 5 + 3 + 2 + 32];
  	uint16_t n = 7;
  	req[n++] = 0x01; req[n++] = 2; req[n++] = 0; req[n++] = 0; req[n++] = 1;     /* session 0 (GW primary), activate */
-@@ -7033,6 +7077,952 @@ uim_prov_rx(const uint8_t *d, uint32_t len)
+@@ -7033,6 +7077,958 @@ uim_prov_rx(const uint8_t *d, uint32_t len)
  	dms_set_mode(0, "SIM present");
  }
  
@@ -557,14 +557,20 @@ index 9b2ebaa..47dc70d 100644
 +			uint8_t nlen = v[4];
 +			char op[48] = "";
 +			unsigned k = 0;
++			bool ascii_ok = nlen > 0;
 +			for (unsigned i = 0; i < nlen && k + 1 < sizeof(op); i++) {
 +				uint8_t ch = v[5 + i];
 +				if (ch == 0) {
 +					break;
 +				}
-+				op[k++] = (ch >= 0x20 && ch <= 0x7e) ? (char)ch : '?';
++				if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') ||
++				    ch == ' ' || ch == '-' || ch == '+' || ch == '.')) {
++					ascii_ok = false;
++					break;
++				}
++				op[k++] = (char)ch;
 +			}
-+			op[k] = 0;
++			op[ascii_ok ? k : 0] = 0;
 +			if (mcc != tulip_cell_mcc || mnc != tulip_cell_mnc || (op[0] != 0 && strcmp(op, tulip_cell_operator) != 0)) {
 +				tulip_cell_mcc = mcc;
 +				tulip_cell_mnc = mnc;
@@ -1251,7 +1257,7 @@ index 9b2ebaa..47dc70d 100644
  static bool
  svc_rx(uint32_t src_node, uint32_t src_port, uint32_t dst_port, const uint8_t *data, uint32_t len)
  {
-@@ -7092,6 +8082,23 @@ svc_rx(uint32_t src_node, uint32_t src_port, uint32_t dst_port, const uint8_t *d
+@@ -7092,6 +8088,23 @@ svc_rx(uint32_t src_node, uint32_t src_port, uint32_t dst_port, const uint8_t *d
  		LOG("dms mode: answer to %#x, %u bytes: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x", msg, len, len > 7 ? data[7] : 0,
  		    len > 8 ? data[8] : 0, len > 9 ? data[9] : 0, len > 10 ? data[10] : 0, len > 11 ? data[11] : 0, len > 12 ? data[12] : 0,
  		    len > 13 ? data[13] : 0, len > 14 ? data[14] : 0, len > 15 ? data[15] : 0, len > 16 ? data[16] : 0, len > 17 ? data[17] : 0);

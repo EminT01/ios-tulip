@@ -13,7 +13,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 @@ -77,4 +78,10 @@
  	printf("LV USB: %s: file systems synced in %llu ms, card cache flush %d in %llu ms\n", why, ns1 / 1000000,
  	    f, ns2 / 1000000);
-+	if (strstr(why, "no reset") == NULL) {
++	if (why == NULL || strnstr(why, "no reset", strlen(why)) == NULL) {
 +		static const uint32_t wl[] = { 19, 6, 9, 5 };
 +		(void)topaz_rpm_write(0, 0x616b6c63u, 4, 0x6e657773u, 0);
 +		for (unsigned i = 0; i < 4; i++) (void)topaz_rpm_write(0, 0x616f646cu, wl[i], 0x6e657773u, 0);
