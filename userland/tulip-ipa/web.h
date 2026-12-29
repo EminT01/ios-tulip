@@ -32,6 +32,7 @@ static void sendRes(int fd, int code, const char *ct, NSData *body) {
   int hl = snprintf(h, sizeof(h), "HTTP/1.1 %d OK\r\nContent-Type: %s\r\nContent-Length: %lu\r\nConnection: close\r\n\r\n", code, ct, (unsigned long)body.length);
   write(fd, h, hl); if (body.length) write(fd, body.bytes, body.length);
 }
+static NSString *cellSnapshot(void);
 #import "chat.h"
 static NSData *apiStatus(void) {
   UIDevice *dev = UIDevice.currentDevice; dev.batteryMonitoringEnabled = YES;
@@ -85,7 +86,7 @@ static const char *kWebHTML =
 "</style></head><body><h2>TulipIPA v2 — Wi-Fi Panel</h2><div id=st class=c>Loading...</div>"
 "<div class=c><b>PC &harr; iPhone Messenger &amp; Pano</b><div id=cb style='max-height:180px;overflow:auto;margin:8px 0;font-family:monospace;font-size:13px'></div>"
 "<input id=cm placeholder='Mesaj yaz (Enter)...' onkeydown='if(event.key==\"Enter\")sendC()' style='width:58%;padding:6px;background:#010409;color:#fff;border:1px solid #30363d;border-radius:6px'>"
-"<button onclick=sendC()>Gonder</button><button onclick=getClip()>Pano Cek</button><button onclick=getKlog()>SWEETLOG</button><button onclick=getOC()>OC</button></div>"
+"<button onclick=sendC()>Gonder</button><button onclick=getClip()>Pano Cek</button><button onclick=getKlog()>SWEETLOG</button><button onclick=getOC()>OC</button><button onclick=getCell(1)>4G</button><button onclick=getCell(2)>4G Retry</button><button onclick=getCell(10)>IPA</button></div>"
 "<div class=c><div id=dz onclick=fi.click()>Drag & Drop .ipa here (or click)</div><input id=fi type=file accept=.ipa hidden><div id=up></div></div>"
 "<div class=c><b>Installed Apps</b><div id=apps></div></div>"
 "<div class=c><b>Live Wi-Fi Logs</b> <button onclick=loadLogs()>Refresh</button><pre id=lg></pre></div>"
@@ -108,6 +109,7 @@ static const char *kWebHTML =
 "async function getClip(){const t=await(await fetch('/api/clip')).text();$('cm').value=t;cpTxt(t);}"
 "async function getKlog(){$('lg').textContent=await(await fetch('/api/klog')).text();}"
 "async function getOC(){const t=await(await fetch('/api/oc')).text();$('lg').textContent=t;cpTxt(t);}"
+"async function getCell(c){const u=c!==undefined?'/api/cell?ctl='+c:'/api/cell';const t=await(await fetch(u)).text();$('lg').textContent=t;cpTxt(t);loadSt();}"
 "dz.ondragover=e=>{e.preventDefault();};dz.ondrop=e=>{e.preventDefault();send(e.dataTransfer.files[0]);};"
 "fi.onchange=()=>send(fi.files[0]);loadSt();loadApps();loadLogs();loadChat();setInterval(()=>{loadSt();loadChat();},2500);</script></body></html>";
 static NSString *qval(NSString *p) {

@@ -12,6 +12,13 @@ static void addChat(NSString *w, NSString *m) {
 static BOOL handleChatAPI(int fd, const char *m, NSString *p, char *h, int hl, char *bd) {
   if([p isEqualToString:@"/api/klog"]){sendRes(fd,200,"text/plain;charset=utf-8",[sysStr("kern.tulip.klog") dataUsingEncoding:4]);close(fd);return YES;}
   if([p isEqualToString:@"/api/oc"]){sendRes(fd,200,"text/plain;charset=utf-8",[sysStr("kern.tulip.oc_state") dataUsingEncoding:4]);close(fd);return YES;}
+  if([p hasPrefix:@"/api/cell"]){
+    NSRange cr=[p rangeOfString:@"ctl="];
+    if(cr.location!=NSNotFound){int v=atoi([p substringFromIndex:cr.location+4].UTF8String); sysctlbyname("kern.tulip.cell_ctl",NULL,NULL,&v,sizeof(v)); usleep(80000);}
+    NSRange ar=[p rangeOfString:@"apn="];
+    if(ar.location!=NSNotFound){NSString *av=[[p substringFromIndex:ar.location+4] componentsSeparatedByString:@"&"].firstObject.stringByRemovingPercentEncoding?:@""; const char *cs=av.UTF8String; sysctlbyname("kern.tulip.cell_apn_set",NULL,NULL,(void*)cs,strlen(cs)); usleep(80000);}
+    sendRes(fd,200,"text/plain;charset=utf-8",[cellSnapshot() dataUsingEncoding:4]);close(fd);return YES;
+  }
   if(!strcmp(m,"GET")&&[p isEqualToString:@"/api/chat"]){if(!gChat)gChat=[NSMutableArray array]; NSData *d; @synchronized(gChat){d=[NSJSONSerialization dataWithJSONObject:gChat options:0 error:nil];} sendRes(fd,200,"application/json",d);close(fd);return YES;}
   if(!strcmp(m,"GET")&&[p isEqualToString:@"/api/clip"]){__block NSString *c=@""; dispatch_sync(dispatch_get_main_queue(),^{c=UIPasteboard.generalPasteboard.string?:@"";}); sendRes(fd,200,"text/plain;charset=utf-8",[c dataUsingEncoding:4]);close(fd);return YES;}
   if(!strcmp(m,"POST")&&([p hasPrefix:@"/api/chat"]||[p hasPrefix:@"/api/clip"])){
