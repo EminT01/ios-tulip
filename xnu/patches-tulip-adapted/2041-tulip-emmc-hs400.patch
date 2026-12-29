@@ -39,7 +39,7 @@ diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
 +				sd_wr(0x200, sd_rd(0x200) | (1u<<16) | (1u<<18));
 +				int lk = 0;
 +				for (int i=0; i<5000; i++) { if (sd_rd(0x208)&(1u<<7)) { lk|=1; break; } delay(10); }
-+				sd_wr(0x25c, 0x80040873u); if (bw == 0x86u) sd_wr(0x224, sd_rd(0x224) | 2u); sd_wr(0x254, sd_rd(0x254) | 1u);
++				sd_wr(0x25c, 0x80040873u); if (bw == 0x86u) { sd_wr(0x224, sd_rd(0x224) | 2u); sd_wr(0x258, sd_rd(0x258) | 2u); } sd_wr(0x254, sd_rd(0x254) | 1u);
 +				for (int i=0; i<5000; i++) { if (sd_rd(0x208)&(1u<<11)) { lk|=2; break; } delay(10); }
 +				if (ps) sd_wr(0x20c, sd_rd(0x20c) | 2u);
 +				int e4 = mmc_cmd(8, 0, R1, xfer, 1, 0, NULL);
