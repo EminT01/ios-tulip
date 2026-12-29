@@ -1,0 +1,58 @@
+From: tulip <tulip@localhost>
+Subject: [PATCH] tulip: 2039 4-step GPU governor (150/200/300/430 MHz)
+
+---
+diff --git a/iokit/Kernel/arm/TopazRpm.cpp b/iokit/Kernel/arm/TopazRpm.cpp
+--- a/iokit/Kernel/arm/TopazRpm.cpp
++++ b/iokit/Kernel/arm/TopazRpm.cpp
+@@ -1673,16 +1673,36 @@ lv_gpu_dvfs_loop(void)
+ 			uint64_t share = (busy - was) * 100000 / ((uint64_t)lv_gpu_now_mhz * ns);
+-			bool want = high;
+-			if (lv_gpu_hot || lv_gpu_ios_hot || lv_gpu_bat || scr_off || held) {
+-				want = false;
+-			} else if (!high && share > up) {
+-				want = true;
+-			} else if (high && share < down) {
+-				want = false;
+-			}
+-			if (want != high) {
+-				lv_gpu_clock(want);
+-				high = want;
+-				ups += want;
+-				downs += !want;
+-			}
++			static uint32_t g4=1,g4_in=0,glvl=2,gcool=0;
++			if(!g4_in){g4_in=1;(void)PE_parse_boot_argn("lv_gpu_4step",&g4,sizeof(g4));}
++			if(g4){
++				if(high&&glvl!=3){glvl=3;gcool=0;}else if(!high&&glvl==3){glvl=2;gcool=0;}
++				uint32_t top=(lv_gpu_hot||lv_gpu_ios_hot||lv_gpu_bat||held)?2u:3u,nl=glvl;
++				if(scr_off){nl=0;gcool=0;}else if(glvl>top){nl=top;gcool=0;}
++				else if(glvl==0&&share>75){nl=2;gcool=0;}else if(glvl==0&&share>40){nl=1;gcool=0;}
++				else if(glvl==1&&share>80){nl=top;gcool=0;}else if(glvl==1&&share>50){nl=2;gcool=0;}
++				else if(glvl==2&&share>up&&top==3){nl=3;gcool=0;}
++				else if(glvl==3&&share<down){if(++gcool>=2){nl=2;gcool=0;}}
++				else if(glvl==2&&share<22){if(++gcool>=3){nl=1;gcool=0;}}
++				else if(glvl==1&&share<14){if(++gcool>=4){nl=0;gcool=0;}}
++				else gcool=0;
++				if(nl!=glvl){
++					if(nl==3)lv_gpu_clock(true);else if(nl==2)lv_gpu_rcg(5,3,300);
++					else if(nl==1)lv_gpu_rcg(5,5,200);else lv_gpu_rcg(5,7,150);
++					ups+=(nl>glvl);downs+=(nl<glvl);glvl=nl;high=(glvl==3);
++				}
++			}else{
++				bool want = high;
++				if (lv_gpu_hot || lv_gpu_ios_hot || lv_gpu_bat || scr_off || held) {
++					want = false;
++				} else if (!high && share > up) {
++					want = true;
++				} else if (high && share < down) {
++					want = false;
++				}
++				if (want != high) {
++					lv_gpu_clock(want);
++					high = want;
++					ups += want;
++					downs += !want;
++				}
++			}
+ 			span += ns;
