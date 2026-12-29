@@ -101,8 +101,15 @@ static const char *kWebHTML =
 "function send(f){if(!f)return;const x=new XMLHttpRequest();x.open('POST','/api/install');"
 "x.upload.onprogress=e=>{$('up').textContent='Uploading '+Math.round(e.loaded*100/e.total)+'%';};"
 "x.onload=()=>{$('up').textContent=x.responseText;loadApps();loadLogs();};x.send(f);}"
+"function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}"
+"function cpTxt(t){if(navigator.clipboard&&isSecureContext)return navigator.clipboard.writeText(t);const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();document.execCommand('copy');a.remove();}"
+"async function loadChat(){const a=await(await fetch('/api/chat')).json();$('cb').innerHTML=a.map(x=>`<div>[${x.t}] <b>${esc(x.s)}</b>: ${esc(x.m)}</div>`).join('')||'Mesaj yok';$('cb').scrollTop=$('cb').scrollHeight;}"
+"async function sendC(){const v=$('cm').value;if(!v)return;$('cm').value='';await fetch('/api/chat?copy=1',{method:'POST',body:v});loadChat();}"
+"async function getClip(){const t=await(await fetch('/api/clip')).text();$('cm').value=t;cpTxt(t);}"
+"async function getKlog(){$('lg').textContent=await(await fetch('/api/klog')).text();}"
+"async function getOC(){const t=await(await fetch('/api/oc')).text();$('lg').textContent=t;cpTxt(t);}"
 "dz.ondragover=e=>{e.preventDefault();};dz.ondrop=e=>{e.preventDefault();send(e.dataTransfer.files[0]);};"
-"fi.onchange=()=>send(fi.files[0]);loadSt();loadApps();loadLogs();setInterval(()=>{loadSt();loadLogs();},4000);</script></body></html>";
+"fi.onchange=()=>send(fi.files[0]);loadSt();loadApps();loadLogs();loadChat();setInterval(()=>{loadSt();loadChat();},2500);</script></body></html>";
 static NSString *qval(NSString *p) {
   NSRange r = [p rangeOfString:@"?v="]; if (r.location == NSNotFound) return @"";
   return [[p substringFromIndex:r.location + 3] stringByRemovingPercentEncoding] ?: @"";
