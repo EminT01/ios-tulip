@@ -1,0 +1,46 @@
+From: tulip <tulip@localhost>
+Subject: [PATCH] tulip: 2041 opt-in eMMC HS400 (lv_emmc_hs400=1/2)
+
+---
+diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
+--- a/bsd/dev/sweet_ufs.c
++++ b/bsd/dev/sweet_ufs.c
+@@ -759,3 +759,38 @@
+ 	tulip_emmc_cache = su.cache_on ? 1 : 0;
+ 	tulip_emmc_dt = (unsigned int)ext[196] | ((unsigned int)ext[184] << 8);
++	{
++		uint32_t hs4 = 0;
++		PE_parse_boot_argn("lv_emmc_hs400", &hs4, sizeof(hs4));
++		if (hs4 && (ext[196] & 0x40) && ext[185] == 2) {
++			volatile uint32_t *g = (volatile uint32_t *)ml_io_map(0x00116000, 0x1000);
++			if (g && (g[0x30/4] & 0x7ffu) == 0x50fu) {
++				uint32_t hc2 = sd_rd(SDHCI_HOST_CTRL2), vs = sd_rd(0x20c), ps = vs & 2u;
++				int e1 = mmc_cmd(6, (3u<<24)|(185u<<16)|(1u<<8), R1B, 0, 0, 0, NULL);
++				sd_wr(SDHCI_HOST_CTRL2, hc2 & ~(7u<<16));
++				sd_wr(0x20c, vs & ~((1u<<18)|(7u<<19)|2u));
++				g[0x30/4] = 0x001u; g[0x2c/4] |= 1u;
++				for (int i=0; i<500 && (g[0x2c/4]&1u); i++) delay(1);
++				delay(100);
++				uint32_t bw = (hs4 == 2 && (ext[184] & 1)) ? 0x86u : 6u;
++				int e2 = mmc_cmd(6, (3u<<24)|(183u<<16)|(bw<<8), R1B, 0, 0, 0, NULL);
++				int e3 = mmc_cmd(6, (3u<<24)|(185u<<16)|(3u<<8), R1B, 0, 0, 0, NULL);
++				sd_wr(SDHCI_HOST_CTRL2, (hc2 & ~(7u<<16)) | (7u<<16));
++				uint32_t si = (bw == 0x86u) ? (7u<<19) : (6u<<19);
++				sd_wr(0x20c, (vs & ~((3u<<8)|(7u<<19)|2u)) | (3u<<8) | (1u<<18) | si);
++				g[0x30/4] = 0x507u; g[0x2c/4] |= 1u;
++				for (int i=0; i<500 && (g[0x2c/4]&1u); i++) delay(1);
++				delay(100); sd_wr(0x25c, 0x80040873u);
++				sd_wr(0x254, sd_rd(0x254) | 1u);
++				int lk = 0;
++				for (int i=0; i<5000; i++) { if (sd_rd(0x208)&(1u<<11)) { lk=1; break; } delay(10); }
++				if (ps) sd_wr(0x20c, sd_rd(0x20c) | 2u);
++				int e4 = mmc_cmd(8, 0, R1, xfer, 1, 0, NULL);
++				tulip_emmc_timing = ext[185]; tulip_emmc_hc2 = sd_rd(SDHCI_HOST_CTRL2);
++				tulip_emmc_rcg = g[0x30/4]; tulip_emmc_st = sd_rd(0x208);
++				tulip_emmc_vs = sd_rd(0x20c); tulip_emmc_ddr = sd_rd(0x25c);
++				printf("SWEET EMMC HS400: e=%d/%d/%d/%d lk=%d t=%u rcg=%#x st=%#x vs=%#x\n",
++				    e1, e2, e3, e4, lk, ext[185], tulip_emmc_rcg, tulip_emmc_st, tulip_emmc_vs);
++			}
++		}
++	}
+ 	if (part & 7) {
