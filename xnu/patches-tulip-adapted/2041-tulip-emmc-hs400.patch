@@ -25,7 +25,7 @@ diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
 +				int e2 = mmc_cmd(6, (3u<<24)|(183u<<16)|(bw<<8), R1B, 0, 0, 0, NULL);
 +				int e3 = mmc_cmd(6, (3u<<24)|(185u<<16)|(3u<<8), R1B, 0, 0, 0, NULL);
 +				sd_wr(SDHCI_HOST_CTRL2, (hc2 & ~(7u<<16)) | (7u<<16));
-+				uint32_t si = (bw == 0x86u) ? (7u<<19) : (6u<<19);
++				uint32_t si = (6u<<19);
 +				sd_wr(0x20c, (vs & ~((3u<<8)|(7u<<19)|2u)) | (3u<<8) | (1u<<18) | si);
 +				g[0x30/4] = 0x507u; g[0x2c/4] |= 1u;
 +				for (int i=0; i<500 && (g[0x2c/4]&1u); i++) delay(1);
@@ -39,7 +39,7 @@ diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
 +				sd_wr(0x200, sd_rd(0x200) | (1u<<16) | (1u<<18));
 +				int lk = 0;
 +				for (int i=0; i<5000; i++) { if (sd_rd(0x208)&(1u<<7)) { lk|=1; break; } delay(10); }
-+				sd_wr(0x25c, 0x80040873u); sd_wr(0x254, sd_rd(0x254) | 1u);
++				sd_wr(0x25c, 0x80040873u); if (bw == 0x86u) sd_wr(0x224, sd_rd(0x224) | 2u); sd_wr(0x254, sd_rd(0x254) | 1u);
 +				for (int i=0; i<5000; i++) { if (sd_rd(0x208)&(1u<<11)) { lk|=2; break; } delay(10); }
 +				if (ps) sd_wr(0x20c, sd_rd(0x20c) | 2u);
 +				int e4 = mmc_cmd(8, 0, R1, xfer, 1, 0, NULL);
