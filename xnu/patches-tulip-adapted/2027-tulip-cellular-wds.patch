@@ -177,7 +177,7 @@ index c532a8e..11d96f5 100644
  	PE_parse_boot_argn("net_names", &net_names, sizeof(net_names));
  }
 diff --git a/iokit/Kernel/arm/TopazModem.cpp b/iokit/Kernel/arm/TopazModem.cpp
-index 9b2ebaa..ee4707d 100644
+index 9b2ebaa..47dc70d 100644
 --- a/iokit/Kernel/arm/TopazModem.cpp
 +++ b/iokit/Kernel/arm/TopazModem.cpp
 @@ -975,6 +975,7 @@ svc_name(uint32_t svc)
@@ -188,7 +188,7 @@ index 9b2ebaa..ee4707d 100644
  	default:   return "";
  	}
  }
-@@ -985,6 +986,23 @@ static unsigned q_odd;
+@@ -985,6 +986,26 @@ static unsigned q_odd;
  #define PORT_DIAG           0x4010              /* DIAG CNTL, DATA, DCI servers (mk_diagsrv.py) */
  #define PORT_UIMC           0x4006              /* our QMI client port towards UIM (mk_uimprov.py) */
  #define PORT_DIAGC          0x4013              /* our DIAG command client (mk_wlanmacnv.py) */
@@ -209,10 +209,13 @@ index 9b2ebaa..ee4707d 100644
 +static void lv_cell_wda_rx(const uint8_t *d, uint32_t len);
 +static void lv_cell_wds_rx(uint32_t dst_port, const uint8_t *d, uint32_t len);
 +static void lv_cell_uim_note(int slot, int app_type, int app_state, uint16_t gw);
++static void lv_cell_uim_slot(int slot, uint8_t card, uint8_t err, uint8_t napp);
++static void lv_cell_uim_app(int slot, uint8_t card, uint8_t type, uint8_t state);
++static void lv_cell_uim_prov_res(uint16_t res, uint16_t err);
  static bool nv_mac_asked, nv_mac_done;
  static bool diag_cmd_known, diag_cntl_done, diag_nv_sent;
  static uint32_t diag_cmd_node, diag_cmd_port;
-@@ -1161,6 +1179,18 @@ qrtr_rx(const uint8_t *p, uint32_t len)
+@@ -1161,6 +1182,18 @@ qrtr_rx(const uint8_t *p, uint32_t len)
  				diag_nv_maybe_ask();
  			}
  		}
@@ -231,7 +234,7 @@ index 9b2ebaa..ee4707d 100644
  		if (c->a == 2 && !dms_have) {                   /* DMS: remember endpoint; defer mode=0 until UIM reports SIM */
  			uint32_t mode = 0, auto_lpm = 1;
  			dms_node = c->c;
-@@ -1174,6 +1204,10 @@ qrtr_rx(const uint8_t *p, uint32_t len)
+@@ -1174,6 +1207,10 @@ qrtr_rx(const uint8_t *p, uint32_t len)
  					dms_set_mode(mode, "boot-arg");
  				}
  			}
@@ -242,7 +245,7 @@ index 9b2ebaa..ee4707d 100644
  		}
  		if (c->a == 0x0b && !uim_prov_asked) {         /* UIM: activate the GW session if nobody did (mk_uimprov.py) */
  			uint32_t prov = 1;
-@@ -1429,6 +1463,7 @@ glink_poll(struct smem_part_hdr *part, unsigned ms)
+@@ -1429,6 +1466,7 @@ glink_poll(struct smem_part_hdr *part, unsigned ms)
  	if (chan_up()) {
  		qmux_pump();
  		loc_poll();
@@ -250,7 +253,33 @@ index 9b2ebaa..ee4707d 100644
  	}
  	if (chan_up() && !g_intents_sent) {
  		advertise_intents(OUR_INTENTS, OUR_INTENT_SIZE);
-@@ -7007,15 +7042,18 @@ uim_prov_rx(const uint8_t *d, uint32_t len)
+@@ -6972,6 +7010,7 @@ uim_prov_rx(const uint8_t *d, uint32_t len)
+ 			memcpy(&err, d + 12, 2);
+ 		}
+ 		LOG("uim prov: CHANGE_PROVISIONING_SESSION -> result %u error %#x", res, err);
++		lv_cell_uim_prov_res(res, err);
+ 		return;
+ 	}
+ 	if (msg != 0x2f) {
+@@ -6988,7 +7027,8 @@ uim_prov_rx(const uint8_t *d, uint32_t len)
+ 	int best_slot = -1, best_type = 0;
+ 	uint8_t aid[32], aid_len = 0;
+ 	for (uint32_t sl = 0; sl < nslots && at + 6 <= l; sl++) {
+-		uint8_t card = v[at], napp = v[at + 5];
++		uint8_t card = v[at], cerr = v[at + 2], napp = v[at + 5];
++		lv_cell_uim_slot((int)(sl + 1), card, cerr, napp);
+ 		at += 6;
+ 		for (uint32_t a = 0; a < napp && at + 7 <= l; a++) {
+ 			uint8_t type = v[at], state = v[at + 1], alen = v[at + 6];
+@@ -6997,6 +7037,7 @@ uim_prov_rx(const uint8_t *d, uint32_t len)
+ 				break;
+ 			}
+ 			LOG("uim prov: slot %u card %u app %u type %u state %u", sl + 1, card, a, type, state);
++			lv_cell_uim_app((int)(sl + 1), card, type, state);
+ 			if (card == 1 && (type == 2 || (type == 1 && best_type != 2)) && best_slot < 0 && alen <= sizeof(aid)) {
+ 				best_slot = (int)sl + 1;
+ 				best_type = type;
+@@ -7007,15 +7048,18 @@ uim_prov_rx(const uint8_t *d, uint32_t len)
  		}
  	}
  	if (gw != 0xffff) {
@@ -269,7 +298,7 @@ index 9b2ebaa..ee4707d 100644
  	uint8_t req[7 + 5 + 3 + 2 + 32];
  	uint16_t n = 7;
  	req[n++] = 0x01; req[n++] = 2; req[n++] = 0; req[n++] = 0; req[n++] = 1;     /* session 0 (GW primary), activate */
-@@ -7033,6 +7071,909 @@ uim_prov_rx(const uint8_t *d, uint32_t len)
+@@ -7033,6 +7077,952 @@ uim_prov_rx(const uint8_t *d, uint32_t len)
  	dms_set_mode(0, "SIM present");
  }
  
@@ -333,6 +362,7 @@ index 9b2ebaa..ee4707d 100644
 +static uint16_t cell_txn = 0x100;
 +static uint32_t dms_retry_online_ms;
 +static bool uim_reported;
++static uint32_t uim_retry_cnt, uim_next_ms;
 +static bool ipa_probed;
 +static bool nas_once_nosim;
 +static bool dpm_sent, dpm_done, dpm_ok;
@@ -398,6 +428,30 @@ index 9b2ebaa..ee4707d 100644
 +}
 +
 +static void
++lv_cell_uim_slot(int slot, uint8_t card, uint8_t err, uint8_t napp)
++{
++	if (lv_cell_on()) {
++		cell_log("UIM slot %d: card=%u (0=ABSENT 1=PRESENT 2=ERR) err=%u apps=%u", slot, card, err, napp);
++	}
++}
++
++static void
++lv_cell_uim_app(int slot, uint8_t card, uint8_t type, uint8_t state)
++{
++	if (lv_cell_on()) {
++		cell_log("UIM slot %d app: card=%u type=%u (1=SIM 2=USIM) state=%u (2=DET 3=PIN1 7=READY)", slot, card, type, state);
++	}
++}
++
++static void
++lv_cell_uim_prov_res(uint16_t res, uint16_t err)
++{
++	if (lv_cell_on()) {
++		cell_log("UIM CHANGE_PROVISIONING_SESSION -> res=%u err=%#x", res, err);
++	}
++}
++
++static void
 +lv_cell_uim_note(int slot, int app_type, int app_state, uint16_t gw)
 +{
 +	uim_reported = true;
@@ -405,6 +459,11 @@ index 9b2ebaa..ee4707d 100644
 +	tulip_cell_refresh_state();
 +	if (lv_cell_on()) {
 +		cell_log("UIM SIM slot=%d app_type=%d state=%d gw=%#x", slot, app_type, app_state, gw);
++		if (slot > 0 && dms_have && dms_mode_sent) {
++			uint8_t onl[4] = { 1, 1, 0, 0 };
++			cell_log("UIM SIM found after LPM -> forcing DMS ONLINE (mode 0)");
++			cell_qmi_send(PORT_DMSC, dms_node, dms_port, 0x002e, onl, sizeof(onl));
++		}
 +	}
 +}
 +
@@ -987,11 +1046,13 @@ index 9b2ebaa..ee4707d 100644
 +	static uint32_t next_nas_ms;
 +	uint32_t cmd = __atomic_exchange_n(&lv_cell_pending_cmd, 0u, __ATOMIC_ACQ_REL);
 +	if (cmd & 1u) {
-+		cell_log("ctl: cellular enabled (sim=%d dms=%d nas=%d wds=%d)",
-+		    tulip_cell_sim_slot, dms_have ? 1 : 0, nas_srv_node != ~0u ? 1 : 0, wds_srv_node != ~0u ? 1 : 0);
-+		if (uim_node != 0 && tulip_cell_sim_slot <= 0) {
++		cell_log("ctl: cellular enabled (sim=%d dms=%d nas=%d wds=%d uim_p=%#x)",
++		    tulip_cell_sim_slot, dms_have ? 1 : 0, nas_srv_node != ~0u ? 1 : 0, wds_srv_node != ~0u ? 1 : 0, uim_port);
++		if (uim_port != 0 && tulip_cell_sim_slot <= 0) {
 +			uint8_t getu[11] = { 0, 3, 0, 0x2f, 0, 4, 0, 0x10, 1, 0, 0 };
++			uint8_t slots[7] = { 0, 5, 0, 0x47, 0, 0, 0 };
 +			qrtr_send(QRTR_TYPE_DATA, PORT_UIMC, uim_node, uim_port, getu, sizeof(getu));
++			qrtr_send(QRTR_TYPE_DATA, PORT_UIMC, uim_node, uim_port, slots, sizeof(slots));
 +		}
 +		if (dms_have) {
 +			uint8_t getd[7] = { 0, 9, 0, 0x2d, 0, 0, 0 };
@@ -1023,7 +1084,18 @@ index 9b2ebaa..ee4707d 100644
 +	} else if (cmd & 4u) {
 +		lv_cell_ipa_probe(1);
 +	}
-+	if (!lv_cell_on() || g_ms < 8000) {
++	if (!lv_cell_on() || g_ms < 3000) {
++		return;
++	}
++	/* Re-query UIM after SIM power-up/ATR (0.5 s initial query is often too early!) */
++	if (uim_port != 0 && tulip_cell_sim_slot <= 0 && uim_retry_cnt < 5 && g_ms >= uim_next_ms) {
++		uint8_t getu[11] = { 0, 3, 0, 0x2f, 0, 4, 0, 0x10, 1, 0, 0 };
++		uim_retry_cnt++;
++		uim_next_ms = g_ms + 3000u;
++		cell_log("UIM re-query #%u (t=%u.%03u s, node=%u port=%#x)", uim_retry_cnt, g_ms / 1000, g_ms % 1000, uim_node, uim_port);
++		qrtr_send(QRTR_TYPE_DATA, PORT_UIMC, uim_node, uim_port, getu, sizeof(getu));
++	}
++	if (g_ms < 8000) {
 +		return;
 +	}
 +	if (lv_ipa_probe_en != 0 && !ipa_probed && g_ms >= 9000) {
@@ -1179,7 +1251,7 @@ index 9b2ebaa..ee4707d 100644
  static bool
  svc_rx(uint32_t src_node, uint32_t src_port, uint32_t dst_port, const uint8_t *data, uint32_t len)
  {
-@@ -7092,6 +8033,23 @@ svc_rx(uint32_t src_node, uint32_t src_port, uint32_t dst_port, const uint8_t *d
+@@ -7092,6 +8082,23 @@ svc_rx(uint32_t src_node, uint32_t src_port, uint32_t dst_port, const uint8_t *d
  		LOG("dms mode: answer to %#x, %u bytes: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x", msg, len, len > 7 ? data[7] : 0,
  		    len > 8 ? data[8] : 0, len > 9 ? data[9] : 0, len > 10 ? data[10] : 0, len > 11 ? data[11] : 0, len > 12 ? data[12] : 0,
  		    len > 13 ? data[13] : 0, len > 14 ? data[14] : 0, len > 15 ? data[15] : 0, len > 16 ? data[16] : 0, len > 17 ? data[17] : 0);
