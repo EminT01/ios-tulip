@@ -123,3 +123,9 @@ Tüm OC'ler varsayılan kapalı (`lv_max_oc=0`, `=1` ile açılır). Canlı kont
 - **4-Step GPU (`2039`):** `150/200/300/430 MHz` doğrulandı; >430 MHz (`2037`/`2038`) kapalı.
 - **eMMC HS400 ES (`2040`/`2041`):** 14LPP DLL + `RCLK_TOGGLE` (`0x258|=2`), `lv_emmc_hs400=1/2` doğrulandı (`t:3`, `rcg:507` 384/192 MHz DDR, `st:985`, `37.8°C`).
 - **Not:** Testlerde `lv_emmc_cache` kapalı tutulmalı; `TulipIPA` `/api/reregister` (7/7 OK).
+
+### 2026-12-30 — Wi-Fi Reboot Fix (`2042`), Upstream `1621–1626`, `TulipIPA` & 4G LTE (`2027`)
+- **Wi-Fi (`2042`, doğrulandı):** `topaz_wlan_leave()` + WCN3990 RPM kapatma + PMIC hard reset (`ud_pon_type=7`, `tl_hard_reboot=0`). Üst üste 2 reboot'ta oto bağlandı.
+- **eMMC (`2041`):** HS400 ES varsayılan açık (`hs4=2`); `2037`/`2038` silindi.
+- **Upstream & 4G (`2027`):** `1621–1626` + `lvfs.py`; Turkcell LTE (`286-01`, `rat=8`) + `IPA v3.1 BAM OK` (`ee0=0x8009f83f`).
+- **Diğer:** `TulipIPA` Web/native `FilesVC` (`fs.h`) ve `docs/GPU-OC-POSTMORTEM.md` eklendi.

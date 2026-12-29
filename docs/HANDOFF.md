@@ -123,3 +123,9 @@ All OCs default OFF (`lv_max_oc=0`, opt-in `=1`). Live check: `sysctl kern.tulip
 - **4-Step GPU (`2039`):** `150/200/300/430 MHz` verified (`gpu=150/430MHz`); >430 MHz (`2037`/`2038`) closed.
 - **eMMC HS400 ES (`2040`/`2041`):** 14LPP DLL + `RCLK_TOGGLE` (`0x258|=2`), `lv_emmc_hs400=1/2` verified (`t:3`, `rcg:507` 384/192 MHz DDR, `st:985`, `37.8°C`).
 - **Note:** Keep `lv_emmc_cache` OFF on test builds; added `TulipIPA` `/api/reregister` (7/7 OK).
+
+### 2026-12-30 — Wi-Fi Fix (`2042`), Upstream `1621–1626`, `TulipIPA` & 4G (`2027`)
+- **Wi-Fi (`2042`, verified):** `topaz_wlan_leave()` + RPM off + PMIC hard reset (`ud_pon_type=7`, `tl_hard_reboot=0`); auto-connects across consecutive reboots.
+- **eMMC (`2041`):** HS400 ES default ON (`hs4=2`); removed `2037`/`2038`.
+- **Upstream & 4G (`2027`):** `1621–1626` + `lvfs.py`; Turkcell LTE (`286-01`, `rat=8`) + `IPA v3.1 BAM OK` (`ee0=0x8009f83f`).
+- **Other:** `TulipIPA` Web/native `FilesVC` (`fs.h`), `docs/GPU-OC-POSTMORTEM.md`.

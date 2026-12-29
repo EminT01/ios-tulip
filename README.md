@@ -37,8 +37,8 @@ _Last updated: 2026-12-28_
 | ✅ | GPU | Adreno 509 (150/200/300/430 MHz 4-step governor (`2039`), `-100 mV` CX uV via `lv_gfx_lvl=0x100`), `LVMetal` + Mesa, `2036` 828×1792 GPU pool + MDP5 QSEED3 direct scanout (`direct 53 copied 0`, `pool 43 MB`) |
 | ✅ | Display, touch, haptics | 1080×2280, 60 Hz, `@2x` 828×1792 canvas |
 | ✅ | Camera | Rear (`S5K2L7`) + front (`S5K3T1`), photo, video, fast hot-switch (`lv_cam_hot=1`); rear depth (`S5K5E8`) verified |
-| ✅ | Wi-Fi, audio, modem | TAS2557 amp, 3.5 mm jack auto-detect (`1277`/`1280`) |
-| ✅ | Storage | eMMC 5.1, journaled HFS+, `2040`/`2041` HS400 + Enhanced Strobe (`lv_emmc_hs400=1/2`, 384/192 MHz DDR), `2034` telemetry, `2035` HW write cache (`lv_emmc_cache=1`, keep OFF on test builds) |
+| ✅ | Wi-Fi, audio, modem | TAS2557 amp, 3.5 mm jack (`1277`/`1280`), `2042` Wi-Fi reboot fix (`topaz_wlan_leave` + PMIC hard reset `ud_pon_type=7`) |
+| ✅ | Storage | eMMC 5.1, journaled HFS+, `2040`/`2041` HS400 + Enhanced Strobe (`lv_emmc_hs400=2` default ON, 384/192 MHz DDR), `2034` telemetry, `2035` HW write cache (`lv_emmc_cache=1`, keep OFF on test builds) |
 | ✅ | Kernel-side default boot-args | patch `2011` (`tulip_defaults=0` to disable) |
 | ✅ | Bluetooth | WCN3990 UART1 @ 3.2 Mbit/s, A2DP audio (`tulip-mixed-gpu-cam-bt.adt`, `2015`) |
 | ✅ | On-device IPA installer | `TulipIPA.app` (`2013`) — installs decrypted `.ipa`s |
@@ -108,7 +108,7 @@ flowchart LR
 | [`tools/`](tools/) | ADT generation, payload packing, rootfs and debug tools |
 | [`userland/`](userland/) | GPU stack (EAGL/Mesa) and LVMetal |
 | [`docs/`](docs/) | Hardware notes, plans and write-ups |
-| `userland/tulip-ipa` / `tulip-settings` / `tulip-ir` | Wi-Fi `.ipa` dashboard, live `kern.tulip.*` cockpit (`2024`), Front White LED & `GPIO 24` IR blaster (`2025`) |
+| `userland/tulip-ipa` / `tulip-settings` / `tulip-ir` | Wi-Fi `.ipa` + Web/native File Manager (`fs.h`/`FilesVC`) + Messenger, live `kern.tulip.*` cockpit (`2024`), Front White LED & `GPIO 24` IR blaster (`2025`) |
 | `tools/mkadt_tulip_mixed.py` | Generates the device tree. The prebuilt result with Bluetooth is `tools/tulip-mixed-gpu-cam-bt.adt` |
 
 The `old-main` branch keeps the original 4K, CPU-rendered port for reference.
