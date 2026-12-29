@@ -101,3 +101,9 @@ Bir gün `588 MHz` dosyası tekrar açılırsa tahmine dayalı yama yazmak yerin
    - ABL'nin bıraktığı gerçek `MDP5` saat frekansını okuyup `412.5 MHz`'e (DTB tavanı) yükseltmek ve `VBIF+0xac`'nin neden `0` kaldığını (`0x8040` yazılabilirliği / clock-enable) kontrol etmek.
 4. **`PM660L S3` (`VDD_CX`) Forced-PWM Testi:**
    - `465 MHz` öncesi `VDD_CX` regülatörünü auto-PFM yerine forced-PWM moduna alıp `dV/dt` droop kaynaklı DSI PHY faz kaymasını elemek.
+
+## 6. Kod Denetimi & `lv_gpu_cap=400` Testi (2026-12-29)
+- **Speed Bin (`sdm660-gpu.dtsi`):** `0x5a = 430 MHz` (bu cihaz), `0x7a = 585 MHz`, `0x87 = 647 MHz`.
+- **Düzeltmeler:** Kodda `GPLL0` parkı zaten var (PLL geçiş glitch'i elendi); `2037` yanlış offset yüzünden geri alındı (`f47ba70`); `5d4b45f` öncesi 465/510/588 testleri aslında 600 MHz çalıştırıyordu.
+- **Ayırıcı Test (`lv_gpu_hi=465 lv_gpu_cap=400 lv_gpu_4step=0`):** `gpu=300/465MHz cx=900mV mx=948mV ma=0 pllL=48` — **ekran tertemiz!** `PLL0=930 MHz`, `MX=948 mV`, `ma=0` masum; bozulma yalnızca GPU mux'ı `GPLL0`'dan (300 MHz) `PLL0`'a (465 MHz) geçtiğinde başlıyor.
+- **Doğru Teşhis Register'ları:** MDP5 `0x0c901014` (b26 underrun, b27 vsync; clear `0x0c901018`), DSI `0x0c99400c` (mask `0xcccc4409`).
