@@ -89,6 +89,8 @@ static const char *kWebHTML =
 "<button onclick=sendC()>Gonder</button><button onclick=getClip()>Pano Cek</button><button onclick=getKlog()>SWEETLOG</button><button onclick=getOC()>OC</button><button onclick=getCell(1)>4G</button><button onclick=getCell(2)>4G Retry</button><button onclick=getCell(10)>IPA</button></div>"
 "<div class=c><div id=dz onclick=fi.click()>Drag & Drop .ipa here (or click)</div><input id=fi type=file accept=.ipa hidden><div id=up></div></div>"
 "<div class=c><b>Installed Apps</b><div id=apps></div></div>"
+"<div class=c><b>Dosya Yoneticisi</b> <input id=fp value=/private/var/mobile style='width:50%;padding:4px;background:#010409;color:#fff;border:1px solid #30363d;border-radius:6px'><button onclick=lsF()>Git</button><button onclick=upD()>Ust</button><button onclick=fu.click()>Yukle</button><input id=fu type=file hidden><div id=fl style='max-height:220px;overflow:auto;margin-top:8px;font:12px monospace'></div></div>"
+
 "<div class=c><b>Live Wi-Fi Logs</b> <button onclick=loadLogs()>Refresh</button><pre id=lg></pre></div>"
 "<script>const $=i=>document.getElementById(i);"
 "async function loadSt(){const s=await(await fetch('/api/status')).json();"
@@ -105,17 +107,22 @@ static const char *kWebHTML =
 "function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}"
 "function cpTxt(t){if(navigator.clipboard&&isSecureContext)return navigator.clipboard.writeText(t);const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();document.execCommand('copy');a.remove();}"
 "async function loadChat(){const a=await(await fetch('/api/chat')).json();$('cb').innerHTML=a.map(x=>`<div>[${x.t}] <b>${esc(x.s)}</b>: ${esc(x.m)}</div>`).join('')||'Mesaj yok';$('cb').scrollTop=$('cb').scrollHeight;}"
-"async function sendC(){const v=$('cm').value;if(!v)return;$('cm').value='';await fetch('/api/chat?copy=1',{method:'POST',body:v});loadChat();}"
+"async function sendC(){const v=$('cm').value;if(!v)return;$('cm').value='';await fetch('/api/chat?copy=1',{method:'POST',body:v});loadChat();lsF();}"
 "async function getClip(){const t=await(await fetch('/api/clip')).text();$('cm').value=t;cpTxt(t);}"
 "async function getKlog(){$('lg').textContent=await(await fetch('/api/klog')).text();}"
 "async function getOC(){const t=await(await fetch('/api/oc')).text();$('lg').textContent=t;cpTxt(t);}"
 "async function getCell(c){const u=c!==undefined?'/api/cell?ctl='+c:'/api/cell';const t=await(await fetch(u)).text();$('lg').textContent=t;cpTxt(t);loadSt();}"
+"async function lsF(d){if(d)$('fp').value=d;const p=$('fp').value||'/';const a=await(await fetch('/api/fs/ls?v='+encodeURIComponent(p))).json();$('fl').innerHTML=a.map(x=>{const f=(p==='/'?'':p)+'/'+x.n;return x.d?`<div>[D] <a href=# onclick=\"lsF('${f}');return false\" style=color:#58a6ff>${esc(x.n)}</a></div>`:`<div>${esc(x.n)} (${x.s}B) <a href=\"/api/fs/get?v=${encodeURIComponent(f)}\" style=color:#3fb950>Indir</a> <a href=# onclick=\"rmF('${f}');return false\" style=color:#f85149>Sil</a></div>`;}).join('')||'Bos';}"
+"function upD(){const p=$('fp').value.replace(/[/]+$/,'');lsF(p.slice(0,p.lastIndexOf('/'))||'/');}"
+"async function rmF(f){if(confirm('Sil: '+f+'?')){await fetch('/api/fs/rm?v='+encodeURIComponent(f));lsF();}}"
+"fu.onchange=async()=>{const f=fu.files[0];if(!f)return;const p=($('fp').value==='/'?'':$('fp').value)+'/'+f.name;await fetch('/api/fs/put?v='+encodeURIComponent(p),{method:'POST',body:f});lsF();};"
 "dz.ondragover=e=>{e.preventDefault();};dz.ondrop=e=>{e.preventDefault();send(e.dataTransfer.files[0]);};"
 "fi.onchange=()=>send(fi.files[0]);loadSt();loadApps();loadLogs();loadChat();setInterval(()=>{loadSt();loadChat();},2500);</script></body></html>";
 static NSString *qval(NSString *p) {
   NSRange r = [p rangeOfString:@"?v="]; if (r.location == NSNotFound) return @"";
   return [[p substringFromIndex:r.location + 3] stringByRemovingPercentEncoding] ?: @"";
 }
+#include "fs.h"
 static void handleClient(int fd) {
   char h[4096]; int hl = 0; char *bd = NULL;
   while (hl < 4095) { ssize_t n = read(fd, h + hl, 4095 - hl); if (n <= 0) break; hl += (int)n; h[hl] = 0; if ((bd = strstr(h, "\r\n\r\n"))) break; }
@@ -125,6 +132,7 @@ static void handleClient(int fd) {
   if ([p isEqualToString:@"/api/status"]) { sendRes(fd, 200, "application/json", apiStatus()); close(fd); return; }
   if ([p isEqualToString:@"/api/apps"]) { sendRes(fd, 200, "application/json", apiApps()); close(fd); return; }
   if (handleChatAPI(fd,m,p,h,hl,bd)) return;
+  if(handleFSAPI(fd,m,p,h,hl,bd))return;
   if ([p isEqualToString:@"/api/reregister"]) {
     NSMutableString *o=[NSMutableString string];
     NSString *d=@"/private/var/mobile/Applications";
