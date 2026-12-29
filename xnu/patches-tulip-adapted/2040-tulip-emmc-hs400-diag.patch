@@ -53,7 +53,7 @@ diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
 +extern unsigned int tulip_emmc_ddr;
  static void sweet_log_start(void);
  static void tulip_sync_start(void);     /* TULIP 2007 */
-@@ -684,5 +690,12 @@
+@@ -684,3 +690,9 @@
  	    ver, caps, hc1, hc2, present, cqcfg);
  	tulip_emmc_hc2 = hc2;
 +	tulip_emmc_dll = sd_rd(0x200);
@@ -63,7 +63,7 @@ diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
 +	{ volatile uint32_t *g = (volatile uint32_t *)ml_io_map(0x00116000, 0x1000);
 +	  if (g) tulip_emmc_rcg = g[0x30 / 4]; }
  	if (cqcfg & 1) {
-@@ -748,4 +761,5 @@
+@@ -748,3 +761,4 @@
  	tulip_emmc_timing = ext[185];
  	tulip_emmc_cache = su.cache_on ? 1 : 0;
 +	tulip_emmc_dt = (unsigned int)ext[196] | ((unsigned int)ext[184] << 8);
