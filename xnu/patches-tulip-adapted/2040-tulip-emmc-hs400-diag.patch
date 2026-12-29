@@ -63,8 +63,8 @@ diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
 +	{ volatile uint32_t *g = (volatile uint32_t *)ml_io_map(0x00116000, 0x1000);
 +	  if (g) tulip_emmc_rcg = g[0x30 / 4]; }
  	if (cqcfg & 1) {
-@@ -748,3 +761,4 @@
- 	tulip_emmc_timing = ext[185];
+@@ -758,3 +771,4 @@
+ 	}
  	tulip_emmc_cache = su.cache_on ? 1 : 0;
 +	tulip_emmc_dt = (unsigned int)ext[196] | ((unsigned int)ext[184] << 8);
  	if (part & 7) {
