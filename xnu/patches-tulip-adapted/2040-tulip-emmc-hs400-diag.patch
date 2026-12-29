@@ -1,0 +1,70 @@
+From: tulip <tulip@localhost>
+Subject: [PATCH] tulip: 2040 read-only eMMC HS400/V5/RCG telemetry
+
+---
+diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
+--- a/bsd/dev/redwood_net.c
++++ b/bsd/dev/redwood_net.c
+@@ -601,4 +601,10 @@
+ extern int tulip_emmc_cache;
+ extern unsigned int tulip_emmc_hc2;
++extern unsigned int tulip_emmc_dt;
++extern unsigned int tulip_emmc_rcg;
++extern unsigned int tulip_emmc_dll;
++extern unsigned int tulip_emmc_st;
++extern unsigned int tulip_emmc_vs;
++extern unsigned int tulip_emmc_ddr;
+ extern int tulip_oc_vfe_mhz;
+ extern int tulip_oc_cpp_mhz;
+@@ -620,4 +626,10 @@
+ int tulip_emmc_cache = -1;
+ unsigned int tulip_emmc_hc2 = 0;
++unsigned int tulip_emmc_dt = 0;
++unsigned int tulip_emmc_rcg = 0;
++unsigned int tulip_emmc_dll = 0;
++unsigned int tulip_emmc_st = 0;
++unsigned int tulip_emmc_vs = 0;
++unsigned int tulip_emmc_ddr = 0;
+ int tulip_oc_vfe_mhz = 120;
+ int tulip_oc_cpp_mhz = 300;
+@@ -633,4 +645,4 @@
+ 	n = snprintf(buf, sizeof(buf),
+ 	    "cpu=%d/%dMHz gpu=%u/%uMHz disp=%dHz touch=%dHz(%dkHz) ddr=%dMHz "
+-	    "bus=snoc:%d/cnoc:%d/per:%d/mm:%d/agg:%dMHz emmc=%dKB(bw:%d/t:%d/c:%d/hc2:%x) "
++	    "bus=snoc:%d/cnoc:%d/per:%d/mm:%d/agg:%dMHz emmc=%dKB(bw:%d/t:%d/c:%d/hc2:%x/dt:%x/rcg:%x/v5:%x,%x,%x,%x) "
+ 	    "mm=vfe:%d/cpp:%d/jpg:%d/venus:%dMHz cx=%umV mx=%umV ma=%#x ldo=%#x bin=%#x pllL=%u",
+@@ -641,4 +653,4 @@
+ 	    tulip_oc_snoc_mhz, tulip_oc_cnoc_mhz, tulip_oc_periph_mhz,
+ 	    tulip_oc_mmnoc_mhz, tulip_oc_aggnoc_mhz,
+-	    tulip_oc_emmc_kb, tulip_emmc_bw, tulip_emmc_timing, tulip_emmc_cache, tulip_emmc_hc2,
++	    tulip_oc_emmc_kb, tulip_emmc_bw, tulip_emmc_timing, tulip_emmc_cache, tulip_emmc_hc2, tulip_emmc_dt, tulip_emmc_rcg, tulip_emmc_dll, tulip_emmc_st, tulip_emmc_vs, tulip_emmc_ddr,
+ 	    tulip_oc_vfe_mhz, tulip_oc_cpp_mhz, tulip_oc_jpeg_mhz, tulip_oc_venus_mhz,
+diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
+--- a/bsd/dev/sweet_ufs.c
++++ b/bsd/dev/sweet_ufs.c
+@@ -60,4 +60,10 @@
+ extern int tulip_emmc_cache;
+ extern unsigned int tulip_emmc_hc2;
++extern unsigned int tulip_emmc_dt;
++extern unsigned int tulip_emmc_rcg;
++extern unsigned int tulip_emmc_dll;
++extern unsigned int tulip_emmc_st;
++extern unsigned int tulip_emmc_vs;
++extern unsigned int tulip_emmc_ddr;
+ static void sweet_log_start(void);
+ static void tulip_sync_start(void);     /* TULIP 2007 */
+@@ -684,5 +690,12 @@
+ 	    ver, caps, hc1, hc2, present, cqcfg);
+ 	tulip_emmc_hc2 = hc2;
++	tulip_emmc_dll = sd_rd(0x200);
++	tulip_emmc_st = sd_rd(0x208);
++	tulip_emmc_vs = sd_rd(0x20c);
++	tulip_emmc_ddr = sd_rd(0x258);
++	{ volatile uint32_t *g = (volatile uint32_t *)ml_io_map(0x00116000, 0x1000);
++	  if (g) tulip_emmc_rcg = g[0x30 / 4]; }
+ 	if (cqcfg & 1) {
+@@ -748,4 +761,5 @@
+ 	tulip_emmc_timing = ext[185];
+ 	tulip_emmc_cache = su.cache_on ? 1 : 0;
++	tulip_emmc_dt = (unsigned int)ext[196] | ((unsigned int)ext[184] << 8);
+ 	if (part & 7) {
