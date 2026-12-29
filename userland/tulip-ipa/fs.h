@@ -36,3 +36,46 @@ static BOOL handleFSAPI(int fd, const char *m, NSString *p, char *h, int hl, cha
   }
   return NO;
 }
+@interface FilesVC : UIViewController <UITableViewDataSource, UITableViewDelegate>
+@property NSString *dir; @property NSArray *it; @property UITableView *tb; @property UILabel *pl;
+@end
+@implementation FilesVC
+- (void)viewDidLoad {
+  [super viewDidLoad]; self.view.backgroundColor=TRGB(12,12,16);
+  UIStackView *s=[UIStackView new]; s.axis=1; s.spacing=8; s.translatesAutoresizingMaskIntoConstraints=NO;
+  [self.view addSubview:s]; UILayoutGuide *g=self.view.safeAreaLayoutGuide;
+  [NSLayoutConstraint activateConstraints:@[[s.topAnchor constraintEqualToAnchor:g.topAnchor constant:6],[s.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-6],[s.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:12],[s.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-12]]];
+  self.dir=@"/private/var/mobile"; self.pl=[UILabel new]; self.pl.textColor=TRGB(100,210,255); self.pl.font=[UIFont monospacedSystemFontOfSize:12 weight:1];
+  UIStackView *r=[[UIStackView alloc]initWithArrangedSubviews:@[mkBtn(@"Ust",TRGB(40,44,56),self,@selector(up)),mkBtn(@"/",TRGB(40,44,56),self,@selector(rt)),mkBtn(@"X",TRGB(90,30,30),self,@selector(cls))]];
+  r.distribution=1; r.spacing=6; self.tb=[UITableView new]; self.tb.backgroundColor=TRGB(18,18,24); self.tb.layer.cornerRadius=10; self.tb.dataSource=self; self.tb.delegate=self;
+  for(id v in @[self.pl,r,self.tb])[s addArrangedSubview:v]; [self ref];
+}
+- (void)ref { self.pl.text=self.dir; self.it=[[NSFileManager.defaultManager contentsOfDirectoryAtPath:self.dir error:nil] sortedArrayUsingSelector:@selector(compare:)]?:@[]; [self.tb reloadData]; }
+- (void)up { self.dir=[self.dir stringByDeletingLastPathComponent]?:@"/"; if(!self.dir.length)self.dir=@"/"; [self ref]; }
+- (void)rt { self.dir=@"/"; [self ref]; }
+- (void)cls { [self dismissViewControllerAnimated:YES completion:nil]; }
+- (NSInteger)tableView:(UITableView*)t numberOfRowsInSection:(NSInteger)s { return self.it.count; }
+- (UITableViewCell*)tableView:(UITableView*)t cellForRowAtIndexPath:(NSIndexPath*)ip {
+  UITableViewCell *c=[t dequeueReusableCellWithIdentifier:@"f"]?:[[UITableViewCell alloc]initWithStyle:0 reuseIdentifier:@"f"];
+  NSString *n=self.it[ip.row], *fp=[self.dir stringByAppendingPathComponent:n]; BOOL d=NO;
+  [NSFileManager.defaultManager fileExistsAtPath:fp isDirectory:&d];
+  c.backgroundColor=UIColor.clearColor; c.textLabel.font=[UIFont monospacedSystemFontOfSize:13 weight:0];
+  c.textLabel.textColor=d?TRGB(100,180,255):UIColor.whiteColor;
+  c.textLabel.text=d?[NSString stringWithFormat:@"[D] %@",n]:n; return c;
+}
+- (void)tableView:(UITableView*)t didSelectRowAtIndexPath:(NSIndexPath*)ip {
+  [t deselectRowAtIndexPath:ip animated:YES]; NSString *fp=[self.dir stringByAppendingPathComponent:self.it[ip.row]]; BOOL d=NO;
+  [NSFileManager.defaultManager fileExistsAtPath:fp isDirectory:&d]; if(d){self.dir=fp;[self ref];return;}
+  UIAlertController *a=[UIAlertController alertControllerWithTitle:fp.lastPathComponent message:fp preferredStyle:0];
+  [a addAction:[UIAlertAction actionWithTitle:@"Oku" style:0 handler:^(UIAlertAction *x){
+    NSString *tx=[NSString stringWithContentsOfFile:fp encoding:4 error:nil]?:@"(Ikili dosya)";
+    if(tx.length>3000)tx=[tx substringToIndex:3000];
+    UIAlertController *v=[UIAlertController alertControllerWithTitle:fp.lastPathComponent message:tx preferredStyle:1];
+    [v addAction:[UIAlertAction actionWithTitle:@"OK" style:1 handler:nil]]; [self presentViewController:v animated:YES completion:nil];
+  }]];
+  [a addAction:[UIAlertAction actionWithTitle:@"Yolu Kopyala" style:0 handler:^(UIAlertAction *x){UIPasteboard.generalPasteboard.string=fp;}]];
+  [a addAction:[UIAlertAction actionWithTitle:@"Sil" style:2 handler:^(UIAlertAction *x){if(fp.length>5)[NSFileManager.defaultManager removeItemAtPath:fp error:nil];[self ref];}]];
+  [a addAction:[UIAlertAction actionWithTitle:@"Iptal" style:1 handler:nil]];
+  [self presentViewController:a animated:YES completion:nil];
+}
+@end

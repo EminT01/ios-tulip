@@ -132,6 +132,7 @@ static NSString *installIPA(NSURL *url, NSMutableString *log) {
     });
 }
 - (void)openChat { [self presentViewController:[ChatVC new] animated:YES completion:nil]; }
+- (void)openFiles { [self presentViewController:[FilesVC new] animated:YES completion:nil]; }
 - (void)showCell {
     self.tv.text = [NSString stringWithFormat:@"TulipIPA v2\nWeb UI: http://%@:8080\n\n%@", wifiIP(), cellSnapshot()];
 }
