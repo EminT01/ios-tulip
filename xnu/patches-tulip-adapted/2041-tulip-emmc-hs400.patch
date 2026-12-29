@@ -1,11 +1,11 @@
 From: tulip <tulip@localhost>
-Subject: [PATCH] tulip: 2041 opt-in eMMC HS400 (lv_emmc_hs400=1/2)
+Subject: [PATCH] tulip: 2041 opt-in eMMC HS400 14LPP DLL init
 
 ---
 diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
 --- a/bsd/dev/sweet_ufs.c
 +++ b/bsd/dev/sweet_ufs.c
-@@ -759,3 +759,38 @@
+@@ -759,3 +759,47 @@
  	tulip_emmc_cache = su.cache_on ? 1 : 0;
  	tulip_emmc_dt = (unsigned int)ext[196] | ((unsigned int)ext[184] << 8);
 +	{
@@ -29,17 +29,26 @@ diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
 +				sd_wr(0x20c, (vs & ~((3u<<8)|(7u<<19)|2u)) | (3u<<8) | (1u<<18) | si);
 +				g[0x30/4] = 0x507u; g[0x2c/4] |= 1u;
 +				for (int i=0; i<500 && (g[0x2c/4]&1u); i++) delay(1);
-+				delay(100); sd_wr(0x25c, 0x80040873u);
-+				sd_wr(0x254, sd_rd(0x254) | 1u);
++				delay(100); sd_wr(0x200, sd_rd(0x200) & ~(1u<<18));
++				sd_wr(0x254, sd_rd(0x254) | (1u<<21));
++				sd_wr(0x200, sd_rd(0x200) | (1u<<30) | (1u<<29));
++				uint32_t c2 = sd_rd(0x254), mf = (c2 & (1u<<18)) ? 80u : 40u;
++				sd_wr(0x254, (c2 & ~(0xffu<<10)) | (mf<<10));
++				sd_wr(0x200, sd_rd(0x200) & ~((1u<<30)|(1u<<29))); delay(10);
++				sd_wr(0x254, sd_rd(0x254) & ~(1u<<21));
++				sd_wr(0x200, sd_rd(0x200) | (1u<<16) | (1u<<18));
 +				int lk = 0;
-+				for (int i=0; i<5000; i++) { if (sd_rd(0x208)&(1u<<11)) { lk=1; break; } delay(10); }
++				for (int i=0; i<5000; i++) { if (sd_rd(0x208)&(1u<<7)) { lk|=1; break; } delay(10); }
++				sd_wr(0x25c, 0x80040873u); sd_wr(0x254, sd_rd(0x254) | 1u);
++				for (int i=0; i<5000; i++) { if (sd_rd(0x208)&(1u<<11)) { lk|=2; break; } delay(10); }
 +				if (ps) sd_wr(0x20c, sd_rd(0x20c) | 2u);
 +				int e4 = mmc_cmd(8, 0, R1, xfer, 1, 0, NULL);
 +				tulip_emmc_timing = ext[185]; tulip_emmc_hc2 = sd_rd(SDHCI_HOST_CTRL2);
 +				tulip_emmc_rcg = g[0x30/4]; tulip_emmc_st = sd_rd(0x208);
 +				tulip_emmc_vs = sd_rd(0x20c); tulip_emmc_ddr = sd_rd(0x25c);
-+				printf("SWEET EMMC HS400: e=%d/%d/%d/%d lk=%d t=%u rcg=%#x st=%#x vs=%#x\n",
-+				    e1, e2, e3, e4, lk, ext[185], tulip_emmc_rcg, tulip_emmc_st, tulip_emmc_vs);
++				printf("SWEET EMMC HS400: e=%d/%d/%d/%d lk=%d t=%u rcg=%#x st=%#x c2=%#x\n",
++				    e1, e2, e3, e4, lk, ext[185], tulip_emmc_rcg, tulip_emmc_st, sd_rd(0x254));
++				if (e1 || e2 || e3 || e4 || lk != 3) delay(5000000);
 +			}
 +		}
 +	}
