@@ -117,7 +117,9 @@ All OCs default OFF (`lv_max_oc=0`, opt-in `=1`). Live check: `sysctl kern.tulip
 - **SMB1351 (`2032`):** Full `0x08..0x77` scan on `i2c@c176000` (`GPIO 6/7`) found only `0x60` (`FAN53526`); SMB1351 unpopulated on this board, PM660 handles all fast charging.
 - **PSCI 1.0 (`2033`):** `cpu_idle()` `0x22` (`v=0x10000 f=0x3`) verified screen-off (`g=61918 s=9487`) and always-on (`m=2`) with **0 errors**.
 
-### 2026-12-29 — 60 FPS Direct Scanout (`2036`), eMMC Cache (`2034`/`2035`) & GPU >430 (`2037`)
+### 2026-12-29 — 60 FPS Direct Scanout (`2036`), eMMC Cache (`2034`/`2035`) & 4-Step GPU (`2039`) & HS400 ES (`2040`/`2041`)
 - **60 FPS (`2036`, verified):** Unlocked GPU pool + MDP5 QSEED3 direct scanout for `828×1792`: `direct 0 copied 27` → **`direct 53 copied 0`**, **`pool 43/43 MB`**, flush **`633 MB/5s → 32 KB/5s`**, **27 → 53 FPS**, Silver `90% → 2–8%`, `51–53 °C`.
 - **eMMC & QC 3.0:** `2034`/`2035` (`lv_emmc_cache=1`), `1611–1619` sync, and PM660 peak **`+3507 mA (+15.35 W)`** verified.
-- **GPU >430 (`2037`, testing):** Ruled out LDO/CX/memacc/VCO/DDR-Bus; `rec 0/0` with `dsi_video_mode` H-sync rolling (MDP5 underrun). `2037`: `lv_gpu_pll_ctl=1` + `lv_mdp_qos=1`.
+- **4-Step GPU (`2039`):** `150/200/300/430 MHz` verified (`gpu=150/430MHz`); >430 MHz (`2037`/`2038`) closed.
+- **eMMC HS400 ES (`2040`/`2041`):** 14LPP DLL + `RCLK_TOGGLE` (`0x258|=2`), `lv_emmc_hs400=1/2` verified (`t:3`, `rcg:507` 384/192 MHz DDR, `st:985`, `37.8°C`).
+- **Note:** Keep `lv_emmc_cache` OFF on test builds; added `TulipIPA` `/api/reregister` (7/7 OK).

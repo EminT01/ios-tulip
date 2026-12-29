@@ -34,11 +34,11 @@ _Last updated: 2026-12-28_
 |:-:|---|---|
 | ✅ | SpringBoard, apps, keyboard, Safari | [Safari black-screen write-up](docs/SAFARI-BLACK-SCREEN-FIX.md) |
 | ✅ | 8 cores | 4× Gold (16K pages) 300 MHz–2.457 GHz + 4× Silver (4K) 300 MHz–2.016 GHz; gradual governor + 600 MHz PLL-off + uV (`2018`/`2019`/`2021`) & kernel-only thermal (`lv_therm_ios=0`) |
-| ✅ | GPU | Adreno 509 (430 MHz active / 300/150 MHz idle, `2026`, `-100 mV` CX uV via `lv_gfx_lvl=0x100`), `LVMetal` + Mesa, `2036` 828×1792 GPU pool + MDP5 QSEED3 direct scanout (`direct 53 copied 0`, `pool 43 MB`) |
+| ✅ | GPU | Adreno 509 (150/200/300/430 MHz 4-step governor (`2039`), `-100 mV` CX uV via `lv_gfx_lvl=0x100`), `LVMetal` + Mesa, `2036` 828×1792 GPU pool + MDP5 QSEED3 direct scanout (`direct 53 copied 0`, `pool 43 MB`) |
 | ✅ | Display, touch, haptics | 1080×2280, 60 Hz, `@2x` 828×1792 canvas |
 | ✅ | Camera | Rear (`S5K2L7`) + front (`S5K3T1`), photo, video, fast hot-switch (`lv_cam_hot=1`); rear depth (`S5K5E8`) verified |
 | ✅ | Wi-Fi, audio, modem | TAS2557 amp, 3.5 mm jack auto-detect (`1277`/`1280`) |
-| ✅ | Storage | eMMC 5.1, journaled HFS+, `2034` telemetry + `2035` opt-in HW write cache (`lv_emmc_cache=1`) |
+| ✅ | Storage | eMMC 5.1, journaled HFS+, `2040`/`2041` HS400 + Enhanced Strobe (`lv_emmc_hs400=1/2`, 384/192 MHz DDR), `2034` telemetry, `2035` HW write cache (`lv_emmc_cache=1`, keep OFF on test builds) |
 | ✅ | Kernel-side default boot-args | patch `2011` (`tulip_defaults=0` to disable) |
 | ✅ | Bluetooth | WCN3990 UART1 @ 3.2 Mbit/s, A2DP audio (`tulip-mixed-gpu-cam-bt.adt`, `2015`) |
 | ✅ | On-device IPA installer | `TulipIPA.app` (`2013`) — installs decrypted `.ipa`s |
