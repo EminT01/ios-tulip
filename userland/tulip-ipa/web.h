@@ -116,6 +116,14 @@ static void handleClient(int fd) {
   if ([p isEqualToString:@"/api/status"]) { sendRes(fd, 200, "application/json", apiStatus()); close(fd); return; }
   if ([p isEqualToString:@"/api/apps"]) { sendRes(fd, 200, "application/json", apiApps()); close(fd); return; }
   if (handleChatAPI(fd,m,p,h,hl,bd)) return;
+  if ([p isEqualToString:@"/api/reregister"]) {
+    NSMutableString *o=[NSMutableString string];
+    NSString *d=@"/private/var/mobile/Applications";
+    for (NSString *f in [NSFileManager.defaultManager contentsOfDirectoryAtPath:d error:nil])
+      if ([f hasSuffix:@".app"])
+        [o appendFormat:@"%@: %@\n",f,regApp([d stringByAppendingPathComponent:f],@"System")?@"OK":@"FAIL"];
+    sendRes(fd,200,"text/plain;charset=utf-8",[o dataUsingEncoding:4]); close(fd); return;
+  }
   if ([p isEqualToString:@"/api/logs"]) { sendRes(fd, 200, "text/plain;charset=utf-8", apiLogs()); close(fd); return; }
   if ([p hasPrefix:@"/api/launch"]) {
     NSString *bid = qval(p);
