@@ -5,8 +5,8 @@ Subject: [PATCH] tulip: 2044 power up QUSB2 HS PHY on cold boot
 diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 --- a/bsd/dev/sweet_usb.c
 +++ b/bsd/dev/sweet_usb.c
-@@ -721,4 +721,35 @@
- 	ud.dma_pa = ptoa_64(pn);
+@@ -1828,4 +1828,35 @@
+ 	}
  
 +	/* tulip (2044): power up QUSB2 HS PHY (0x0c012000) before DWC3 soft reset */
 +	{
