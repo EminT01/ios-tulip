@@ -15,15 +15,15 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 +static void tl_qinit(const char *tag) {
 +	if (!tl_qphy) tl_qphy = ml_io_map(0x0c012000ull, 0x400);
 +	if (!tl_qphy) return;
-+	volatile uint8_t *q = (volatile uint8_t *)tl_qphy;
++	volatile uint8_t *q = (volatile uint8_t *)tl_qphy; volatile uint32_t *pd = (volatile uint32_t *)(tl_qphy + 0xb4), *pt = (volatile uint32_t *)(tl_qphy + 0x04);
 +	if (tl_qi) {
 +		static const uint16_t o[] = {0x80,0x84,0x88,0x8c,0x08,0x0c,0x10,0x9c,0x1c,0x18};
 +		static const uint8_t v[] = {0xf8,0xb3,0x83,0xc0,0x30,0x79,0x21,0x14,0x9f,0x00};
 +		q[0xb4] = 0x23; __asm__ volatile ("dsb sy" ::: "memory");
 +		for (unsigned k = 0; k < 10; k++) q[o[k]] = v[k];
 +	}
-+	q[0xb4] &= ~1u; __asm__ volatile ("dsb sy" ::: "memory"); delay(150);
-+	if (!(q[0x38] & 0x20u)) { q[0x04] &= ~0x80u; __asm__ volatile ("dsb sy" ::: "memory"); (void)q[0x04]; delay(110); }
++	*pd &= ~1u; __asm__ volatile ("dsb sy" ::: "memory"); delay(150);
++	if (!(q[0x38] & 0x20u)) { *pt &= ~0x80u; __asm__ volatile ("dsb sy" ::: "memory"); (void)*pt; delay(110); }
 +	if (tl_utmi >= 0) { q[0xc0] = (uint8_t)tl_utmi; __asm__ volatile ("dsb sy" ::: "memory"); }
 +	printf("LV USB: QUSB2 %s: PD %02x ST %02x UTMI %02x\n", tag, q[0xb4], q[0x38], q[0xc0]);
 +}
@@ -63,7 +63,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 +		}
  		ud_where = 2;
  		ud_tx_log();
-@@ -1828,4 +1828,10 @@
+@@ -1828,4 +1828,14 @@
  	}
  
 +	(void)PE_parse_boot_argn("tl_usb_qinit", &tl_qi, sizeof(tl_qi));
@@ -72,5 +72,9 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 +	(void)PE_parse_boot_argn("tl_usb_ep0", &tl_ep0, sizeof(tl_ep0));
 +	(void)PE_parse_boot_argn("tl_usb_dbg", &tl_dbg, sizeof(tl_dbg));
 +	tl_qinit("boot");
++	dwc_wr(GCTL, dwc_rd(GCTL) | 1u);
++	dwc_wr(0xc200, dwc_rd(0xc200) & ~((1u << 6) | (1u << 8)));
++	dwc_wr(0xc2c0, dwc_rd(0xc2c0) & ~(1u << 17));
++	{ vm_offset_t qs0 = ml_io_map(QSCRATCH_PA, 0x100); if (qs0) { uint32_t g = usb_rd(qs0, 0x08); *(volatile uint32_t *)(qs0 + QSCRATCH_HS_PHY_CTRL) = usb_rd(qs0, QSCRATCH_HS_PHY_CTRL) | UTMI_OTG_VBUS_VALID | SW_SESSVLD_SEL; if (!(g & 1u)) { *(volatile uint32_t *)(qs0 + 0x08) = g | 256u; delay(100); *(volatile uint32_t *)(qs0 + 0x08) = g | 263u; delay(100); *(volatile uint32_t *)(qs0 + 0x08) = (g & ~256u) | 7u; delay(100); } } }
  	/* Device controller soft reset (PHY and global setup stay as ABL left them). */
  	dwc_wr(DCTL, DCTL_CSFTRST);
