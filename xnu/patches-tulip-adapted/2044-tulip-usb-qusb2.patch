@@ -81,6 +81,6 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 +	dwc_wr(GCTL, dwc_rd(GCTL) | 1u);
 +	dwc_wr(0xc200, dwc_rd(0xc200) & ~((1u << 6) | (1u << 8)));
 +	dwc_wr(0xc2c0, dwc_rd(0xc2c0) & ~(1u << 17));
-+	{ vm_offset_t qs0 = ml_io_map(QSCRATCH_PA, 0x100); if (qs0) { uint32_t g = usb_rd(qs0, 0x08); *(volatile uint32_t *)(qs0 + QSCRATCH_HS_PHY_CTRL) = usb_rd(qs0, QSCRATCH_HS_PHY_CTRL) | UTMI_OTG_VBUS_VALID | SW_SESSVLD_SEL; if (!(g & 1u)) { *(volatile uint32_t *)(qs0 + 0x08) = g | 256u; delay(100); *(volatile uint32_t *)(qs0 + 0x08) = g | 263u; delay(100); *(volatile uint32_t *)(qs0 + 0x08) = (g & ~256u) | 7u; delay(100); } } }
++	{ vm_offset_t qs0 = ml_io_map(QSCRATCH_PA, 0x100); if (qs0) { uint32_t g = usb_rd(qs0, 0x08); *(volatile uint32_t *)(qs0 + QSCRATCH_HS_PHY_CTRL) = usb_rd(qs0, QSCRATCH_HS_PHY_CTRL) | UTMI_OTG_VBUS_VALID | SW_SESSVLD_SEL; { *(volatile uint32_t *)(qs0 + 0x08) = g | 256u; delay(200); *(volatile uint32_t *)(qs0 + 0x08) = g | 265u; delay(200); *(volatile uint32_t *)(qs0 + 0x08) = (g & ~256u) | 9u; delay(200); } } }
  	/* Device controller soft reset (PHY and global setup stay as ABL left them). */
  	dwc_wr(DCTL, DCTL_CSFTRST);
