@@ -5,7 +5,7 @@ Subject: [PATCH] tulip: 2044 QUSB2 PHY + RPM L1/L7 + EP0 endtransfer + dbg
 diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 --- a/bsd/dev/sweet_usb.c
 +++ b/bsd/dev/sweet_usb.c
-@@ -1605,5 +1605,29 @@
+@@ -1605,5 +1605,30 @@
  	}
  }
 +extern bool topaz_rpm_write(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
@@ -24,13 +24,14 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 +	}
 +	*pd &= ~1u; __asm__ volatile ("dsb sy" ::: "memory"); delay(150);
 +	if (!(q[0x38] & 0x20u)) { *pt &= ~0x80u; __asm__ volatile ("dsb sy" ::: "memory"); (void)*pt; delay(110); }
++	*(volatile uint32_t *)(tl_qphy + 0xc4) &= ~0x40u; __asm__ volatile ("dsb sy" ::: "memory");
 +	if (tl_utmi >= 0) { q[0xc0] = (uint8_t)tl_utmi; __asm__ volatile ("dsb sy" ::: "memory"); }
 +	printf("LV USB: QUSB2 %s: PD %02x ST %02x UTMI %02x\n", tag, q[0xb4], q[0x38], q[0xc0]);
 +}
 +static void ud_gadget_start(void);
 +static void tl_dbg_th(void *a __unused, wait_result_t w __unused) {
 +	for (;;) { ud_sleep_ms(2000); tl_bt++; if (tl_rpm && !tl_rpmok && tl_bt >= 3 && tl_bt <= 8) { bool r1 = topaz_rpm_write(0, 0x626f646cu, 1, 0x7675u, 925000) && topaz_rpm_write(0, 0x626f646cu, 1, 0x6e657773u, 1); bool r7 = topaz_rpm_write(0, 0x626f646cu, 7, 0x7675u, 3100000) && topaz_rpm_write(0, 0x626f646cu, 7, 0x6e657773u, 1); printf("LV USB: RPM L1=%d L7=%d\n", r1, r7); if (r1 && r7) { tl_rpmok = 1; delay(10000); if (!tl_tk) ud_gadget_start(); } } ud_sync(UD_TRB_IN, 16); volatile uint32_t *t = (volatile uint32_t *)(ud.dma + UD_TRB_IN); volatile uint8_t *q = (volatile uint8_t *)tl_qphy;
-+		printf("LV USB DBG: tk=%u pd=%02x st=%02x u=%02x g=%08x dc=%08x ds=%08x c0=%08x c1=%08x ev=%u/%u/%u in=%08x/%08x\n", tl_tk, q?q[0xb4]:0, q?q[0x38]:0, q?q[0xc0]:0, dwc_rd(GCTL), dwc_rd(DCTL), dwc_rd(DSTS), dwc_rd(DEPCMD(0)), dwc_rd(DEPCMD(1)), tl_evc, tl_rstc, tl_conc, t[2], t[3]); }
++		printf("LV USB DBG: tk=%u pd=%02x st=%02x u=%02x/%02x g=%08x dc=%08x ds=%08x c0=%08x c1=%08x ev=%u/%u/%u in=%08x/%08x\n", tl_tk, q?q[0xb4]:0, q?q[0x38]:0, q?q[0xc0]:0, q?q[0xc4]:0, dwc_rd(GCTL), dwc_rd(DCTL), dwc_rd(DSTS), dwc_rd(DEPCMD(0)), dwc_rd(DEPCMD(1)), tl_evc, tl_rstc, tl_conc, t[2], t[3]); }
 +}
  
  static void
