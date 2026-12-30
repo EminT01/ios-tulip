@@ -1,43 +1,76 @@
 From: tulip <tulip@localhost>
-Subject: [PATCH] tulip: 2044 power up QUSB2 HS PHY on cold boot
+Subject: [PATCH] tulip: 2044 QUSB2 PHY + RPM L1/L7 + EP0 endtransfer + dbg
 
 ---
 diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 --- a/bsd/dev/sweet_usb.c
 +++ b/bsd/dev/sweet_usb.c
-@@ -1828,4 +1828,35 @@
+@@ -1605,5 +1605,24 @@
+ 	}
+ }
++extern bool topaz_rpm_write(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
++static vm_offset_t tl_qphy;
++static uint32_t tl_qi, tl_rpm, tl_ep0, tl_dbg, tl_evc, tl_rstc, tl_conc, tl_rpmok, tl_tk;
++static int tl_utmi = -1;
++static void tl_qinit(const char *tag) {
++	if (!tl_qphy) tl_qphy = ml_io_map(0x0c012000ull, 0x400);
++	if (!tl_qphy) return;
++	volatile uint8_t *q = (volatile uint8_t *)tl_qphy;
++	if (tl_qi) {
++		static const uint16_t o[] = {0x80,0x84,0x88,0x8c,0x08,0x0c,0x10,0x9c,0x1c,0x18};
++		static const uint8_t v[] = {0xf8,0xb3,0x83,0xc0,0x30,0x79,0x21,0x14,0x9f,0x00};
++		q[0xb4] = 0x23; __asm__ volatile ("dsb sy" ::: "memory");
++		for (unsigned k = 0; k < 10; k++) q[o[k]] = v[k];
++	}
++	q[0xb4] &= ~1u; __asm__ volatile ("dsb sy" ::: "memory"); delay(150);
++	if (!(q[0x38] & 0x20u)) { q[0x04] &= ~0x80u; __asm__ volatile ("dsb sy" ::: "memory"); (void)q[0x04]; delay(110); }
++	if (tl_utmi >= 0) { q[0xc0] = (uint8_t)tl_utmi; __asm__ volatile ("dsb sy" ::: "memory"); }
++	printf("LV USB: QUSB2 %s: PD %02x ST %02x UTMI %02x\n", tag, q[0xb4], q[0x38], q[0xc0]);
++}
+ 
+ static void
+ ud_event(uint32_t ev)
+@@ -1612,12 +1612,17 @@
+ 	if (ev & 1) {                   /* device event */
+ 		uint32_t type = (ev >> 8) & 0xf;
++		tl_evc++;
+ 		if (type == 1) {        /* USB reset */
++			tl_rstc++;
+ 			ud_unconfigure();
+ 			dwc_wr(DCFG, dwc_rd(DCFG) & ~(0x7fu << 3));
+ 		} else if (type == 2) { /* connect done: ep0 max packet 64 at high/full speed */
++			tl_conc++;
++			if (tl_ep0) { for (unsigned e = 0; e < 2; e++) { dwc_wr(DEPCMD(e), DEPCMD_ENDTRANSFER | DEPCMD_HIPRI_FORCERM | ((uint32_t)ud.resource[e] << 16) | DEPCMD_CMDACT); for (int j = 0; j < 1000 && (dwc_rd(DEPCMD(e)) & DEPCMD_CMDACT); j++) delay(1); } delay(500); }
+ 			(void)ud_epcmd(0, DEPCMD_SETEPCONFIG, (0u << 1) | (64u << 3) | (2u << 30),
+ 			    (1u << 8) | (1u << 10) | (0u << 25), 0);
+ 			(void)ud_epcmd(1, DEPCMD_SETEPCONFIG, (0u << 1) | (64u << 3) | (2u << 30),
+ 			    (1u << 8) | (1u << 10) | (1u << 25), 0);
+ 			printf("LV USB: connected, speed %u\n", dwc_rd(DSTS) & 7);
++			if (tl_ep0) ud_start_setup();
+ 		} else if (type == 0) {
+@@ -1725,3 +1725,14 @@
+ 		ud_irq_after(count, by_irq);
++		tl_tk++;
++		if (tl_rpm && !tl_rpmok && (tl_tk == 2000 || tl_tk == 6000)) {
++			bool r1 = topaz_rpm_write(0, 0x626f646cu, 1, 0x7675u, 925000) && topaz_rpm_write(0, 0x626f646cu, 1, 0x6e657773u, 1);
++			bool r7 = topaz_rpm_write(0, 0x626f646cu, 7, 0x7675u, 3100000) && topaz_rpm_write(0, 0x626f646cu, 7, 0x6e657773u, 1);
++			printf("LV USB: RPM L1=%d L7=%d\n", r1, r7);
++			if (r1 && r7) { tl_rpmok = 1; tl_qinit("rpm"); dwc_wr(DCTL, dwc_rd(DCTL) & ~(1u << 31)); delay(20000); dwc_wr(DCTL, dwc_rd(DCTL) | (1u << 31)); }
++		}
++		if (tl_dbg && (tl_tk % 2000) == 0) {
++			ud_sync(UD_TRB_IN, 16); volatile uint32_t *t = (volatile uint32_t *)(ud.dma + UD_TRB_IN); volatile uint8_t *q = (volatile uint8_t *)tl_qphy;
++			printf("LV USB DBG: pd=%02x st=%02x u=%02x dsts=%08x dctl=%08x ev=%u/%u/%u in=%08x/%08x c1=%08x\n", q?q[0xb4]:0, q?q[0x38]:0, q?q[0xc0]:0, dwc_rd(DSTS), dwc_rd(DCTL), tl_evc, tl_rstc, tl_conc, t[2], t[3], dwc_rd(DEPCMD(1)));
++		}
+ 		ud_where = 2;
+ 		ud_tx_log();
+@@ -1828,4 +1828,10 @@
  	}
  
-+	/* tulip (2044): power up QUSB2 HS PHY (0x0c012000) before DWC3 soft reset */
-+	{
-+		vm_offset_t phy = ml_io_map(0x0c012000ull, 0x400);
-+		if (phy != 0) {
-+			uint32_t qi = 0; int utmi = -1;
-+			(void)PE_parse_boot_argn("tl_usb_qinit", &qi, sizeof(qi));
-+			(void)PE_parse_boot_argn("tl_usb_utmi", &utmi, sizeof(utmi));
-+			volatile uint32_t *pd = (volatile uint32_t *)(phy + 0xb4);
-+			volatile uint32_t *pt = (volatile uint32_t *)(phy + 0x04);
-+			printf("LV USB: QUSB2 before: PD 0x%02x PT 0x%02x ST 0x%02x\n", *pd & 0xff, *pt & 0xff, *(volatile uint8_t *)(phy + 0x38));
-+			if (qi) {
-+				static const uint16_t qo[] = { 0x80,0x84,0x88,0x8c,0x08,0x0c,0x10,0x9c,0x1c,0x18 };
-+				static const uint8_t qv[] = { 0xf8,0xb3,0x83,0xc0,0x30,0x79,0x21,0x14,0x9f,0x00 };
-+				*(volatile uint8_t *)(phy + 0xb4) = 0x23;
-+				__asm__ volatile ("dsb sy" ::: "memory");
-+				for (unsigned k = 0; k < 10; k++) *(volatile uint8_t *)(phy + qo[k]) = qv[k];
-+				__asm__ volatile ("dsb sy" ::: "memory");
-+			}
-+			*pd &= ~1u;
-+			__asm__ volatile ("dsb sy" ::: "memory");
-+			delay(150);
-+			if (!(*(volatile uint8_t *)(phy + 0x38) & (1u << 5))) {
-+				*pt &= ~(1u << 7);
-+				__asm__ volatile ("dsb sy" ::: "memory");
-+				(void)*pt; delay(110);
-+			}
-+			if (utmi >= 0) { *(volatile uint8_t *)(phy + 0xc0) = (uint8_t)utmi; __asm__ volatile ("dsb sy" ::: "memory"); }
-+			printf("LV USB: QUSB2 after: PD 0x%02x ST 0x%02x (%s) UTMI 0x%02x\n", *pd & 0xff, *(volatile uint8_t *)(phy + 0x38),
-+			    (*(volatile uint8_t *)(phy + 0x38) & (1u << 5)) ? "locked" : "NO_LOCK", *(volatile uint8_t *)(phy + 0xc0));
-+		}
-+	}
++	(void)PE_parse_boot_argn("tl_usb_qinit", &tl_qi, sizeof(tl_qi));
++	(void)PE_parse_boot_argn("tl_usb_utmi", &tl_utmi, sizeof(tl_utmi));
++	(void)PE_parse_boot_argn("tl_usb_rpm", &tl_rpm, sizeof(tl_rpm));
++	(void)PE_parse_boot_argn("tl_usb_ep0", &tl_ep0, sizeof(tl_ep0));
++	(void)PE_parse_boot_argn("tl_usb_dbg", &tl_dbg, sizeof(tl_dbg));
++	tl_qinit("boot");
  	/* Device controller soft reset (PHY and global setup stay as ABL left them). */
  	dwc_wr(DCTL, DCTL_CSFTRST);
