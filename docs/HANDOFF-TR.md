@@ -129,3 +129,4 @@ Tüm OC'ler varsayılan kapalı (`lv_max_oc=0`, `=1` ile açılır). Canlı kont
 - **eMMC (`2041`):** HS400 ES varsayılan açık (`hs4=2`); `2037`/`2038` silindi.
 - **Upstream & 4G (`2027`):** `1621–1626` + `lvfs.py`; Turkcell LTE (`286-01`, `rat=8`) + `IPA v3.1 BAM OK` (`ee0=0x8009f83f`).
 - **Diğer:** `TulipIPA` Web/native `FilesVC` (`fs.h`) ve `docs/GPU-OC-POSTMORTEM.md` eklendi.
+- **CPU Max UV & Silver Fix (`2043`, doğrulandı):** `1345` `sv_mv_lo < 700` engeli Silver'ı `872 mV`'ta kilitliyordu; `2018` `640/600 mV` tabanı `572 mV`'ı kesiyordu. Tüm tabanlar `560 mV` yapıldı (`Gold 572/584/672/736`, `Silver 572/588/700/720 mV`, `lv_silver_mv_2016=872`). Yük sonrası **`40–42 °C`**, 0 hata (`rec 0/0`).

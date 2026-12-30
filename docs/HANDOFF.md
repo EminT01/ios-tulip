@@ -129,3 +129,4 @@ All OCs default OFF (`lv_max_oc=0`, opt-in `=1`). Live check: `sysctl kern.tulip
 - **eMMC (`2041`):** HS400 ES default ON (`hs4=2`); removed `2037`/`2038`.
 - **Upstream & 4G (`2027`):** `1621–1626` + `lvfs.py`; Turkcell LTE (`286-01`, `rat=8`) + `IPA v3.1 BAM OK` (`ee0=0x8009f83f`).
 - **Other:** `TulipIPA` Web/native `FilesVC` (`fs.h`), `docs/GPU-OC-POSTMORTEM.md`.
+- **CPU Max UV & Silver Fix (`2043`, verified):** `1345` `sv_mv_lo < 700` guard pinned Silver at `872 mV`; `2018` `640/600 mV` floors blocked `572 mV`. Lowered all floors to `560 mV` (`Gold 572/584/672/736`, `Silver 572/588/700/720 mV`, `lv_silver_mv_2016=872`). Post-stress **`40–42 °C`**, 0 faults (`rec 0/0`).
