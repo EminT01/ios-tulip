@@ -1,0 +1,43 @@
+From: tulip <tulip@localhost>
+Subject: [PATCH] tulip: 2044 power up QUSB2 HS PHY on cold boot
+
+---
+diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
+--- a/bsd/dev/sweet_usb.c
++++ b/bsd/dev/sweet_usb.c
+@@ -721,4 +721,35 @@
+ 	ud.dma_pa = ptoa_64(pn);
+ 
++	/* tulip (2044): power up QUSB2 HS PHY (0x0c012000) before DWC3 soft reset */
++	{
++		vm_offset_t phy = ml_io_map(0x0c012000ull, 0x400);
++		if (phy != 0) {
++			uint32_t qi = 0; int utmi = -1;
++			(void)PE_parse_boot_argn("tl_usb_qinit", &qi, sizeof(qi));
++			(void)PE_parse_boot_argn("tl_usb_utmi", &utmi, sizeof(utmi));
++			volatile uint32_t *pd = (volatile uint32_t *)(phy + 0xb4);
++			volatile uint32_t *pt = (volatile uint32_t *)(phy + 0x04);
++			printf("LV USB: QUSB2 before: PD 0x%02x PT 0x%02x ST 0x%02x\n", *pd & 0xff, *pt & 0xff, *(volatile uint8_t *)(phy + 0x38));
++			if (qi) {
++				static const uint16_t qo[] = { 0x80,0x84,0x88,0x8c,0x08,0x0c,0x10,0x9c,0x1c,0x18 };
++				static const uint8_t qv[] = { 0xf8,0xb3,0x83,0xc0,0x30,0x79,0x21,0x14,0x9f,0x00 };
++				*(volatile uint8_t *)(phy + 0xb4) = 0x23;
++				__asm__ volatile ("dsb sy" ::: "memory");
++				for (unsigned k = 0; k < 10; k++) *(volatile uint8_t *)(phy + qo[k]) = qv[k];
++				__asm__ volatile ("dsb sy" ::: "memory");
++			}
++			*pd &= ~1u;
++			__asm__ volatile ("dsb sy" ::: "memory");
++			delay(150);
++			if (!(*(volatile uint8_t *)(phy + 0x38) & (1u << 5))) {
++				*pt &= ~(1u << 7);
++				__asm__ volatile ("dsb sy" ::: "memory");
++				(void)*pt; delay(110);
++			}
++			if (utmi >= 0) { *(volatile uint8_t *)(phy + 0xc0) = (uint8_t)utmi; __asm__ volatile ("dsb sy" ::: "memory"); }
++			printf("LV USB: QUSB2 after: PD 0x%02x ST 0x%02x (%s) UTMI 0x%02x\n", *pd & 0xff, *(volatile uint8_t *)(phy + 0x38),
++			    (*(volatile uint8_t *)(phy + 0x38) & (1u << 5)) ? "locked" : "NO_LOCK", *(volatile uint8_t *)(phy + 0xc0));
++		}
++	}
+ 	/* Device controller soft reset (PHY and global setup stay as ABL left them). */
+ 	dwc_wr(DCTL, DCTL_CSFTRST);
