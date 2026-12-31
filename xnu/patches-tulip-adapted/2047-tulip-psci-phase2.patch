@@ -32,10 +32,11 @@ diff --git a/iokit/Kernel/arm/SweetCPU.cpp b/iokit/Kernel/arm/SweetCPU.cpp
 +	static void p2Loop(void *arg, wait_result_t result);
  	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
  	void free(void) APPLE_KEXT_OVERRIDE;
-@@ -175,4 +190,7 @@
+@@ -175,4 +190,8 @@
  	IOLog("SWEET CPU: %u/%u CPUs initialized, SGI1 verified\n",
  	    topology->num_cpus, topology->num_cpus);
 +	PE_parse_boot_argn("tl_psci_off", &tulip_psci_off, sizeof(tulip_psci_off));
++	IOLog("SWEET CPU: p2 en=%u\n", tulip_psci_off);
 +	thread_t p2t;
 +	if (kernel_thread_start(&SweetCPU::p2Loop, NULL, &p2t) == KERN_SUCCESS) thread_deallocate(p2t);
  	thread_terminate(current_thread());
@@ -71,7 +72,14 @@ diff --git a/iokit/Kernel/arm/SweetCPU.cpp b/iokit/Kernel/arm/SweetCPU.cpp
  	}
 +	__atomic_store_n(&initialized, 0, __ATOMIC_RELEASE);
  	vm_offset_t entry = ml_static_vtop((vm_offset_t)&sweet_secondary_entry);
-@@ -261,6 +276,44 @@
+@@ -255,12 +271,50 @@
+ void
+ SweetCPU::quiesceCPU(void)
+ {
+-	panic("SWEET CPU: CPU quiesce is not implemented");
++	haltCPU();
+ }
+ 
  void
  SweetCPU::haltCPU(void)
  {
@@ -98,8 +106,8 @@ diff --git a/iokit/Kernel/arm/SweetCPU.cpp b/iokit/Kernel/arm/SweetCPU.cpp
 +				if (tulip_p2_mask & (1u << c)) continue;
 +				if (__atomic_load_n(&tulip_psci_off, __ATOMIC_RELAXED) == 1 && !lv_gpu_scr_off) break;
 +				SweetCPU *cp = __atomic_load_n(&sweet_cpus[c], __ATOMIC_ACQUIRE);
-+				if (cp && processor_exit(cp->machProcessor) == KERN_SUCCESS) { tulip_p2_mask |= (1u << c); tulip_p2_off_cnt++; }
-+				else tulip_p2_err++;
++				kern_return_t kr = cp ? processor_exit(cp->machProcessor) : KERN_FAILURE;
++				if (kr == KERN_SUCCESS) { tulip_p2_mask |= (1u << c); tulip_p2_off_cnt++; } else { tulip_p2_err++; IOLog("SWEET CPU: p2 exit c=%u kr=%d\n", c, kr); }
 +			}
 +		} else {
 +			off_tk = 0;
