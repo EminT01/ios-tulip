@@ -143,3 +143,18 @@ diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
  
  void
  redwood_net_init(void)
+diff --git a/osfmk/arm/cpu_common.c b/osfmk/arm/cpu_common.c
+--- a/osfmk/arm/cpu_common.c
++++ b/osfmk/arm/cpu_common.c
+@@ -849,6 +849,11 @@
+ 	/* processor_exit() is always allowed on the S2R path */
+ 	if (ml_is_quiescing()) {
+ 		return true;
+ 	}
++#if defined(SWEET)
++	if (cpu_id >= 1 && cpu_id <= 3) {
++		return true;
++	}
++#endif
+ #if HAS_CLUSTER && USE_APPLEARMSMP
+ 	/*
