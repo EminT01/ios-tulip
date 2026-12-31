@@ -5,7 +5,7 @@ Subject: [PATCH] tulip: 2044 QUSB2 PHY + RPM L1/L7 + EP0 endtransfer + dbg
 diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 --- a/bsd/dev/sweet_usb.c
 +++ b/bsd/dev/sweet_usb.c
-@@ -1605,5 +1605,30 @@
+@@ -1605,5 +1605,31 @@
  	}
  }
 +extern bool topaz_rpm_write(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
@@ -24,6 +24,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 +	}
 +	*pd &= ~1u; __asm__ volatile ("dsb sy" ::: "memory"); delay(150);
 +	if (!(q[0x38] & 0x20u)) { *pt &= ~0x80u; __asm__ volatile ("dsb sy" ::: "memory"); (void)*pt; delay(110); }
++	*(volatile uint32_t *)(tl_qphy + 0xc4) &= ~0x40u; __asm__ volatile ("dsb sy" ::: "memory");
 +	*(volatile uint32_t *)(tl_qphy + 0xc4) &= ~0x40u; __asm__ volatile ("dsb sy" ::: "memory");
 +	if (tl_utmi >= 0) { q[0xc0] = (uint8_t)tl_utmi; __asm__ volatile ("dsb sy" ::: "memory"); }
 +	printf("LV USB: QUSB2 %s: PD %02x ST %02x UTMI %02x\n", tag, q[0xb4], q[0x38], q[0xc0]);
