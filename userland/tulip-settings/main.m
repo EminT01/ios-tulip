@@ -35,6 +35,7 @@
 }
 @end
 #import "top.h"
+#import "cell.h"
 @interface VC : UIViewController
 @property UILabel *pwrL,*subL,*cpuL,*gpuL,*topL,*kBadge,*sysL;
 @property UIProgressView *gBar,*sBar,*gpuBar;
@@ -42,7 +43,7 @@
 @property UISegmentedControl *cpuS,*gpuS,*uvS,*logS,*chgS,*idleS;
 @property UISwitch *capSw,*teleSw;
 @property UITextView *logV;
-@property UILabel *fpsL,*pwrActL,*chgL,*idleL;
+@property UILabel *fpsL,*pwrActL,*chgL,*idleL,*cellL;
 @property NSArray *cLbls,*cBars;
 @property UISwitch *benchSw;
 @property UIView *bTrk,*bDot;
@@ -119,6 +120,13 @@
     UIStackView *r2=[[UIStackView alloc]initWithArrangedSubviews:@[[self pB:@"Reboot" t:2 c:RGB(10,132,255)],[self pB:@"Fastboot" t:3 c:RGB(191,90,242)],[self pB:@"TWRP" t:4 c:RGB(48,176,199)],[self pB:@"Kapat" t:5 c:RGB(255,69,58)]]];
     for(UIStackView *r in @[r1,r2]){r.spacing=6; r.distribution=1;}
     for(id v in @[self.pwrActL,r1,r2])[cP addArrangedSubview:v];
+ UIStackView *c4g=[self card:@"4G / LTE MODEM" in:st];
+ self.cellL=[self lbl:10.5 c:RGB(100,210,255)];
+ NSArray *b1=@[[self cB:@"4G Ac" t:1],[self cB:@"Data/Retry" t:2],[self cB:@"Kapat" t:0]];
+ NSArray *b2=@[[self cB:@"IPA" t:10],[self cB:@"APN" t:99],[self cB:@"4G Log" t:98]];
+ UIStackView *m1=[[UIStackView alloc]initWithArrangedSubviews:b1],*m2=[[UIStackView alloc]initWithArrangedSubviews:b2];
+ m1.spacing=m2.spacing=6;m1.distribution=m2.distribution=1;
+ for(id v in @[self.cellL,m1,m2])[c4g addArrangedSubview:v];
     UIStackView *cCh=[self card:@"HIZLI SARJ (PM660)" in:st];
     self.chgL=[self lbl:11 c:RGB(100,210,255)]; self.chgL.numberOfLines=0;
     self.chgS=[[UISegmentedControl alloc] initWithItems:@[@"500mA",@"Oto 3.5A",@"Zorla 3.5A"]];
@@ -142,7 +150,7 @@
         [self swRow:@"Kamera Tele/Portre (lv_cam_tele)" sw:self.teleSw]]) [c4 addArrangedSubview:v];
     UIStackView *c5=[self card:@"SISTEM / MODEM & SWEETLOG" in:st];
     self.sysL=[self lbl:11 c:RGB(185,185,195)]; [c5 addArrangedSubview:self.sysL];
-    self.logS=[[UISegmentedControl alloc] initWithItems:@[@"SWEETLOG",@"Crash Log"]];
+    self.logS=[[UISegmentedControl alloc] initWithItems:@[@"SWEETLOG",@"Crash Log",@"4G Log"]];
     self.logS.selectedSegmentIndex=1; [self.logS addTarget:self action:@selector(reloadLog) forControlEvents:4096];
     UIButton *rb=[UIButton buttonWithType:1],*cb=[UIButton buttonWithType:1];
     [rb setTitle:@"Yenile" forState:0]; [rb addTarget:self action:@selector(reloadLog) forControlEvents:64];
@@ -195,6 +203,7 @@ extern void sync(void);
     if (s==self.capSw) sysSetI("kern.tulip.off_cap",self.capSw.on?1:0);
     if (s==self.idleS) { sysSetI("kern.tulip.idle_pc",(int)self.idleS.selectedSegmentIndex); }
     if (s==self.chgS) { sysSetI("kern.tulip.fast_chg",(int)self.chgS.selectedSegmentIndex); char cs[160]=""; size_t cl=159; if(!sysctlbyname("kern.tulip.chg_state",cs,&cl,NULL,0)) self.chgL.text=@(cs); }
+    self.cellL.text=cellStateText();
     if (s==self.teleSw) sysSetI("kern.tulip.cam_tele",self.teleSw.on?1:0);
 }
 - (void)onBench:(UISwitch*)sw {
@@ -217,7 +226,17 @@ extern void sync(void);
         self.fT0=d.timestamp; self.fCnt=0;
     }
 }
-- (void)reloadLog { self.logV.text=self.logS.selectedSegmentIndex?latestCrash():(sysGetS("kern.tulip.klog")?:@"SWEETLOG icin 2024 kernel gerekli."); }
+- (void)reloadLog { self.logV.text=self.logS.selectedSegmentIndex?latestCrash():(sysGetS("kern.tulip.klog")?:@"SWEETLOG yok"); if(self.logS.selectedSegmentIndex==2)self.logV.text=cellLogText();}
+- (UIButton*)cB:(NSString*)t t:(int)g{
+ UIColor *c=g==1?RGB(48,209,88):g==2?RGB(10,132,255):g==0?RGB(255,69,58):g==10?RGB(191,90,242):g==99?RGB(255,159,10):RGB(100,210,255);
+ UIButton *b=[self pB:t t:g c:c];[b removeTarget:self action:@selector(onPwr:) forControlEvents:64];
+ [b addTarget:self action:@selector(onCell:) forControlEvents:64];return b;}
+- (void)onCell:(UIButton*)b{int a=(int)b.tag;
+ if(a==98){self.logS.selectedSegmentIndex=2;[self reloadLog];return;}
+ if(a==99){cellSetApnUI(self,^{[self tick];if(self.logS.selectedSegmentIndex==2)[self reloadLog];});return;}
+ BOOL ok=sysSetI("kern.tulip.cell_ctl",a);
+ self.cellL.text=ok?[NSString stringWithFormat:@"%@ OK (ctl=%d)",b.currentTitle,a]:@"cell_ctl yok";
+ dispatch_after(dispatch_time(0,300000000LL),dispatch_get_main_queue(),^{[self tick];if(self.logS.selectedSegmentIndex==2)[self reloadLog];});}
 - (void)copyLog { UIPasteboard.generalPasteboard.string=self.logV.text?:@""; }
 - (void)tick {
     BattInfo b=readBatt(); int die=0; BOOL hd=sysGetI("kern.tulip.cpu_temp_c",&die);
