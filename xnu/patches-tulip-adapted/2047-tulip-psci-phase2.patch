@@ -110,7 +110,7 @@ diff --git a/iokit/Kernel/arm/SweetCPU.cpp b/iokit/Kernel/arm/SweetCPU.cpp
 +				if (kr == KERN_SUCCESS) { tulip_p2_mask |= (1u << c); tulip_p2_off_cnt++; } else { tulip_p2_err++; IOLog("SWEET CPU: p2 exit c=%u kr=%d\n", c, kr); }
 +			}
 +		} else {
-+			off_tk = 0; if (tulip_p2_mask) { tulip_p2_busy = 1; IOSleep(250); }
++			off_tk = 0; if (tulip_p2_mask) { IOSleep(250); tulip_p2_busy = 1; IOSleep(20); }
 +			for (unsigned int c = 3; c >= 1 && tulip_p2_mask; c--) {
 +				if (c >= top->num_cpus || !(tulip_p2_mask & (1u << c))) continue;
 +				SweetCPU *cp = __atomic_load_n(&sweet_cpus[c], __ATOMIC_ACQUIRE);
@@ -191,3 +191,15 @@ diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
 +	return cdp ? (((uint32_t)cdp->cpu_flags << 16) | (cdp->cpu_sleep_token ? 1u : 0u) | (cdp->cpu_running ? 2u : 0u)) : 0xffffffffu;
 +}
  #endif
+diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMetrics.cpp
+--- a/iokit/Kernel/arm/LavenderMetrics.cpp
++++ b/iokit/Kernel/arm/LavenderMetrics.cpp
+@@ -446,2 +446,3 @@
+ static uint32_t cd_on = 1, cd_ms = 100, cd_up = 70, cd_hold = 6, cd_touch_ms = 1800, cd_min = 58, cd_max = 115;
++extern "C" uint32_t tulip_p2_busy;
+ static volatile uint64_t cd_touch_abs;          /* mach time of the last touch report */
+@@ -1165,3 +1166,4 @@
+ 			else if (top >= 25) cd_it = 0;
+ 		} else cd_it = 0;
++		if (tulip_p2_busy) want = cd_cur;
+ 		if (cd_off_cap != 0 && lv_gpu_scr_off != 0) {
