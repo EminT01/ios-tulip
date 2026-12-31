@@ -10,7 +10,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
  }
 +extern bool topaz_rpm_write(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
 +static vm_offset_t tl_qphy;
-+static uint32_t tl_qi, tl_rpm, tl_ep0, tl_dbg, tl_evc, tl_rstc, tl_conc, tl_rpmok, tl_tk, tl_bg, tl_bt;
++static uint32_t tl_qi, tl_rpm = 1, tl_ep0 = 1, tl_dbg, tl_evc, tl_rstc, tl_conc, tl_rpmok, tl_tk, tl_bg, tl_bt;
 +static int tl_utmi = -1;
 +static void tl_qinit(const char *tag) {
 +	if (!tl_qphy) tl_qphy = ml_io_map(0x0c012000ull, 0x400);

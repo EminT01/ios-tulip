@@ -1,0 +1,41 @@
+From: tulip <tulip@localhost>
+Subject: [PATCH] tulip: 2045 CPU + GPU governor hold/cooldown (anti-yoyo)
+
+---
+diff --git a/iokit/Kernel/arm/LavenderMetrics.cpp b/iokit/Kernel/arm/LavenderMetrics.cpp
+--- a/iokit/Kernel/arm/LavenderMetrics.cpp
++++ b/iokit/Kernel/arm/LavenderMetrics.cpp
+@@ -446,2 +446,2 @@
+-static uint32_t cd_on = 1, cd_ms = 100, cd_up = 70, cd_hold = 3, cd_touch_ms = 1500, cd_min = 58, cd_max = 115;
++static uint32_t cd_on = 1, cd_ms = 100, cd_up = 70, cd_hold = 8, cd_touch_ms = 2000, cd_min = 58, cd_max = 115;
+ static volatile uint64_t cd_touch_abs;          /* mach time of the last touch report */
+@@ -1007,5 +1007,5 @@
+ 	if (!touch && cd_idle_l && sv_min <= sv_step[0] && want <= sv_step[0]) {
+-		if (sv_cur == cd_idle_l && sv_top < 45) want = cd_idle_l;
+-		else if (sv_top < 25 && ++sv_it >= cd_hold) { want = cd_idle_l; sv_it = cd_hold; }
+-		else if (sv_top >= 25) sv_it = 0;
++		if (sv_cur == cd_idle_l && sv_top < 30) want = cd_idle_l;
++		else if (sv_top < 20 && ++sv_it >= cd_hold * 2) { want = cd_idle_l; sv_it = cd_hold * 2; }
++		else if (sv_top >= 20) sv_it = 0;
+ 	} else sv_it = 0;
+@@ -1162,5 +1162,5 @@
+ 		if (!touch && cd_idle_l && cd_min <= cd_step[0] && want <= cd_step[0] && !lv_cam_streaming()) {
+-			if (cd_cur == cd_idle_l && top < 45) want = cd_idle_l;
+-			else if (top < 25 && ++cd_it >= cd_hold) { want = cd_idle_l; cd_it = cd_hold; }
+-			else if (top >= 25) cd_it = 0;
++			if (cd_cur == cd_idle_l && top < 30) want = cd_idle_l;
++			else if (top < 20 && ++cd_it >= cd_hold * 2) { want = cd_idle_l; cd_it = cd_hold * 2; }
++			else if (top >= 20) cd_it = 0;
+ 		} else cd_it = 0;
+diff --git a/iokit/Kernel/arm/TopazRpm.cpp b/iokit/Kernel/arm/TopazRpm.cpp
+--- a/iokit/Kernel/arm/TopazRpm.cpp
++++ b/iokit/Kernel/arm/TopazRpm.cpp
+@@ -1680,5 +1680,5 @@
+ 				else if(glvl==2&&share>up&&top==3){nl=3;gcool=0;}
+-				else if(glvl==3&&share<down){if(++gcool>=2){nl=2;gcool=0;}}
+-				else if(glvl==2&&share<22){if(++gcool>=3){nl=1;gcool=0;}}
+-				else if(glvl==1&&share<14){if(++gcool>=4){nl=0;gcool=0;}}
++				else if(glvl==3&&share<down){if(++gcool>=5){nl=2;gcool=0;}}
++				else if(glvl==2&&share<18){if(++gcool>=6){nl=1;gcool=0;}}
++				else if(glvl==1&&share<12){if(++gcool>=8){nl=0;gcool=0;}}
+ 				else gcool=0;
