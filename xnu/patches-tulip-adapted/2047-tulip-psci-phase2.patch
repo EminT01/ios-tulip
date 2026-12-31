@@ -161,7 +161,7 @@ diff --git a/osfmk/arm/cpu_common.c b/osfmk/arm/cpu_common.c
 diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
 --- a/osfmk/arm64/cpu.c
 +++ b/osfmk/arm64/cpu.c
-@@ -376,6 +376,18 @@
+@@ -376,6 +376,11 @@
  	}
  #else
 +#if defined(SWEET)
@@ -173,10 +173,13 @@ diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
  #endif
  	/*NOTREACHED*/
  }
-+#if defined(SWEET)
+@@ -970,4 +975,9 @@
+ 	cpu_data_t *cdp = CpuDataEntries[cpu].cpu_data_vaddr;
+ 	return cdp != NULL && !(os_atomic_load(&cdp->cpu_signal, acquire) & SIGPdisabled);
+ }
 +uint32_t sweet_cpu_dbg(unsigned int cpu);
 +uint32_t sweet_cpu_dbg(unsigned int cpu) {
 +	cpu_data_t *cdp = (cpu < MAX_CPUS) ? CpuDataEntries[cpu].cpu_data_vaddr : NULL;
 +	return cdp ? (((uint32_t)cdp->cpu_flags << 16) | (cdp->cpu_sleep_token ? 1u : 0u) | (cdp->cpu_running ? 2u : 0u)) : 0xffffffffu;
 +}
-+#endif
+ #endif
