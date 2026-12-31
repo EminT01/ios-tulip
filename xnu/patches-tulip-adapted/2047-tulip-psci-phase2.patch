@@ -19,7 +19,7 @@ diff --git a/iokit/Kernel/arm/SweetCPU.cpp b/iokit/Kernel/arm/SweetCPU.cpp
 +	return (int32_t)x0;
 +}
 +extern "C" {
-+extern volatile uint32_t lv_gpu_scr_off;
++extern volatile uint32_t lv_gpu_scr_off; uint32_t sweet_cpu_dbg(unsigned int);
 +unsigned int tulip_psci_off = 0;
 +uint32_t tulip_p2_mask, tulip_p2_off_cnt, tulip_p2_on_cnt, tulip_p2_err;
 +}
@@ -117,9 +117,9 @@ diff --git a/iokit/Kernel/arm/SweetCPU.cpp b/iokit/Kernel/arm/SweetCPU.cpp
 +				if (cp && processor_start(cp->machProcessor) == KERN_SUCCESS) {
 +					uint64_t dl; nanoseconds_to_deadline(2 * NSEC_PER_SEC, &dl);
 +					for (uint32_t t = 0; (!__atomic_load_n(&cp->initialized, __ATOMIC_ACQUIRE) || !sweet_cpu_signal_is_enabled(c)) && mach_absolute_time() < dl; t++) { if (cp->initialized && !sweet_cpu_signal_is_enabled(c) && (t % 10) == 5) cp->signalCPU(cp); IOSleep(2); }
-+					if (cp->initialized && sweet_cpu_signal_is_enabled(c)) { tulip_p2_on_cnt++; tulip_p2_mask &= ~(1u << c); } else { tulip_p2_err++; bad_m |= (1u << c); tulip_p2_mask &= ~(1u << c); IOLog("SWEET CPU: p2 wake c=%u i=%u s=%u\n", c, cp->initialized, sweet_cpu_signal_is_enabled(c)); }
++					if (cp->initialized && sweet_cpu_signal_is_enabled(c)) { tulip_p2_on_cnt++; tulip_p2_mask &= ~(1u << c); } else { tulip_p2_err++; bad_m |= (1u << c); tulip_p2_mask &= ~(1u << c); IOLog("SWEET CPU: p2 wake c=%u i=%u s=%u d=%#x\n", c, cp->initialized, sweet_cpu_signal_is_enabled(c), sweet_cpu_dbg(c)); }
 +				} else tulip_p2_err++;
-+				IOLog("SWEET CPU: p2 on c=%u m=%#x\n", c, tulip_p2_mask);
++				IOLog("SWEET CPU: p2 on c=%u m=%#x\n", c, tulip_p2_mask); IOSleep(50);
 +			}
 +		}
 +	}
@@ -161,7 +161,7 @@ diff --git a/osfmk/arm/cpu_common.c b/osfmk/arm/cpu_common.c
 diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
 --- a/osfmk/arm64/cpu.c
 +++ b/osfmk/arm64/cpu.c
-@@ -376,6 +376,11 @@
+@@ -376,6 +376,18 @@
  	}
  #else
 +#if defined(SWEET)
@@ -173,3 +173,10 @@ diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
  #endif
  	/*NOTREACHED*/
  }
++#if defined(SWEET)
++uint32_t sweet_cpu_dbg(unsigned int cpu);
++uint32_t sweet_cpu_dbg(unsigned int cpu) {
++	cpu_data_t *cdp = (cpu < MAX_CPUS) ? CpuDataEntries[cpu].cpu_data_vaddr : NULL;
++	return cdp ? (((uint32_t)cdp->cpu_flags << 16) | (cdp->cpu_sleep_token ? 1u : 0u) | (cdp->cpu_running ? 2u : 0u)) : 0xffffffffu;
++}
++#endif
