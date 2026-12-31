@@ -1,0 +1,1911 @@
+From: tulip <tulip@localhost>
+Subject: [PATCH] tulip: 2045 Stage M2+M3 4G/LTE IPA v2.6L + NDP_4K BAM + QMI_IPA(0x31) + virtual en1
+
+---
+diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
+index 1eb7f69..4da069a 100644
+--- a/bsd/dev/redwood_net.c
++++ b/bsd/dev/redwood_net.c
+@@ -24,7 +24,10 @@ extern void thread_set_thread_name(struct thread *th, const char *name);       /
+ #include <net/if_media.h>
+ #include <net/if_types.h>
+ #include <net/kpi_interface.h>
++#include <net/route.h>
+ #include <netinet/in.h>
++#include <sys/socket.h>
++#include <sys/kpi_socket.h>
+ #include <pexpert/pexpert.h>
+ #include <sys/kern_event.h>
+ #include <sys/kpi_mbuf.h>
+@@ -271,6 +274,420 @@ redwood_net_link_state(bool up)
+ 	net_link_event(net_ifp, up ? KEV_DL_LINK_ON : KEV_DL_LINK_OFF);
+ }
+ 
++/* ---- Stage M3: Virtual Cellular Ethernet Interface en1 (QMAP/Raw-IP <-> Ethernet + ARP Proxy) ---- */
++extern bool tulip_ipa_wan_tx(const uint8_t *ip_pkt, uint32_t ip_len);
++extern bool tulip_ipa_poll_rx(void);
++void tulip_cell_net_rx_ip(const uint8_t *ip_pkt, uint32_t ip_len);
++void tulip_cell_net_configure(bool up, uint32_t ip_h, uint32_t gw_h, uint32_t mask_h, int mtu);
++
++static ifnet_t cell_ifp;
++static bool cell_link_up;
++static const uint8_t cell_mac[ETHER_ADDR_LEN] = { 0x02, 0x74, 0x75, 0x6c, 0x69, 0x70 };
++static const uint8_t cell_gw_mac[ETHER_ADDR_LEN] = { 0x02, 0x74, 0x75, 0x6c, 0x69, 0x01 };
++static volatile uint32_t cell_cfg_gen, cell_applied_gen;
++static volatile uint32_t cell_cfg_ip_h, cell_cfg_gw_h, cell_cfg_mask_h;
++static volatile int cell_cfg_mtu;
++static bool cell_unscoped_rt_installed;
++static uint32_t cell_unscoped_gw_be;
++static int cell_last_wifi_up = -1, cell_last_force_def = -1;
++
++static void
++tulip_cell_net_rx_eth(const uint8_t *frame, size_t length)
++{
++	struct ifnet_stat_increment_param stats = { .packets_in = 1, .bytes_in = (uint32_t)length };
++	unsigned int chunks = 1;
++	mbuf_t packet = NULL;
++	char *header;
++
++	if (cell_ifp == NULL || length < ETHER_HDR_LEN || length > REDWOOD_NET_FRAME_MAX ||
++	    mbuf_allocpacket(MBUF_DONTWAIT, length, &chunks, &packet) != 0) {
++		return;
++	}
++	if (mbuf_copyback(packet, 0, length, frame, MBUF_DONTWAIT) != 0) {
++		mbuf_freem(packet);
++		return;
++	}
++	header = mbuf_data(packet);
++	mbuf_pkthdr_setrcvif(packet, cell_ifp);
++	mbuf_pkthdr_setheader(packet, header);
++	mbuf_pkthdr_adjustlen(packet, -ETHER_HDR_LEN);
++	mbuf_setdata(packet, header + ETHER_HDR_LEN, length - ETHER_HDR_LEN);
++	bpf_tap_in(cell_ifp, DLT_EN10MB, packet, header, ETHER_HDR_LEN);
++	ifnet_input(cell_ifp, packet, &stats);
++}
++
++void
++tulip_cell_net_rx_ip(const uint8_t *ip_pkt, uint32_t ip_len)
++{
++	uint8_t frame[1536];
++	uint8_t ver;
++
++	if (ip_pkt == NULL || ip_len < 20 || ip_len > 1500) {
++		return;
++	}
++	ver = ip_pkt[0] >> 4;
++	if (ver != 4 && ver != 6) {
++		return;
++	}
++	tulip_cell_rx_pkts++;
++	tulip_cell_rx_bytes += ip_len;
++	if (cell_ifp == NULL) {
++		return;
++	}
++	memcpy(frame, cell_mac, ETHER_ADDR_LEN);
++	memcpy(frame + ETHER_ADDR_LEN, cell_gw_mac, ETHER_ADDR_LEN);
++	if (ver == 6) {
++		frame[12] = 0x86;
++		frame[13] = 0xdd;
++	} else {
++		frame[12] = 0x08;
++		frame[13] = 0x00;
++	}
++	memcpy(frame + ETHER_HDR_LEN, ip_pkt, ip_len);
++	tulip_cell_net_rx_eth(frame, ETHER_HDR_LEN + ip_len);
++}
++
++static errno_t
++cell_net_output(ifnet_t ifp, mbuf_t packet)
++{
++	uint8_t frame[1536];
++	size_t total = 0;
++	uint16_t etype;
++
++	for (mbuf_t m = packet; m != NULL; m = mbuf_next(m)) {
++		size_t chunk = mbuf_len(m);
++		if (total + chunk > sizeof(frame)) {
++			ifnet_stat_increment_out(ifp, 0, 0, 1);
++			mbuf_freem(packet);
++			return 0;
++		}
++		memcpy(frame + total, mbuf_data(m), chunk);
++		total += chunk;
++	}
++	if (total >= ETHER_HDR_LEN) {
++		bpf_tap_out(ifp, DLT_EN10MB, packet, NULL, 0);
++	}
++	mbuf_freem(packet);
++	if (total < ETHER_HDR_LEN) {
++		ifnet_stat_increment_out(ifp, 0, 0, 1);
++		return 0;
++	}
++	etype = (uint16_t)((frame[12] << 8) | frame[13]);
++	/* Kernel ARP proxy: Raw-IP LTE has no L2 ARP, so answer ARP Who-Has with synthetic cell_gw_mac */
++	if (etype == ETHERTYPE_ARP && total >= 42 &&
++	    frame[14] == 0x00 && frame[15] == 0x01 &&
++	    frame[16] == 0x08 && frame[17] == 0x00 &&
++	    frame[18] == 6 && frame[19] == 4 &&
++	    frame[20] == 0x00 && frame[21] == 0x01) {
++		uint8_t rep[42];
++		memcpy(rep, frame + 22, 6);
++		memcpy(rep + 6, cell_gw_mac, 6);
++		rep[12] = 0x08; rep[13] = 0x06;
++		rep[14] = 0x00; rep[15] = 0x01;
++		rep[16] = 0x08; rep[17] = 0x00;
++		rep[18] = 6;    rep[19] = 4;
++		rep[20] = 0x00; rep[21] = 0x02; /* ARP Reply */
++		memcpy(rep + 22, cell_gw_mac, 6);
++		memcpy(rep + 28, frame + 38, 4);
++		memcpy(rep + 32, frame + 22, 6);
++		memcpy(rep + 38, frame + 28, 4);
++		ifnet_stat_increment_out(ifp, 1, (uint32_t)total, 0);
++		tulip_cell_net_rx_eth(rep, sizeof(rep));
++		return 0;
++	}
++	if ((etype == ETHERTYPE_IP || etype == 0x86dd) && total > ETHER_HDR_LEN) {
++		uint32_t ip_len = (uint32_t)(total - ETHER_HDR_LEN);
++		if (tulip_ipa_wan_tx(frame + ETHER_HDR_LEN, ip_len)) {
++			tulip_cell_tx_pkts++;
++			tulip_cell_tx_bytes += ip_len;
++			ifnet_stat_increment_out(ifp, 1, (uint32_t)total, 0);
++		} else {
++			ifnet_stat_increment_out(ifp, 0, 0, 1);
++		}
++		return 0;
++	}
++	ifnet_stat_increment_out(ifp, 1, (uint32_t)total, 0);
++	return 0;
++}
++
++static errno_t
++cell_net_ioctl(ifnet_t ifp, u_long command, void *data)
++{
++	const int media[] = { IFM_ETHER | IFM_AUTO };
++	struct ifreq *request = data;
++	struct ifmediareq *media_request = data;
++	user_addr_t list;
++	errno_t error = 0;
++
++	switch (command) {
++	case SIOCSIFADDR:
++		ifnet_set_flags(ifp, IFF_UP | IFF_RUNNING, IFF_UP | IFF_RUNNING);
++		break;
++	case SIOCSIFFLAGS:
++		ifnet_set_flags(ifp, (ifnet_flags(ifp) & IFF_UP) ? IFF_RUNNING : 0, IFF_RUNNING);
++		break;
++	case SIOCGIFMEDIA32:
++	case SIOCGIFMEDIA64:
++		list = command == SIOCGIFMEDIA64 ? ((struct ifmediareq64 *)media_request)->ifmu_ulist :
++		    CAST_USER_ADDR_T(((struct ifmediareq32 *)media_request)->ifmu_ulist);
++		media_request->ifm_active = media_request->ifm_current = media[0];
++		media_request->ifm_mask = 0;
++		media_request->ifm_status = IFM_AVALID | (cell_link_up ? IFM_ACTIVE : 0);
++		if (list != USER_ADDR_NULL && media_request->ifm_count > 0) {
++			error = copyout(media, list, sizeof(media));
++		}
++		media_request->ifm_count = 1;
++		break;
++	case SIOCGIFDEVMTU:
++		request->ifr_devmtu.ifdm_current = ifnet_mtu(ifp);
++		request->ifr_devmtu.ifdm_max = ETHERMTU;
++		request->ifr_devmtu.ifdm_min = IF_MINMTU;
++		break;
++	case SIOCSIFMTU:
++		error = request->ifr_mtu > ETHERMTU || request->ifr_mtu < IF_MINMTU ? EINVAL : ifnet_set_mtu(ifp, request->ifr_mtu);
++		break;
++	case SIOCADDMULTI:
++	case SIOCDELMULTI:
++		break;
++	default:
++		error = EOPNOTSUPP;
++		break;
++	}
++	return error;
++}
++
++static void
++cell_net_attach(void)
++{
++	struct ifnet_init_eparams init = {
++		.ver = IFNET_INIT_CURRENT_VERSION,
++		.len = sizeof(init),
++		.flags = IFNET_INIT_LEGACY | IFNET_INIT_NX_NOAUTO,
++		.uniqueid = "redwood-en1",
++		.uniqueid_len = 11,
++		.name = "en",
++		.unit = 1,
++		.family = IFNET_FAMILY_ETHERNET,
++		.subfamily = IFNET_SUBFAMILY_ANY,
++		.type = IFT_ETHER,
++		.output = cell_net_output,
++		.demux = ether_demux,
++		.add_proto = ether_add_proto,
++		.del_proto = ether_del_proto,
++		.check_multi = ether_check_multi,
++		.framer_extended = ether_frameout_extended,
++		.ioctl = cell_net_ioctl,
++		.broadcast_addr = etherbroadcastaddr,
++		.broadcast_len = ETHER_ADDR_LEN,
++	};
++	ifnet_t ifp = NULL;
++	errno_t err;
++
++	if (cell_ifp != NULL) {
++		return;
++	}
++	err = ifnet_allocate_extended(&init, &ifp);
++	if (err != 0) {
++		printf("net: en1 allocate failed: %d\n", err);
++		return;
++	}
++	ifnet_set_capabilities_enabled(ifp, 0, -1);
++	ifnet_set_addrlen(ifp, ETHER_ADDR_LEN);
++	ifnet_set_baudrate(ifp, 150 * 1000 * 1000);
++	ifnet_set_mtu(ifp, ETHERMTU);
++	ifnet_set_flags(ifp, IFF_BROADCAST | IFF_MULTICAST | IFF_SIMPLEX, 0xffff);
++	ifnet_set_hdrlen(ifp, ETHER_HDR_LEN);
++	ifnet_set_offload(ifp, 0);
++	err = ifnet_attach(ifp, NULL);
++	if (err != 0) {
++		printf("net: en1 attach failed: %d\n", err);
++		ifnet_release(ifp);
++		return;
++	}
++	ifnet_set_lladdr(ifp, cell_mac, ETHER_ADDR_LEN);
++	bpfattach(ifp, DLT_EN10MB, ETHER_HDR_LEN);
++	cell_ifp = ifp;
++	printf("net: en1 attached for 4G/LTE cellular (02:74:75:6c:69:70)\n");
++}
++
++void
++tulip_cell_net_configure(bool up, uint32_t ip_h, uint32_t gw_h, uint32_t mask_h, int mtu)
++{
++	if (!up) {
++		cell_cfg_ip_h = 0;
++		cell_cfg_gw_h = 0;
++		cell_cfg_mask_h = 0;
++	} else {
++		if (gw_h == 0 && ip_h != 0) {
++			gw_h = (ip_h & 0xffffff00u) | (((ip_h & 0xffu) == 1) ? 2u : 1u);
++		}
++		if (mask_h == 0 && ip_h != 0) {
++			uint32_t diff = ip_h ^ gw_h;
++			mask_h = (diff < 4u) ? 0xfffffffcu : (diff < 16u) ? 0xfffffff0u :
++			    (diff < 256u) ? 0xffffff00u : 0xffff0000u;
++		}
++		cell_cfg_ip_h = ip_h;
++		cell_cfg_gw_h = gw_h;
++		cell_cfg_mask_h = mask_h;
++		cell_cfg_mtu = (mtu >= 576 && mtu <= 1500) ? mtu : 1400;
++	}
++	__atomic_add_fetch(&cell_cfg_gen, 1u, __ATOMIC_RELEASE);
++}
++
++#pragma clang diagnostic push
++#pragma clang diagnostic ignored "-Wdeprecated-declarations"
++static int
++cell_rt_cmd(uint8_t type, uint32_t gw_be, bool scoped, uint16_t if_idx)
++{
++	struct {
++		struct rt_msghdr hdr;
++		struct sockaddr_in dst;
++		struct sockaddr_in gw;
++		struct sockaddr_in mask;
++	} msg;
++	struct iovec iov;
++	struct msghdr mh;
++	socket_t so = NULL;
++	size_t sent = 0;
++	static int rt_seq = 100;
++	errno_t err;
++
++	err = sock_socket(PF_ROUTE, SOCK_RAW, AF_INET, NULL, NULL, &so);
++	if (err != 0 || so == NULL) {
++		return (int)err;
++	}
++	bzero(&msg, sizeof(msg));
++	msg.hdr.rtm_msglen = sizeof(msg);
++	msg.hdr.rtm_version = RTM_VERSION;
++	msg.hdr.rtm_type = type;
++	msg.hdr.rtm_index = if_idx;
++	msg.hdr.rtm_flags = RTF_UP | RTF_GATEWAY | RTF_STATIC | (scoped ? RTF_IFSCOPE : 0);
++	msg.hdr.rtm_addrs = RTA_DST | RTA_GATEWAY | RTA_NETMASK;
++	msg.hdr.rtm_seq = ++rt_seq;
++
++	msg.dst.sin_len = sizeof(struct sockaddr_in);
++	msg.dst.sin_family = AF_INET;
++	msg.dst.sin_addr.s_addr = 0;
++
++	msg.gw.sin_len = sizeof(struct sockaddr_in);
++	msg.gw.sin_family = AF_INET;
++	msg.gw.sin_addr.s_addr = gw_be;
++
++	msg.mask.sin_len = sizeof(struct sockaddr_in);
++	msg.mask.sin_family = AF_INET;
++	msg.mask.sin_addr.s_addr = 0;
++
++	iov.iov_base = &msg;
++	iov.iov_len = sizeof(msg);
++	bzero(&mh, sizeof(mh));
++	mh.msg_iov = &iov;
++	mh.msg_iovlen = 1;
++	err = sock_send(so, &mh, 0, &sent);
++	sock_close(so);
++	return (int)err;
++}
++
++static void
++cell_net_sync_bsd(void)
++{
++	uint32_t gen = __atomic_load_n(&cell_cfg_gen, __ATOMIC_ACQUIRE);
++	int wifi_up = net_link_up ? 1 : 0;
++	int force_def = tulip_cell_route_def ? 1 : 0;
++
++	if (cell_ifp == NULL) {
++		return;
++	}
++	if (gen != cell_applied_gen) {
++		uint32_t ip_h = cell_cfg_ip_h, gw_h = cell_cfg_gw_h, mask_h = cell_cfg_mask_h;
++		int mtu = cell_cfg_mtu;
++		socket_t so = NULL;
++		cell_applied_gen = gen;
++
++		if (ip_h == 0) {
++			if (cell_unscoped_rt_installed) {
++				(void)cell_rt_cmd(RTM_DELETE, cell_unscoped_gw_be, false, (uint16_t)ifnet_index(cell_ifp));
++				cell_unscoped_rt_installed = false;
++			}
++			(void)cell_rt_cmd(RTM_DELETE, cell_unscoped_gw_be, true, (uint16_t)ifnet_index(cell_ifp));
++			if (cell_link_up) {
++				cell_link_up = false;
++				net_link_event(cell_ifp, KEV_DL_LINK_OFF);
++			}
++			return;
++		}
++		if (mtu >= 576 && mtu <= 1500) {
++			(void)ifnet_set_mtu(cell_ifp, (uint32_t)mtu);
++		}
++		ifnet_set_flags(cell_ifp, IFF_UP | IFF_RUNNING, IFF_UP | IFF_RUNNING);
++		if (!cell_link_up) {
++			cell_link_up = true;
++			net_link_event(cell_ifp, KEV_DL_LINK_ON);
++		}
++		if (sock_socket(PF_INET, SOCK_DGRAM, 0, NULL, NULL, &so) == 0 && so != NULL) {
++			struct ifreq ifr;
++			struct ifaliasreq ifra;
++			struct sockaddr_in *sin;
++			uint32_t ip_be = __builtin_bswap32(ip_h);
++			uint32_t gw_be = __builtin_bswap32(gw_h);
++			uint32_t mask_be = __builtin_bswap32(mask_h);
++
++			bzero(&ifr, sizeof(ifr));
++			strlcpy(ifr.ifr_name, "en1", sizeof(ifr.ifr_name));
++			(void)sock_ioctl(so, SIOCDIFADDR, &ifr);
++
++			bzero(&ifra, sizeof(ifra));
++			strlcpy(ifra.ifra_name, "en1", sizeof(ifra.ifra_name));
++			sin = (struct sockaddr_in *)&ifra.ifra_addr;
++			sin->sin_len = sizeof(*sin);
++			sin->sin_family = AF_INET;
++			sin->sin_addr.s_addr = ip_be;
++
++			sin = (struct sockaddr_in *)&ifra.ifra_mask;
++			sin->sin_len = sizeof(*sin);
++			sin->sin_family = AF_INET;
++			sin->sin_addr.s_addr = mask_be;
++
++			sin = (struct sockaddr_in *)&ifra.ifra_broadaddr;
++			sin->sin_len = sizeof(*sin);
++			sin->sin_family = AF_INET;
++			sin->sin_addr.s_addr = (ip_be & mask_be) | ~mask_be;
++
++			errno_t aerr = sock_ioctl(so, SIOCAIFADDR, &ifra);
++			sock_close(so);
++
++			(void)cell_rt_cmd(RTM_DELETE, gw_be, true, (uint16_t)ifnet_index(cell_ifp));
++			int rerr = cell_rt_cmd(RTM_ADD, gw_be, true, (uint16_t)ifnet_index(cell_ifp));
++			cell_unscoped_gw_be = gw_be;
++			cell_last_wifi_up = -1;
++			{
++				char logl[160];
++				snprintf(logl, sizeof(logl), "[en1] SIOCAIFADDR=%d scoped_rt=%d mtu=%d if_idx=%u",
++				    (int)aerr, rerr, mtu, (unsigned)ifnet_index(cell_ifp));
++				tulip_cell_log_append(logl);
++			}
++		}
++	}
++	if (cell_link_up && cell_cfg_ip_h != 0 && (wifi_up != cell_last_wifi_up || force_def != cell_last_force_def)) {
++		bool want_unscoped = (!wifi_up) || (force_def != 0);
++		cell_last_wifi_up = wifi_up;
++		cell_last_force_def = force_def;
++		if (want_unscoped && !cell_unscoped_rt_installed) {
++			int r = cell_rt_cmd(RTM_ADD, cell_unscoped_gw_be, false, (uint16_t)ifnet_index(cell_ifp));
++			cell_unscoped_rt_installed = (r == 0 || r == EEXIST);
++			char logl[128];
++			snprintf(logl, sizeof(logl), "[en1] default route -> 4G en1 (rc=%d wifi=%d force=%d)", r, wifi_up, force_def);
++			tulip_cell_log_append(logl);
++		} else if (!want_unscoped && cell_unscoped_rt_installed) {
++			int r = cell_rt_cmd(RTM_DELETE, cell_unscoped_gw_be, false, (uint16_t)ifnet_index(cell_ifp));
++			cell_unscoped_rt_installed = false;
++			char logl[128];
++			snprintf(logl, sizeof(logl), "[en1] default route restored to Wi-Fi en0 (rc=%d)", r);
++			tulip_cell_log_append(logl);
++		}
++	}
++}
++#pragma clang diagnostic pop
++
+ /* The interface's own thread: for a link that wants to be asked, and for the minute's line in the log. */
+ static void
+ net_thread(__unused void *parameter, __unused wait_result_t result)
+@@ -282,7 +699,12 @@ net_thread(__unused void *parameter, __unused wait_result_t result)
+ 	(void)PE_parse_boot_argn("lv_wlan_stat", &stat_on, sizeof(stat_on));   /* (mk_wlanstat.py) */
+ 
+ 	for (unsigned tick = 1;; tick++) {
+-		quiet = net_link->poll != NULL && net_link->poll() ? 0 : quiet + 1;
++		bool w_act = net_link->poll != NULL && net_link->poll();
++		bool c_act = tulip_ipa_poll_rx();
++		if ((tick & 31u) == 1u) {
++			cell_net_sync_bsd();
++		}
++		quiet = (w_act || c_act) ? 0 : quiet + 1;
+ 		/* about once a minute, if anything has moved since */
+ 		total = net_count.sent + net_count.received + net_count.dropped_out + net_count.dropped_in;
+ 		if (tick % 8192 == 0 && total != said) {
+@@ -375,6 +797,7 @@ redwood_net_attach(const struct redwood_net_link *link)
+ 		printf("net: en0 attached on %s, address %02x:%02x:%02x:%02x:%02x:%02x, link %s\n", link->name, address[0],
+ 		    address[1], address[2], address[3], address[4], address[5], net_link_up ? "up" : "down");
+ 	}
++	cell_net_attach();
+ 	if (kernel_thread_start(net_thread, NULL, &thread) == KERN_SUCCESS) {
+ 		thread_set_thread_name(thread, "net_thread");      /* lavender: mk_kthreadnames.py */
+ 		thread_deallocate(thread);
+@@ -535,6 +958,9 @@ int tulip_cell_mnc = 0;
+ int tulip_cell_sim_slot = 0;
+ int tulip_cell_data = 0;
+ int tulip_cell_mtu = 0;
++int tulip_cell_route_def = 0;
++uint64_t tulip_cell_tx_pkts = 0, tulip_cell_rx_pkts = 0;
++uint64_t tulip_cell_tx_bytes = 0, tulip_cell_rx_bytes = 0;
+ char tulip_cell_operator[48] = "";
+ char tulip_cell_ip[20] = "";
+ char tulip_cell_gw[20] = "";
+@@ -561,7 +987,7 @@ tulip_cell_refresh_state(void)
+ 	    tulip_cell_radio == 12 ? "5G" : "-";
+ 	snprintf(tulip_cell_state_buf, sizeof(tulip_cell_state_buf),
+ 	    "up=%d reg=%d cs=%d ps=%d rat=%s bars=%d dbm=%d sim=%d mcc=%d mnc=%02d op=%s | "
+-	    "data=%d ip=%s gw=%s mask=%s dns=%s mtu=%d apn=%s | ipa=%s",
++	    "data=%d ip=%s gw=%s mask=%s dns=%s mtu=%d apn=%s tx=%llu rx=%llu def=%d | ipa=%s",
+ 	    tulip_cell_up, tulip_cell_reg, tulip_cell_cs, tulip_cell_ps, rat,
+ 	    tulip_cell_bars, tulip_cell_dbm, tulip_cell_sim_slot,
+ 	    tulip_cell_mcc, tulip_cell_mnc,
+@@ -573,6 +999,9 @@ tulip_cell_refresh_state(void)
+ 	    tulip_cell_dns[0] ? tulip_cell_dns : "-",
+ 	    tulip_cell_mtu,
+ 	    tulip_cell_apn[0] ? tulip_cell_apn : "-",
++	    (unsigned long long)tulip_cell_tx_pkts,
++	    (unsigned long long)tulip_cell_rx_pkts,
++	    tulip_cell_route_def,
+ 	    tulip_cell_ipa[0] ? tulip_cell_ipa : "-");
+ }
+ 
+@@ -668,6 +1097,7 @@ SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_mnc, CTLFLAG_RD | CTLFLAG_LOCKED, &tu
+ SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_sim, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_cell_sim_slot, 0, "");
+ SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_data, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_cell_data, 0, "");
+ SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_mtu, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_cell_mtu, 0, "");
++SYSCTL_INT(_kern_tulip, OID_AUTO, cell_route_def, CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, &tulip_cell_route_def, 0, "");
+ SYSCTL_STRING(_kern_tulip, OID_AUTO, cellular_operator, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_operator, 0, "");
+ SYSCTL_STRING(_kern_tulip, OID_AUTO, cellular_ip, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_ip, 0, "");
+ SYSCTL_STRING(_kern_tulip, OID_AUTO, cellular_gateway, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_gw, 0, "");
+diff --git a/iokit/Kernel/arm/TopazModem.cpp b/iokit/Kernel/arm/TopazModem.cpp
+index 1d8bcc9..5221eba 100644
+--- a/iokit/Kernel/arm/TopazModem.cpp
++++ b/iokit/Kernel/arm/TopazModem.cpp
+@@ -19,6 +19,7 @@ extern "C" void thread_set_thread_name(struct thread *th, const char *name);   /
+ #if defined(SWEET)
+ #include <IOKit/IOLib.h>
+ #include <IOKit/IOMemoryDescriptor.h>
++#include <IOKit/IOBufferMemoryDescriptor.h>
+ #include <IOKit/IODeviceTreeSupport.h>
+ #include <kern/thread.h>
+ #include <kern/clock.h>
+@@ -991,7 +992,14 @@ static unsigned q_odd;
+ #define PORT_WDAC           0x4022              /* QMI WDA client (0x1a) */
+ #define PORT_WDSC           0x4023              /* QMI WDS mux-bound client (0x01) */
+ #define PORT_WDSC2          0x4024              /* QMI WDS unbound fallback client (0x01) */
++#define PORT_IPAS           0x4025              /* QMI IPA AP server (0x31, inst 1) */
++#define PORT_IPAC           0x4026              /* QMI IPA AP client -> Q6 (0x31, inst 2) */
+ static uint32_t nas_srv_node = ~0u, nas_srv_port;
++static uint32_t ipa_q6_node = ~0u, ipa_q6_port, ipa_q6_inst;
++static volatile uint32_t *g_ipa_smp2p_out;
++static volatile bool lv_ipa_clk_active;
++static void lv_ipa_srv_rx(uint32_t src_node, uint32_t src_port, const uint8_t *d, uint32_t len);
++static void lv_ipa_clnt_rx(const uint8_t *d, uint32_t len);
+ static uint32_t dpm_srv_node = ~0u, dpm_srv_port;
+ static uint32_t wda_srv_node = ~0u, wda_srv_port;
+ static uint32_t wds_srv_node = ~0u, wds_srv_port, wds_seen_ms;
+@@ -1194,6 +1202,9 @@ qrtr_rx(const uint8_t *p, uint32_t len)
+ 		if (c->a == 0x2f && dpm_srv_node == ~0u) {
+ 			dpm_srv_node = c->c; dpm_srv_port = c->d;
+ 		}
++		if (c->a == 0x31 && ipa_q6_node == ~0u) {
++			ipa_q6_node = c->c; ipa_q6_port = c->d; ipa_q6_inst = c->b;
++		}
+ 		if (c->a == 2 && !dms_have) {                   /* DMS: remember endpoint; defer mode=0 until UIM reports SIM */
+ 			uint32_t mode = 0, auto_lpm = 1;
+ 			dms_node = c->c;
+@@ -7077,23 +7088,28 @@ uim_prov_rx(const uint8_t *d, uint32_t len)
+ 	dms_set_mode(0, "SIM present");
+ }
+ 
+-/* ---------------------------------------------------------------- Tulip 4G/LTE Cellular M1 (QMI NAS/DPM/WDA/WDS + IPA v3.1 safe probe) */
++/* ---------------------------------------------------------------- Tulip 4G/LTE Cellular M1+M2+M3 (IPA v2.6L + NDP_4K BAM + QMI_IPA 0x31 + en1) */
+ #include <stdarg.h>
+ 
+ extern "C" {
+ extern int tulip_cell_up, tulip_cell_reg, tulip_cell_cs, tulip_cell_ps;
+ extern int tulip_cell_bars, tulip_cell_dbm, tulip_cell_radio;
+ extern int tulip_cell_mcc, tulip_cell_mnc, tulip_cell_sim_slot;
+-extern int tulip_cell_data, tulip_cell_mtu;
++extern int tulip_cell_data, tulip_cell_mtu, tulip_cell_route_def;
++extern uint64_t tulip_cell_tx_pkts, tulip_cell_rx_pkts, tulip_cell_tx_bytes, tulip_cell_rx_bytes;
+ extern char tulip_cell_operator[48];
+ extern char tulip_cell_ip[20], tulip_cell_gw[20], tulip_cell_mask[20], tulip_cell_dns[44];
+ extern char tulip_cell_apn[64], tulip_cell_ipa[96];
+ extern void tulip_cell_refresh_state(void);
+ extern void tulip_cell_log_append(const char *line);
++extern void tulip_cell_net_rx_ip(const uint8_t *ip_pkt, uint32_t ip_len);
++extern void tulip_cell_net_configure(bool up, uint32_t ip_h, uint32_t gw_h, uint32_t mask_h, int mtu);
+ extern volatile uint32_t lv_gpu_scr_off;
+ extern bool topaz_rpm_write(uint32_t set, uint32_t type, uint32_t id, uint32_t key, uint32_t value);
+ int tulip_cell_ctl(int act);
+ void tulip_cell_set_apn(const char *apn);
++bool tulip_ipa_wan_tx(const uint8_t *ip_pkt, uint32_t ip_len);
++bool tulip_ipa_poll_rx(void);
+ }
+ 
+ static void __attribute__((format(printf, 1, 2)))
+@@ -7112,8 +7128,9 @@ cell_log(const char *fmt, ...)
+ static volatile int lv_cell_cfg = -1;
+ static volatile uint32_t lv_cell_force = 0;
+ static volatile uint32_t lv_cell_pending_cmd = 0;
++static uint32_t lv_cell_data_en = 0;    /* Boot-safe default 0: boot runs UIM+DMS+NAS only (Wi-Fi 100% safe); ctl=2/20 or lv_cell_data=1 starts M2+WDS+en1! */
+ static uint32_t lv_cell_dpm_en = 1, lv_cell_wda_en = 1, lv_cell_bind_en = 1;
+-static uint32_t lv_ipa_probe_en = 0, lv_ipa_keep_en = 0;        /* IPA MMIO probe OFF at boot; opt-in via lv_ipa_probe=1/2 or cell_ctl=10/11 */
++static uint32_t lv_ipa_probe_en = 0, lv_ipa_keep_en = 0;
+ static char lv_apn_override[64] = "";
+ 
+ static bool
+@@ -7122,6 +7139,7 @@ lv_cell_on(void)
+ 	if (lv_cell_cfg < 0) {
+ 		uint32_t v = 1;
+ 		(void)PE_parse_boot_argn("lv_cell", &v, sizeof(v));
++		(void)PE_parse_boot_argn("lv_cell_data", &lv_cell_data_en, sizeof(lv_cell_data_en));
+ 		(void)PE_parse_boot_argn("lv_cell_dpm", &lv_cell_dpm_en, sizeof(lv_cell_dpm_en));
+ 		(void)PE_parse_boot_argn("lv_cell_wda", &lv_cell_wda_en, sizeof(lv_cell_wda_en));
+ 		(void)PE_parse_boot_argn("lv_cell_bind", &lv_cell_bind_en, sizeof(lv_cell_bind_en));
+@@ -7143,7 +7161,7 @@ static bool nas_once_nosim;
+ static bool dpm_sent, dpm_done, dpm_ok;
+ static uint32_t dpm_sent_ms;
+ static bool wda_sent, wda_done, wda_ok, wda_raw_tried;
+-static uint32_t wda_sent_ms, wda_link_prot, wda_ul_agg, wda_dl_agg;
++static uint32_t wda_sent_ms, wda_link_prot, wda_ul_agg = 5, wda_dl_agg = 5;
+ static bool wds_bind_sent, wds_bind_done, wds_mux_ok, wds2_bind_sent;
+ static bool wds_prof_asked, wds_prof_done;
+ static uint32_t wds_prof_ms;
+@@ -7151,10 +7169,75 @@ static struct { uint8_t num; char apn[64]; } cell_profs[12];
+ static unsigned cell_prof_cnt, cell_prof_idx;
+ static bool wds_start_inflight;
+ static uint32_t wds_last_try_ms, wds_tries, wds_active_port, wds_pkt_handle;
++static uint32_t cell_cur_ip_h, cell_cur_gw_h, cell_cur_mask_h;
++static uint32_t cell_auto_ping_ms;
++static uint16_t cell_ping_seq;
+ static char wds_try_apn[64] = "";
+ static bool nas_reg_kicked;
+ static uint16_t nas_plmn_mcc, nas_plmn_mnc, nas_plmn_tries;
+ 
++/* ---- Stage M2: SDM636 IPA v2.6L (comp=0x20060001, hw_ver=6) + SPS_BAM_NDP_4K + QMI_IPA (0x31) ----
++ * Exact pipe mapping for IPA_2_6L (tulip-p-oss drivers/platform/msm/ipa/ipa_v2/ipa_utils.c, ee0=0x8009f83f):
++ *   Pipe 2 = IPA_CLIENT_APPS_LAN_CONS     (BAM Producer P_DIRECTION=1, IPA -> AP exception RX)
++ *   Pipe 3 = IPA_CLIENT_APPS_CMD_PROD     (BAM Consumer P_DIRECTION=0, AP -> IPA immediate commands)
++ *   Pipe 4 = IPA_CLIENT_APPS_LAN_WAN_PROD (BAM Consumer P_DIRECTION=0, AP -> Modem WAN TX)
++ *   Pipe 5 = IPA_CLIENT_APPS_WAN_CONS     (BAM Producer P_DIRECTION=1, Modem -> AP WAN RX)
++ * Exact IPA_MEM_v2_6L 8 KB SRAM layout (ipa_ram_mmap.h):
++ *   V4_FLT = 648 (sz 88), V6_FLT = 744 (sz 88), V4_RT = 840 (sz 60, modem idx 0..6),
++ *   V6_RT  = 904 (sz 60, modem idx 0..6), MODEM_HDR = 968 (sz 320),
++ *   MODEM_COMP_DECOMP = 1296 (sz 512), MODEM_MEM = 1812 (sz 6376), END = 8192.
++ */
++#define IPA2_PIPE_LAN_CONS      2u
++#define IPA2_PIPE_CMD_PROD      3u
++#define IPA2_PIPE_WAN_PROD      4u
++#define IPA2_PIPE_WAN_CONS      5u
++
++#define IPA2_IMM_V4_FLT_INIT    3u
++#define IPA2_IMM_V6_FLT_INIT    4u
++#define IPA2_IMM_V4_RT_INIT     7u
++#define IPA2_IMM_V6_RT_INIT     8u
++#define IPA2_IMM_HDR_LOCAL      9u
++#define IPA2_IMM_HDR_SYSTEM     10u
++
++#define BAM_IOVEC_EOT           0x4000u
++#define BAM_IOVEC_IMME          0x0100u
++#define BAM_DESC_RING_CNT       128u
++#define BAM_DESC_RING_MASK      127u
++#define IPA_LAN_RX_SLOTS        16u
++#define IPA_LAN_RX_BUFSZ        2048u
++#define IPA_WAN_RX_SLOTS        32u
++#define IPA_WAN_RX_BUFSZ        4096u
++#define IPA_WAN_TX_SLOTS        32u
++#define IPA_WAN_TX_BUFSZ        2048u
++#define LV_IPA_DMA_TOTAL        0x3A000u
++
++struct bam_iovec_hw {
++	uint32_t addr;
++	uint16_t size;
++	uint16_t flags;
++} __attribute__((packed));
++
++static volatile uint8_t *lv_ipa_mmio;
++static volatile uint8_t *lv_bam_mmio;
++static uint8_t *lv_ipa_dma_va;
++static uint64_t lv_ipa_dma_pa;
++static IOBufferMemoryDescriptor *lv_ipa_dma_md;
++static IOLock *lv_ipa_tx_lock;
++static IOLock *lv_ipa_rx_lock;
++
++static volatile struct bam_iovec_hw *ipa_cmd_ring, *ipa_lan_ring, *ipa_tx_ring, *ipa_rx_ring;
++static uint32_t ipa_cmd_tail, ipa_lan_head, ipa_lan_tail;
++static uint32_t ipa_tx_head, ipa_tx_tail, ipa_rx_head, ipa_rx_tail;
++static uint8_t ipa_lan_slot_at[BAM_DESC_RING_CNT];
++static uint8_t ipa_rx_slot_at[BAM_DESC_RING_CNT];
++static uint32_t ipa_smem_restr;
++
++static volatile bool ipa_m2_hw_ok, ipa_m2_failed;
++static bool ipa_srv_announced;
++static bool ipa_q6_init_sent, ipa_q6_init_ok, ipa_q6_ind_reg, ipa_q6_ind_sent;
++static uint32_t ipa_q6_init_ms, ipa_q6_ind_node = ~0u, ipa_q6_ind_port;
++static uint16_t ipa_srv_ind_txn = 1;
++
+ static uint16_t
+ cell_le16(const uint8_t *p)
+ {
+@@ -7167,6 +7250,22 @@ cell_le32(const uint8_t *p)
+ 	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+ }
+ 
++static inline uint32_t
++ipa_r32(volatile uint8_t *base, uint32_t off)
++{
++	uint32_t v;
++	volatile uint8_t *a = base + off;
++	__asm__ volatile("dsb sy\n\tldr %w0, [%1]" : "=r"(v) : "r"(a) : "memory");
++	return v;
++}
++
++static inline void
++ipa_w32(volatile uint8_t *base, uint32_t off, uint32_t v)
++{
++	volatile uint8_t *a = base + off;
++	__asm__ volatile("dsb sy\n\tstr %w0, [%1]\n\tdsb sy" :: "r"(v), "r"(a) : "memory");
++}
++
+ static void
+ cell_qmi_send(uint32_t src_port, uint32_t dst_node, uint32_t dst_port, uint16_t msg, const void *tlvs, uint16_t tlen)
+ {
+@@ -7202,6 +7301,747 @@ cell_qmi_res(const uint8_t *d, uint32_t len, uint16_t *res, uint16_t *err)
+ 	return true;
+ }
+ 
++/* Program anoc2 SMMU (0x016C0000) 1:1 identity CB for IPA streams 0x19c0..0x19c3 (AP + uC) */
++static bool
++lv_ipa_smmu_setup(void)
++{
++	static volatile uint8_t *s_a2;
++	const uint32_t ipa_sid = 0x19c0u, ipa_mask = 0x3u;
++
++	if (s_a2 == NULL) {
++		s_a2 = (volatile uint8_t *)ml_io_map(0x016C0000ull, 0x00040000u);
++		if (s_a2 == NULL) {
++			cell_log("IPA SMMU: ml_io_map(0x016c0000) failed");
++			return false;
++		}
++	}
++	uint32_t cr0 = ipa_r32(s_a2, 0x0), id0 = ipa_r32(s_a2, 0x20), id1 = ipa_r32(s_a2, 0x24);
++	uint32_t nsmr = id0 & 0xffu, ncb = id1 & 0xffu;
++	uint32_t psize = (id1 & (1u << 31)) ? 0x10000u : 0x1000u;
++	uint32_t npage = 1u << (((id1 >> 28) & 7u) + 1u);
++	if ((cr0 & 1u) != 0) {
++		cell_log("IPA SMMU: anoc2 CLIENTPD=1 global bypass (sCR0=%#x)", cr0);
++		return true;
++	}
++	uint32_t match_slot = ~0u, free_slot = ~0u, cb = ~0u;
++	uint64_t used_cb = 0;
++	for (uint32_t i = 0; i < nsmr && i < 64; i++) {
++		uint32_t smr = ipa_r32(s_a2, 0x800 + 4 * i);
++		uint32_t s2cr = ipa_r32(s_a2, 0xC00 + 4 * i);
++		if ((smr >> 31) != 0) {
++			uint32_t id = smr & 0xffffu, m = (smr >> 16) & 0x7fffu;
++			if (((id ^ ipa_sid) & ~(m | ipa_mask) & 0x7fffu) == 0) {
++				match_slot = i;
++			}
++			if (((s2cr >> 16) & 3u) == 0) {
++				used_cb |= 1ull << (s2cr & 0x3fu);
++			}
++		} else if (free_slot == ~0u) {
++			free_slot = i;
++		}
++	}
++	if (match_slot != ~0u) {
++		uint32_t s2cr = ipa_r32(s_a2, 0xC00 + 4 * match_slot);
++		uint32_t stype = (s2cr >> 16) & 3u;
++		if (stype == 1u) {
++			cell_log("IPA SMMU: stream 0x19c0 already S2CR BYPASS in SMR%u", match_slot);
++			return true;
++		}
++		if (stype == 0u) {
++			uint32_t ecb = s2cr & 0x3fu;
++			uint32_t cbp = npage * psize + ecb * psize;
++			if ((uint64_t)(cbp + psize) <= 0x00040000u && (ipa_r32(s_a2, cbp) & 1u) == 0) {
++				cell_log("IPA SMMU: stream 0x19c0 already identity in SMR%u CB%u", match_slot, ecb);
++				return true;
++			}
++		}
++	}
++	uint32_t slot = (match_slot != ~0u) ? match_slot : free_slot;
++	for (uint32_t i = 2; i < ncb && i < 64; i++) {
++		if ((used_cb & (1ull << i)) == 0) {
++			cb = i;
++			break;
++		}
++	}
++	if (slot == ~0u || cb == ~0u || (uint64_t)(npage + cb + 1) * psize > 0x00040000u) {
++		cell_log("IPA SMMU: no free SMR/CB (slot=%u cb=%u nsmr=%u ncb=%u)", slot, cb, nsmr, ncb);
++		return false;
++	}
++	uint32_t gr1 = psize, cbp = npage * psize + cb * psize;
++	ipa_w32(s_a2, cbp + 0x58, 0xffffffffu);
++	ipa_w32(s_a2, cbp + 0x20, 0);
++	ipa_w32(s_a2, cbp + 0x24, 0);
++	ipa_w32(s_a2, cbp + 0x30, 0);
++	ipa_w32(s_a2, cbp + 0x10, 0);
++	ipa_w32(s_a2, cbp + 0x38, 0);
++	ipa_w32(s_a2, cbp + 0x3c, 0);
++	ipa_w32(s_a2, gr1 + 0x800 + 4 * cb, CB_CLONE_CBA2R);
++	ipa_w32(s_a2, gr1 + 0x000 + 4 * cb, CB_CLONE_CBAR);
++	ipa_w32(s_a2, cbp + 0x00, CB_CLONE_SCTLR);
++	ipa_w32(s_a2, 0xC00 + 4 * slot, cb);
++	ipa_w32(s_a2, 0x800 + 4 * slot, (1u << 31) | (ipa_mask << 16) | ipa_sid);
++	ipa_w32(s_a2, 0x70, 0);
++	for (uint32_t n = 0; n < 20000 && (ipa_r32(s_a2, 0x74) & 1u) != 0; n++) {
++		IODelay(1);
++	}
++	cell_log("IPA SMMU: anoc2 0x19c0/0x3 -> SMR%u CB%u OK (sCR0=%#x GFSR=%#x)",
++	    slot, cb, cr0, ipa_r32(s_a2, 0x48));
++	return true;
++}
++
++static void
++lv_bam_pipe_init(uint32_t pipe, bool bam_producer, uint64_t fifo_pa, uint32_t fifo_bytes)
++{
++	uint32_t p = 0x13000u + pipe * 0x1000u;
++	ipa_w32(lv_bam_mmio, p + 0x004u, 1u);   /* P_RST = 1 */
++	IODelay(10);
++	ipa_w32(lv_bam_mmio, p + 0x004u, 0u);   /* P_RST = 0 */
++	ipa_w32(lv_bam_mmio, p + 0x014u, 0xffffffffu); /* P_IRQ_CLR */
++	ipa_w32(lv_bam_mmio, p + 0x018u, 0u);   /* P_IRQ_EN = 0 (poll mode) */
++	ipa_w32(lv_bam_mmio, p + 0x828u, 0x10u);/* P_EVNT_GEN_TRSHLD */
++	ipa_w32(lv_bam_mmio, p + 0x81cu, (uint32_t)fifo_pa); /* P_DESC_FIFO_ADDR */
++	ipa_w32(lv_bam_mmio, p + 0x914u, 0u);   /* P_DESC_FIFO_ADDR_MSB */
++	ipa_w32(lv_bam_mmio, p + 0x820u, fifo_bytes & 0xffffu); /* P_FIFO_SIZES */
++	/* P_SYS_MODE (0x20) | P_DIRECTION (0x08 if BAM producer IPA->DDR) | P_EN (0x02) */
++	uint32_t ctrl = 0x20u | (bam_producer ? 0x08u : 0x00u) | 0x02u;
++	ipa_w32(lv_bam_mmio, p + 0x000u, ctrl);
++}
++
++static bool
++lv_ipa_send_imm(uint16_t opcode, uint64_t pyld_word, unsigned slot_idx)
++{
++	uint64_t *slot_va = (uint64_t *)(lv_ipa_dma_va + 0x0E00u + slot_idx * 64u);
++	uint32_t slot_pa = (uint32_t)(lv_ipa_dma_pa + 0x0E00u + slot_idx * 64u);
++	*slot_va = pyld_word;
++	__asm__ volatile("dsb sy" ::: "memory");
++
++	uint32_t idx = ipa_cmd_tail;
++	ipa_cmd_ring[idx].addr = slot_pa;
++	ipa_cmd_ring[idx].size = opcode;
++	ipa_cmd_ring[idx].flags = BAM_IOVEC_EOT | BAM_IOVEC_IMME;
++	ipa_cmd_tail = (idx + 1u) & BAM_DESC_RING_MASK;
++	uint32_t want_off = ipa_cmd_tail * 8u;
++	ipa_w32(lv_bam_mmio, 0x13818u + IPA2_PIPE_CMD_PROD * 0x1000u, want_off);
++
++	for (unsigned wait = 0; wait < 5000; wait++) {
++		uint32_t sw_off = ipa_r32(lv_bam_mmio, 0x13800u + IPA2_PIPE_CMD_PROD * 0x1000u) & 0xffffu;
++		if (sw_off == want_off) {
++			return true;
++		}
++		IODelay(10);
++	}
++	cell_log("IPA M2 ERR: imm cmd opcode=%u timed out! P_SW_OFSTS=%#x want=%#x BAM_IRQ=%#x",
++	    opcode, ipa_r32(lv_bam_mmio, 0x13800u + IPA2_PIPE_CMD_PROD * 0x1000u), want_off,
++	    ipa_r32(lv_bam_mmio, 0x0014u));
++	return false;
++}
++
++static bool
++lv_ipa_m2_init(void)
++{
++	if (ipa_m2_hw_ok) {
++		return true;
++	}
++	if (ipa_m2_failed) {
++		return false;
++	}
++	if (lv_ipa_tx_lock == NULL) {
++		lv_ipa_tx_lock = IOLockAlloc();
++	}
++	if (lv_ipa_rx_lock == NULL) {
++		lv_ipa_rx_lock = IOLockAlloc();
++	}
++
++	/* 1. Vote RPM clocks ON and keep them ON for cellular lifetime */
++	(void)topaz_rpm_write(0, 0x316b6c63u /* clk1 */, 2, 0x007a484bu /* KHz */, 100000);
++	(void)topaz_rpm_write(0, 0x616b6c63u /* clka */, 2, 0x007a484bu /* KHz */, 150000);
++	if (!topaz_rpm_write(0, 0x00617069u /* ipa */, 0, 0x007a484bu /* KHz */, 75000)) {
++		cell_log("IPA M2 ERR: RPM ipa_clk vote failed");
++		ipa_m2_failed = true;
++		return false;
++	}
++	lv_ipa_clk_active = true;
++	if (g_ipa_smp2p_out != NULL) {
++		*g_ipa_smp2p_out = 3u;
++		smp2p_kick();
++	}
++	IODelay(1000);
++
++	/* 2. Program anoc2 SMMU (0x016C0000) identity mapping for IPA SID 0x19c0..0x19c3 */
++	if (!lv_ipa_smmu_setup()) {
++		ipa_m2_failed = true;
++		return false;
++	}
++
++	/* 3. Allocate 232 KB <4 GB physically contiguous DMA pool */
++	if (lv_ipa_dma_va == NULL) {
++		uint64_t pa = 0;
++		void *va = pool_alloc(LV_IPA_DMA_TOTAL, &pa);
++		if (va != NULL && pa != 0 && (pa + LV_IPA_DMA_TOTAL) < 0x100000000ull) {
++			lv_ipa_dma_va = (uint8_t *)va;
++			lv_ipa_dma_pa = pa;
++			cell_log("IPA M2 DMA: allocated %u KB from Normal-NC modem pool @ %#llx",
++			    LV_IPA_DMA_TOTAL / 1024u, (unsigned long long)pa);
++		} else {
++			lv_ipa_dma_md = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
++			    kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous,
++			    LV_IPA_DMA_TOTAL, 0x00000000fffff000ull);
++			if (lv_ipa_dma_md != NULL && lv_ipa_dma_md->prepare() == kIOReturnSuccess) {
++				IOByteCount seg_len = 0;
++				addr64_t seg_pa = lv_ipa_dma_md->getPhysicalSegment(0, &seg_len);
++				if (seg_pa != 0 && seg_len >= LV_IPA_DMA_TOTAL && (seg_pa + LV_IPA_DMA_TOTAL) < 0x100000000ull) {
++					lv_ipa_dma_va = (uint8_t *)lv_ipa_dma_md->getBytesNoCopy();
++					lv_ipa_dma_pa = (uint64_t)seg_pa;
++					bzero(lv_ipa_dma_va, LV_IPA_DMA_TOTAL);
++					cell_log("IPA M2 DMA: allocated %u KB contiguous IOBuffer @ %#llx",
++					    LV_IPA_DMA_TOTAL / 1024u, (unsigned long long)lv_ipa_dma_pa);
++				}
++			}
++		}
++		if (lv_ipa_dma_va == NULL) {
++			cell_log("IPA M2 ERR: failed to allocate <4GB contiguous DMA memory");
++			ipa_m2_failed = true;
++			return false;
++		}
++	}
++
++	/* 4. Map IPA v2.6L Core + SRAM (0x147c0000..0x147c7fff) & SPS_BAM_NDP_4K (0x14784000..0x147aafff) */
++	if (lv_ipa_mmio == NULL) {
++		lv_ipa_mmio = (volatile uint8_t *)ml_io_map(0x147c0000ull, 0x8000u);
++	}
++	if (lv_bam_mmio == NULL) {
++		lv_bam_mmio = (volatile uint8_t *)ml_io_map(0x14784000ull, 0x27000u);
++	}
++	if (lv_ipa_mmio == NULL || lv_bam_mmio == NULL) {
++		cell_log("IPA M2 ERR: MMIO map failed (ipa=%p bam=%p)", lv_ipa_mmio, lv_bam_mmio);
++		ipa_m2_failed = true;
++		return false;
++	}
++
++	/* 5. IPA v2.6L Core soft-reset, COMP_CFG=0x11, BCR=0x001fff7f, and SRAM 0xdeadbeef canaries */
++	ipa_w32(lv_ipa_mmio, 0x003cu, 1u);  /* IPA_COMP_SW_RESET_OFST = 0x3c */
++	IODelay(50);
++	ipa_w32(lv_ipa_mmio, 0x003cu, 0u);
++	IODelay(50);
++	ipa_w32(lv_ipa_mmio, 0x0038u, 0x11u);       /* IPA_COMP_CFG_OFST = 0x38: enable + 2x fast clk */
++	ipa_w32(lv_ipa_mmio, 0x05b0u, 0x001fff7fu); /* IPA_BCR_OFST = 0x5b0 */
++
++	uint32_t comp_hw = ipa_r32(lv_ipa_mmio, 0x0030u);
++	uint32_t ipa_ver = ipa_r32(lv_ipa_mmio, 0x0034u);
++	uint32_t smem_reg = ipa_r32(lv_ipa_mmio, 0x0050u); /* IPA_SHARED_MEM_SIZE_OFST_v2_0 = 0x50 */
++	ipa_smem_restr = (smem_reg >> 16) & 0xffffu;
++	uint32_t smem_sz = smem_reg & 0xffffu;
++	if (ipa_smem_restr > 1024u) {
++		ipa_smem_restr = 0;
++	}
++
++	static const uint16_t canary_ofsts[] = { 644, 648, 740, 744, 836, 840, 904, 968, 1292, 1296, 1812, 8192 };
++	for (unsigned i = 0; i < sizeof(canary_ofsts) / sizeof(canary_ofsts[0]); i++) {
++		uint32_t off = 0x5000u + (uint32_t)(canary_ofsts[i] - 4u);
++		ipa_w32(lv_ipa_mmio, off, 0xdeadbeefu);
++	}
++
++	/* 6. SPS_BAM_NDP_4K global init (EE 0) */
++	ipa_w32(lv_bam_mmio, 0x0000u, 1u);
++	IODelay(20);
++	ipa_w32(lv_bam_mmio, 0x0000u, 0u);
++	IODelay(20);
++	ipa_w32(lv_bam_mmio, 0x0000u, 0x00000002u); /* BAM_EN, LOCAL_CLK_GATING=0 */
++	ipa_w32(lv_bam_mmio, 0x0008u, 0x10u);       /* DESC_CNT_TRSHLD */
++	ipa_w32(lv_bam_mmio, 0x007cu, 0xfffff7ffu); /* CNFG_BITS */
++	ipa_w32(lv_bam_mmio, 0x001cu, 0u);          /* IRQ_EN = 0 */
++	ipa_w32(lv_bam_mmio, 0x3004u, 0x80000000u); /* IRQ_SRCS_MSK_EE0 */
++
++	/* 7. Connect APPS_CMD_PROD (pipe 3) and send 6 IPA v2.6L Immediate Commands */
++	bzero(lv_ipa_dma_va, 0x2000u);
++	uint32_t empty_rt_pa   = (uint32_t)(lv_ipa_dma_pa + 0x0000u); /* 128B aligned, zeroed */
++	uint32_t modem_hdr_pa  = (uint32_t)(lv_ipa_dma_pa + 0x0200u); /* 320B zeroed */
++	uint32_t sys_hdr_pa    = (uint32_t)(lv_ipa_dma_pa + 0x0400u); /* 2048B zeroed */
++	uint32_t v4_rt_pa      = (uint32_t)(lv_ipa_dma_pa + 0x0C00u);
++	uint32_t v6_rt_pa      = (uint32_t)(lv_ipa_dma_pa + 0x0C80u);
++	uint32_t v4_flt_pa     = (uint32_t)(lv_ipa_dma_pa + 0x0D00u);
++	uint32_t v6_flt_pa     = (uint32_t)(lv_ipa_dma_pa + 0x0D80u);
++
++	uint32_t *v4_rt_va  = (uint32_t *)(lv_ipa_dma_va + 0x0C00u);
++	uint32_t *v6_rt_va  = (uint32_t *)(lv_ipa_dma_va + 0x0C80u);
++	uint32_t *v4_flt_va = (uint32_t *)(lv_ipa_dma_va + 0x0D00u);
++	uint32_t *v6_flt_va = (uint32_t *)(lv_ipa_dma_va + 0x0D80u);
++	for (unsigned i = 0; i < 15; i++) {
++		v4_rt_va[i] = empty_rt_pa;
++		v6_rt_va[i] = empty_rt_pa;
++	}
++	v4_flt_va[0] = (0xfffffu << 1) | 1u; /* 20-pipe bitmap + global bit */
++	v6_flt_va[0] = (0xfffffu << 1) | 1u;
++	for (unsigned i = 0; i <= 20; i++) {
++		v4_flt_va[1 + i] = empty_rt_pa;
++		v6_flt_va[1 + i] = empty_rt_pa;
++	}
++
++	ipa_cmd_ring = (volatile struct bam_iovec_hw *)(lv_ipa_dma_va + 0x1000u);
++	ipa_lan_ring = (volatile struct bam_iovec_hw *)(lv_ipa_dma_va + 0x1400u);
++	ipa_tx_ring  = (volatile struct bam_iovec_hw *)(lv_ipa_dma_va + 0x1800u);
++	ipa_rx_ring  = (volatile struct bam_iovec_hw *)(lv_ipa_dma_va + 0x1C00u);
++	ipa_cmd_tail = 0;
++	lv_bam_pipe_init(IPA2_PIPE_CMD_PROD, false, lv_ipa_dma_pa + 0x1000u, 1024u);
++
++	uint64_t c_hdr_lcl = (uint64_t)modem_hdr_pa | (320ull << 32) | ((uint64_t)(ipa_smem_restr + 968u) << 44);
++	uint64_t c_hdr_sys = (uint64_t)sys_hdr_pa;
++	uint64_t c_rt4     = (uint64_t)v4_rt_pa  | (60ull << 32) | ((uint64_t)(ipa_smem_restr + 840u) << 44);
++	uint64_t c_rt6     = (uint64_t)v6_rt_pa  | (60ull << 32) | ((uint64_t)(ipa_smem_restr + 904u) << 48);
++	uint64_t c_flt4    = (uint64_t)v4_flt_pa | (88ull << 32) | ((uint64_t)(ipa_smem_restr + 648u) << 44);
++	uint64_t c_flt6    = (uint64_t)v6_flt_pa | (88ull << 32) | ((uint64_t)(ipa_smem_restr + 744u) << 48);
++
++	if (!lv_ipa_send_imm(IPA2_IMM_HDR_LOCAL,   c_hdr_lcl, 0) ||
++	    !lv_ipa_send_imm(IPA2_IMM_HDR_SYSTEM,  c_hdr_sys, 1) ||
++	    !lv_ipa_send_imm(IPA2_IMM_V4_RT_INIT,  c_rt4,     2) ||
++	    !lv_ipa_send_imm(IPA2_IMM_V6_RT_INIT,  c_rt6,     3) ||
++	    !lv_ipa_send_imm(IPA2_IMM_V4_FLT_INIT, c_flt4,    4) ||
++	    !lv_ipa_send_imm(IPA2_IMM_V6_FLT_INIT, c_flt6,    5)) {
++		ipa_m2_failed = true;
++		return false;
++	}
++
++	/* Exception route -> APPS_LAN_CONS (pipe 2), system hdr table (bit 6) */
++	ipa_w32(lv_ipa_mmio, 0x0044u, (IPA2_PIPE_LAN_CONS << 1) | (1u << 6) | (IPA2_PIPE_LAN_CONS << 17));
++
++	/* 8. Connect APPS_LAN_CONS (2), APPS_LAN_WAN_PROD (4, TX), APPS_WAN_CONS (5, RX) */
++	/* Pipe 2: APPS_LAN_CONS */
++	ipa_w32(lv_ipa_mmio, 0x0070u + 4u * 2u, 0u);
++	ipa_w32(lv_ipa_mmio, 0x00c0u + 4u * 2u, 0u);
++	ipa_w32(lv_ipa_mmio, 0x0170u + 4u * 2u, 8u);
++	ipa_w32(lv_ipa_mmio, 0x01c0u + 4u * 2u, (2u << 10) | 0x6u);
++	ipa_w32(lv_ipa_mmio, 0x0320u + 4u * 2u, 0u);
++	ipa_w32(lv_ipa_mmio, 0x03c0u + 4u * 2u, 0u);
++	ipa_lan_head = ipa_lan_tail = 0;
++	lv_bam_pipe_init(IPA2_PIPE_LAN_CONS, true, lv_ipa_dma_pa + 0x1400u, 1024u);
++	for (unsigned i = 0; i < IPA_LAN_RX_SLOTS; i++) {
++		ipa_lan_slot_at[i] = (uint8_t)i;
++		ipa_lan_ring[i].addr = (uint32_t)(lv_ipa_dma_pa + 0x2000u + i * IPA_LAN_RX_BUFSZ);
++		ipa_lan_ring[i].size = IPA_LAN_RX_BUFSZ;
++		ipa_lan_ring[i].flags = 0;
++	}
++	ipa_lan_tail = IPA_LAN_RX_SLOTS;
++	ipa_w32(lv_bam_mmio, 0x13818u + IPA2_PIPE_LAN_CONS * 0x1000u, ipa_lan_tail * 8u);
++
++	/* Pipe 4: APPS_LAN_WAN_PROD (AP -> Modem TX) */
++	ipa_w32(lv_ipa_mmio, 0x0070u + 4u * 4u, 0u);
++	ipa_w32(lv_ipa_mmio, 0x00c0u + 4u * 4u, 0u);
++	ipa_w32(lv_ipa_mmio, 0x0120u + 4u * 4u, 0u);
++	ipa_w32(lv_ipa_mmio, 0x0170u + 4u * 4u, 4u | (1u << 6)); /* 4B QMAP, metadata_valid=1 @ offset 0 */
++	ipa_w32(lv_ipa_mmio, 0x02c0u + 4u * 4u, 0u);             /* IPA_BASIC */
++	ipa_w32(lv_ipa_mmio, 0x0320u + 4u * 4u, 0u);             /* bypass aggr */
++	ipa_tx_head = ipa_tx_tail = 0;
++	lv_bam_pipe_init(IPA2_PIPE_WAN_PROD, false, lv_ipa_dma_pa + 0x1800u, 1024u);
++
++	/* Pipe 5: APPS_WAN_CONS (Modem -> AP RX) */
++	ipa_w32(lv_ipa_mmio, 0x0070u + 4u * 5u, 0u);
++	ipa_w32(lv_ipa_mmio, 0x00c0u + 4u * 5u, 0u);
++	ipa_w32(lv_ipa_mmio, 0x0170u + 4u * 5u, 4u | (1u << 6) | (1u << 7) | (1u << 19) | (2u << 20));
++	ipa_w32(lv_ipa_mmio, 0x01c0u + 4u * 5u, 0x0au);
++	ipa_w32(lv_ipa_mmio, 0x0220u + 4u * 5u, 0xff000000u);
++	ipa_w32(lv_ipa_mmio, 0x0320u + 4u * 5u, 0u);
++	ipa_w32(lv_ipa_mmio, 0x0470u + 4u * 5u, 0u);
++	ipa_w32(lv_ipa_mmio, 0x03c0u + 4u * 5u, 0u);
++	ipa_rx_head = ipa_rx_tail = 0;
++	lv_bam_pipe_init(IPA2_PIPE_WAN_CONS, true, lv_ipa_dma_pa + 0x1C00u, 1024u);
++	for (unsigned i = 0; i < IPA_WAN_RX_SLOTS; i++) {
++		ipa_rx_slot_at[i] = (uint8_t)i;
++		ipa_rx_ring[i].addr = (uint32_t)(lv_ipa_dma_pa + 0xA000u + i * IPA_WAN_RX_BUFSZ);
++		ipa_rx_ring[i].size = IPA_WAN_RX_BUFSZ;
++		ipa_rx_ring[i].flags = 0;
++	}
++	ipa_rx_tail = IPA_WAN_RX_SLOTS;
++	ipa_w32(lv_bam_mmio, 0x13818u + IPA2_PIPE_WAN_CONS * 0x1000u, ipa_rx_tail * 8u);
++
++	ipa_m2_hw_ok = true;
++	snprintf(tulip_cell_ipa, sizeof(tulip_cell_ipa), "v2.6L_M2_OK(comp=%#x smem=%u/%u p2,3,4,5)",
++	    comp_hw, smem_sz, ipa_smem_restr);
++	tulip_cell_refresh_state();
++	cell_log("IPA v2.6L M2 HW READY! ver=%#x comp=%#x cfg=%#x smem=%u(restr=%u) pipes=2,3,4,5",
++	    ipa_ver, comp_hw, ipa_r32(lv_ipa_mmio, 0x0038u), smem_sz, ipa_smem_restr);
++	return true;
++}
++
++static void
++lv_ipa_maybe_send_master_ind(void)
++{
++	if (!ipa_m2_hw_ok || !ipa_q6_init_ok || !ipa_q6_ind_reg || ipa_q6_ind_sent || ipa_q6_ind_node == ~0u) {
++		return;
++	}
++	struct qmsg ind;
++	qm_init(&ind, ++ipa_srv_ind_txn, 0x0022u); /* QMI_IPA_MASTER_DRIVER_INIT_COMPLETE_IND_V01 */
++	ind.b[0] = 4; /* QMI_IND */
++	qm_result(&ind, true);
++	qm_send(&ind, PORT_IPAS, ipa_q6_ind_node, ipa_q6_ind_port);
++	ipa_q6_ind_sent = true;
++	cell_log("QMI_IPA(srv) sent MASTER_DRIVER_INIT_COMPLETE_IND (0x0022) to Q6 (%u:%#x)",
++	    ipa_q6_ind_node, ipa_q6_ind_port);
++}
++
++static inline void
++cell_tlv_u32(uint8_t *tlvs, uint16_t *np, uint32_t v)
++{
++	uint16_t n = *np;
++	tlvs[n++] = (uint8_t)v;
++	tlvs[n++] = (uint8_t)(v >> 8);
++	tlvs[n++] = (uint8_t)(v >> 16);
++	tlvs[n++] = (uint8_t)(v >> 24);
++	*np = n;
++}
++
++static void
++lv_ipa_send_init_modem_driver(void)
++{
++	if (ipa_q6_node == ~0u) {
++		return;
++	}
++	uint8_t tlvs[128];
++	uint16_t n = 0;
++	uint32_t r = ipa_smem_restr;
++
++	/* TLV 0x10: platform_type = 3 (QMI_IPA_PLATFORM_TYPE_MSM_ANDROID_V01) */
++	tlvs[n++] = 0x10; tlvs[n++] = 4; tlvs[n++] = 0; cell_tlv_u32(tlvs, &n, 3u);
++	/* TLV 0x11: hdr_tbl_info = { r + 968, r + 968 + 320 - 1 } */
++	tlvs[n++] = 0x11; tlvs[n++] = 8; tlvs[n++] = 0; cell_tlv_u32(tlvs, &n, r + 968u); cell_tlv_u32(tlvs, &n, r + 968u + 320u - 1u);
++	/* TLV 0x12: v4_route_tbl_info = { r + 840, 6 } */
++	tlvs[n++] = 0x12; tlvs[n++] = 8; tlvs[n++] = 0; cell_tlv_u32(tlvs, &n, r + 840u); cell_tlv_u32(tlvs, &n, 6u);
++	/* TLV 0x13: v6_route_tbl_info = { r + 904, 6 } */
++	tlvs[n++] = 0x13; tlvs[n++] = 8; tlvs[n++] = 0; cell_tlv_u32(tlvs, &n, r + 904u); cell_tlv_u32(tlvs, &n, 6u);
++	/* TLV 0x14: v4_filter_tbl_start_addr = r + 648 */
++	tlvs[n++] = 0x14; tlvs[n++] = 4; tlvs[n++] = 0; cell_tlv_u32(tlvs, &n, r + 648u);
++	/* TLV 0x15: v6_filter_tbl_start_addr = r + 744 */
++	tlvs[n++] = 0x15; tlvs[n++] = 4; tlvs[n++] = 0; cell_tlv_u32(tlvs, &n, r + 744u);
++	/* TLV 0x16: modem_mem_info = { r + 1812, 6376 } */
++	tlvs[n++] = 0x16; tlvs[n++] = 8; tlvs[n++] = 0; cell_tlv_u32(tlvs, &n, r + 1812u); cell_tlv_u32(tlvs, &n, 6376u);
++	/* TLV 0x17: ctrl_comm_dest_end_pt = 5 (IPA_CLIENT_APPS_WAN_CONS) */
++	tlvs[n++] = 0x17; tlvs[n++] = 4; tlvs[n++] = 0; cell_tlv_u32(tlvs, &n, IPA2_PIPE_WAN_CONS);
++	/* TLV 0x1A: zip_tbl_info = { r + 1296, r + 1296 + 512 - 1 } */
++	tlvs[n++] = 0x1a; tlvs[n++] = 8; tlvs[n++] = 0; cell_tlv_u32(tlvs, &n, r + 1296u); cell_tlv_u32(tlvs, &n, r + 1296u + 512u - 1u);
++
++	ipa_q6_init_sent = true;
++	ipa_q6_init_ms = g_ms;
++	cell_log("QMI_IPA(clnt) sending INIT_MODEM_DRIVER_REQ (0x0021) to Q6 (%u:%#x inst=%#x)",
++	    ipa_q6_node, ipa_q6_port, ipa_q6_inst);
++	cell_qmi_send(PORT_IPAC, ipa_q6_node, ipa_q6_port, 0x0021u, tlvs, n);
++}
++
++static void
++lv_ipa_srv_rx(uint32_t src_node, uint32_t src_port, const uint8_t *d, uint32_t len)
++{
++	if (len < 7 || d[0] != 0) {
++		return;
++	}
++	uint16_t txn = cell_le16(d + 1), msg = cell_le16(d + 3), l = 0;
++	const uint8_t *v;
++	struct qmsg rep;
++	qm_init(&rep, txn, msg);
++	qm_result(&rep, true);
++
++	if (msg == 0x0020u) { /* QMI_IPA_INDICATION_REGISTER_REQ_V01 */
++		uint8_t want_master = 1;
++		if ((v = qm_find(d, len, 0x10, &l)) != NULL && l >= 1) {
++			want_master = v[0];
++		}
++		ipa_q6_ind_node = src_node;
++		ipa_q6_ind_port = src_port;
++		if (want_master) {
++			ipa_q6_ind_reg = true;
++		}
++		qm_send(&rep, PORT_IPAS, src_node, src_port);
++		cell_log("QMI_IPA(srv) INDICATION_REGISTER_REQ from %u:%#x (master_ind=%u) -> OK",
++		    src_node, src_port, want_master);
++		lv_ipa_maybe_send_master_ind();
++		return;
++	}
++	if (msg == 0x0023u) { /* QMI_IPA_INSTALL_FILTER_RULE_REQ_V01 */
++		uint8_t hlist[1 + 35 * 8];
++		uint16_t hn = 0;
++		if ((v = qm_find(d, len, 0x10, &l)) != NULL && l >= 1 && v[0] > 0) {
++			uint8_t cnt = v[0] > 35 ? 35 : v[0];
++			uint16_t rem = (uint16_t)(l - 1);
++			uint16_t stride = (v[0] > 0 && (rem % v[0]) == 0) ? (rem / v[0]) : 0;
++			hlist[hn++] = cnt;
++			for (uint8_t i = 0; i < cnt; i++) {
++				uint32_t spec_id = (stride >= 4) ? cell_le32(v + 1 + (uint32_t)i * stride) : (uint32_t)i;
++				uint32_t hdl = (uint32_t)(i + 1);
++				memcpy(hlist + hn, &spec_id, 4); hn += 4;
++				memcpy(hlist + hn, &hdl, 4);     hn += 4;
++			}
++			qm_tlv(&rep, 0x10, hlist, hn);
++		}
++		qm_send(&rep, PORT_IPAS, src_node, src_port);
++		cell_log("QMI_IPA(srv) INSTALL_FILTER_RULE_REQ (0x0023) rules=%u -> OK (emb_flt by Q6)",
++		    hn > 0 ? hlist[0] : 0);
++		return;
++	}
++	if (msg == 0x0037u) { /* QMI_IPA_INSTALL_FILTER_RULE_EX_REQ_V01 */
++		uint8_t rlist[1 + 64 * 4];
++		uint16_t rn = 0;
++		if ((v = qm_find(d, len, 0x10, &l)) != NULL && l >= 1 && v[0] > 0) {
++			uint8_t cnt = v[0] > 64 ? 64 : v[0];
++			rlist[rn++] = cnt;
++			for (uint8_t i = 0; i < cnt; i++) {
++				uint32_t rid = (uint32_t)(i + 10);
++				memcpy(rlist + rn, &rid, 4);
++				rn += 4;
++			}
++			qm_tlv(&rep, 0x10, rlist, rn);
++		}
++		qm_send(&rep, PORT_IPAS, src_node, src_port);
++		cell_log("QMI_IPA(srv) INSTALL_FILTER_RULE_EX_REQ (0x0037) rules=%u -> OK",
++		    rn > 0 ? rlist[0] : 0);
++		return;
++	}
++	qm_send(&rep, PORT_IPAS, src_node, src_port);
++	cell_log("QMI_IPA(srv) msg=%#x from %u:%#x -> OK", msg, src_node, src_port);
++}
++
++static void
++lv_ipa_clnt_rx(const uint8_t *d, uint32_t len)
++{
++	if (len < 7) {
++		return;
++	}
++	uint16_t msg = cell_le16(d + 3), res = 0, err = 0, l = 0;
++	const uint8_t *v;
++	if (d[0] == 4) {
++		cell_log("QMI_IPA(clnt) IND msg=%#x (%u bytes)", msg, len);
++		return;
++	}
++	if (d[0] != 2) {
++		return;
++	}
++	(void)cell_qmi_res(d, len, &res, &err);
++	if (msg == 0x0021u) { /* QMI_IPA_INIT_MODEM_DRIVER_RESP_V01 */
++		uint32_t def_ep = 0, pend = 0;
++		if ((v = qm_find(d, len, 0x11, &l)) != NULL && l >= 4) def_ep = cell_le32(v);
++		if ((v = qm_find(d, len, 0x12, &l)) != NULL && l >= 1) pend = v[0];
++		ipa_q6_init_ok = (res == 0);
++		snprintf(tulip_cell_ipa, sizeof(tulip_cell_ipa), "v2.6L_Q6_%s(ep=%u)",
++		    ipa_q6_init_ok ? "READY" : "ERR", def_ep);
++		tulip_cell_refresh_state();
++		cell_log("QMI_IPA(clnt) INIT_MODEM_DRIVER_RESP -> %s (res=%u err=%u def_ep=%u pend=%u)",
++		    ipa_q6_init_ok ? "OK" : "FAIL", res, err, def_ep, pend);
++		lv_ipa_maybe_send_master_ind();
++	} else {
++		cell_log("QMI_IPA(clnt) RESP msg=%#x res=%u err=%u", msg, res, err);
++	}
++}
++
++extern "C" bool
++tulip_ipa_wan_tx(const uint8_t *ip_pkt, uint32_t ip_len)
++{
++	if (!ipa_m2_hw_ok || lv_ipa_tx_lock == NULL || ip_pkt == NULL || ip_len < 20 || ip_len > 1500) {
++		return false;
++	}
++	IOLockLock(lv_ipa_tx_lock);
++	/* Reclaim completed TX descriptors from P_SW_OFSTS(4) */
++	uint32_t hw_off = ipa_r32(lv_bam_mmio, 0x13800u + IPA2_PIPE_WAN_PROD * 0x1000u) & 0xffffu;
++	uint32_t hw_idx = (hw_off / 8u) & BAM_DESC_RING_MASK;
++	ipa_tx_head = hw_idx;
++
++	uint32_t used = (ipa_tx_tail - ipa_tx_head) & BAM_DESC_RING_MASK;
++	if (used >= IPA_WAN_TX_SLOTS - 1u) {
++		IOLockUnlock(lv_ipa_tx_lock);
++		return false;
++	}
++	uint32_t desc_idx = ipa_tx_tail;
++	uint32_t buf_slot = desc_idx & (IPA_WAN_TX_SLOTS - 1u);
++	uint8_t *dst = lv_ipa_dma_va + 0x2A000u + buf_slot * IPA_WAN_TX_BUFSZ;
++	uint32_t dst_pa = (uint32_t)(lv_ipa_dma_pa + 0x2A000u + buf_slot * IPA_WAN_TX_BUFSZ);
++	uint32_t send_len;
++
++	if (wda_ul_agg == 5u) {
++		uint32_t pad = (4u - (ip_len & 3u)) & 3u;
++		uint32_t qlen = ip_len + pad;
++		dst[0] = (uint8_t)pad;
++		dst[1] = 1u; /* mux_id = 1 */
++		dst[2] = (uint8_t)(qlen >> 8);
++		dst[3] = (uint8_t)qlen;
++		memcpy(dst + 4, ip_pkt, ip_len);
++		if (pad != 0) {
++			bzero(dst + 4 + ip_len, pad);
++		}
++		send_len = 4u + qlen;
++	} else {
++		memcpy(dst, ip_pkt, ip_len);
++		send_len = ip_len;
++	}
++
++	ipa_tx_ring[desc_idx].addr = dst_pa;
++	ipa_tx_ring[desc_idx].size = (uint16_t)send_len;
++	ipa_tx_ring[desc_idx].flags = BAM_IOVEC_EOT;
++	ipa_tx_tail = (desc_idx + 1u) & BAM_DESC_RING_MASK;
++	ipa_w32(lv_bam_mmio, 0x13818u + IPA2_PIPE_WAN_PROD * 0x1000u, ipa_tx_tail * 8u);
++	IOLockUnlock(lv_ipa_tx_lock);
++	return true;
++}
++
++static uint16_t
++cell_ip_csum16(const uint8_t *buf, uint32_t len)
++{
++	uint32_t sum = 0;
++	for (uint32_t i = 0; i + 1 < len; i += 2) {
++		sum += ((uint32_t)buf[i] << 8) | buf[i + 1];
++	}
++	if (len & 1u) {
++		sum += (uint32_t)buf[len - 1] << 8;
++	}
++	while (sum >> 16) {
++		sum = (sum & 0xffffu) + (sum >> 16);
++	}
++	return (uint16_t)(~sum);
++}
++
++static void
++lv_ipa_send_test_ping(uint32_t dst_ip_h)
++{
++	if (!ipa_m2_hw_ok || cell_cur_ip_h == 0) {
++		cell_log("4G PING skipped: data session or IPA M2 not active yet");
++		return;
++	}
++	uint8_t pkt[60];
++	bzero(pkt, sizeof(pkt));
++	uint16_t seq = ++cell_ping_seq;
++	pkt[0] = 0x45;
++	pkt[1] = 0x00;
++	pkt[2] = 0x00; pkt[3] = sizeof(pkt);
++	pkt[4] = (uint8_t)(seq >> 8); pkt[5] = (uint8_t)seq;
++	pkt[6] = 0x40; pkt[7] = 0x00;
++	pkt[8] = 64;   pkt[9] = 1; /* ICMP */
++	pkt[12] = (uint8_t)(cell_cur_ip_h >> 24);
++	pkt[13] = (uint8_t)(cell_cur_ip_h >> 16);
++	pkt[14] = (uint8_t)(cell_cur_ip_h >> 8);
++	pkt[15] = (uint8_t)cell_cur_ip_h;
++	pkt[16] = (uint8_t)(dst_ip_h >> 24);
++	pkt[17] = (uint8_t)(dst_ip_h >> 16);
++	pkt[18] = (uint8_t)(dst_ip_h >> 8);
++	pkt[19] = (uint8_t)dst_ip_h;
++	uint16_t ip_cs = cell_ip_csum16(pkt, 20);
++	pkt[10] = (uint8_t)(ip_cs >> 8);
++	pkt[11] = (uint8_t)ip_cs;
++
++	uint8_t *ic = pkt + 20;
++	ic[0] = 8; /* Echo Request */
++	ic[1] = 0;
++	ic[4] = 0x74; ic[5] = 0x75; /* 'tu' */
++	ic[6] = (uint8_t)(seq >> 8); ic[7] = (uint8_t)seq;
++	uint32_t now_ms = g_ms;
++	memcpy(ic + 8, &now_ms, 4);
++	for (unsigned i = 12; i < 40; i++) {
++		ic[i] = (uint8_t)(0x30 + (i % 10));
++	}
++	uint16_t ic_cs = cell_ip_csum16(ic, 40);
++	ic[2] = (uint8_t)(ic_cs >> 8);
++	ic[3] = (uint8_t)ic_cs;
++
++	bool ok = tulip_ipa_wan_tx(pkt, sizeof(pkt));
++	if (ok) {
++		tulip_cell_tx_pkts++;
++		tulip_cell_tx_bytes += sizeof(pkt);
++		tulip_cell_refresh_state();
++	}
++	cell_log("4G LTE PING -> %u.%u.%u.%u seq=%u (%s)",
++	    pkt[16], pkt[17], pkt[18], pkt[19], seq, ok ? "TX pipe 4 OK" : "TX busy");
++}
++
++static void
++lv_ipa_inspect_rx_ip(const uint8_t *ip, uint32_t len)
++{
++	if (len >= 32 && (ip[0] >> 4) == 4 && ip[9] == 1) {
++		uint32_t ihl = (ip[0] & 0x0fu) * 4u;
++		if (ihl >= 20 && ihl + 12 <= len) {
++			const uint8_t *ic = ip + ihl;
++			if (ic[0] == 0 && ic[4] == 0x74 && ic[5] == 0x75) {
++				uint16_t seq = (uint16_t)((ic[6] << 8) | ic[7]);
++				uint32_t t0 = 0;
++				memcpy(&t0, ic + 8, 4);
++				uint32_t rtt = (g_ms >= t0) ? (g_ms - t0) : 0;
++				cell_log("4G LTE PING %u.%u.%u.%u -> %uB REPLY! ttl=%u seq=%u rtt=%u ms",
++				    ip[12], ip[13], ip[14], ip[15], len, ip[8], seq, rtt);
++			}
++		}
++	}
++	tulip_cell_net_rx_ip(ip, len);
++}
++
++extern "C" bool
++tulip_ipa_poll_rx(void)
++{
++	if (!ipa_m2_hw_ok || lv_ipa_rx_lock == NULL || !IOLockTryLock(lv_ipa_rx_lock)) {
++		return false;
++	}
++	bool got = false;
++
++	/* 1. Drain exception packets on pipe 2 (APPS_LAN_CONS) and re-arm */
++	uint32_t lan_hw = (ipa_r32(lv_bam_mmio, 0x13800u + IPA2_PIPE_LAN_CONS * 0x1000u) & 0xffffu) / 8u;
++	lan_hw &= BAM_DESC_RING_MASK;
++	bool lan_moved = false;
++	while (ipa_lan_head != lan_hw) {
++		uint8_t slot = ipa_lan_slot_at[ipa_lan_head];
++		ipa_lan_head = (ipa_lan_head + 1u) & BAM_DESC_RING_MASK;
++
++		uint32_t t = ipa_lan_tail;
++		ipa_lan_slot_at[t] = slot;
++		ipa_lan_ring[t].addr = (uint32_t)(lv_ipa_dma_pa + 0x2000u + (uint32_t)slot * IPA_LAN_RX_BUFSZ);
++		ipa_lan_ring[t].size = IPA_LAN_RX_BUFSZ;
++		ipa_lan_ring[t].flags = 0;
++		ipa_lan_tail = (t + 1u) & BAM_DESC_RING_MASK;
++		lan_moved = true;
++	}
++	if (lan_moved) {
++		ipa_w32(lv_bam_mmio, 0x13818u + IPA2_PIPE_LAN_CONS * 0x1000u, ipa_lan_tail * 8u);
++	}
++
++	/* 2. Drain WAN downlink packets on pipe 5 (APPS_WAN_CONS) */
++	uint32_t rx_hw = (ipa_r32(lv_bam_mmio, 0x13800u + IPA2_PIPE_WAN_CONS * 0x1000u) & 0xffffu) / 8u;
++	rx_hw &= BAM_DESC_RING_MASK;
++	bool rx_moved = false;
++	while (ipa_rx_head != rx_hw) {
++		uint32_t h = ipa_rx_head;
++		uint8_t slot = ipa_rx_slot_at[h];
++		uint32_t rx_len = ipa_rx_ring[h].size;
++		const uint8_t *buf = lv_ipa_dma_va + 0xA000u + (uint32_t)slot * IPA_WAN_RX_BUFSZ;
++		ipa_rx_head = (h + 1u) & BAM_DESC_RING_MASK;
++
++		if (rx_len >= 4 && rx_len <= IPA_WAN_RX_BUFSZ) {
++			if (wda_dl_agg == 5u) {
++				uint32_t off = 0;
++				while (off + 4u <= rx_len) {
++					uint8_t cd = buf[off] & 0x80u;
++					uint8_t pad = buf[off] & 0x3fu;
++					uint16_t plen = (uint16_t)(((uint16_t)buf[off + 2] << 8) | buf[off + 3]);
++					if (plen == 0 || off + 4u + plen > rx_len) {
++						break;
++					}
++					if (!cd && plen > pad) {
++						lv_ipa_inspect_rx_ip(buf + off + 4u, (uint32_t)(plen - pad));
++						got = true;
++					}
++					off += 4u + plen;
++				}
++			} else if (rx_len >= 20) {
++				lv_ipa_inspect_rx_ip(buf, rx_len);
++				got = true;
++			}
++		}
++
++		uint32_t t = ipa_rx_tail;
++		ipa_rx_slot_at[t] = slot;
++		ipa_rx_ring[t].addr = (uint32_t)(lv_ipa_dma_pa + 0xA000u + (uint32_t)slot * IPA_WAN_RX_BUFSZ);
++		ipa_rx_ring[t].size = IPA_WAN_RX_BUFSZ;
++		ipa_rx_ring[t].flags = 0;
++		ipa_rx_tail = (t + 1u) & BAM_DESC_RING_MASK;
++		rx_moved = true;
++	}
++	if (rx_moved) {
++		ipa_w32(lv_bam_mmio, 0x13818u + IPA2_PIPE_WAN_CONS * 0x1000u, ipa_rx_tail * 8u);
++		tulip_cell_refresh_state();
++	}
++	IOLockUnlock(lv_ipa_rx_lock);
++	return got;
++}
++
+ static void
+ lv_cell_uim_slot(int slot, uint8_t card, uint8_t err, uint8_t napp)
+ {
+@@ -7426,7 +8266,7 @@ lv_cell_dpm_rx(const uint8_t *d, uint32_t len)
+ 	(void)cell_qmi_res(d, len, &res, &err);
+ 	dpm_done = true;
+ 	dpm_ok = res == 0;
+-	cell_log("DPM OPEN_PORT (ep 4/1, IPA to_modem=3 from_modem=16) -> %s (res=%u err=%u)",
++	cell_log("DPM OPEN_PORT (ep 4/1, IPA v2.6L to_modem=4 from_modem=5) -> %s (res=%u err=%u)",
+ 	    dpm_ok ? "OK" : "REFUSED", res, err);
+ }
+ 
+@@ -7461,6 +8301,10 @@ lv_cell_wda_rx(const uint8_t *d, uint32_t len)
+ 	}
+ 	wda_done = true;
+ 	wda_ok = res == 0;
++	if (ipa_m2_hw_ok && wda_ul_agg == 0) {
++		ipa_w32(lv_ipa_mmio, 0x0170u + 4u * 4u, 0u);
++		ipa_w32(lv_ipa_mmio, 0x0170u + 4u * 5u, 0u);
++	}
+ 	cell_log("WDA SET_DATA_FORMAT -> %s (res=%u err=%u wda=%u/%u/%u)",
+ 	    wda_ok ? "OK" : "REFUSED", res, err, wda_link_prot, wda_ul_agg, wda_dl_agg);
+ }
+@@ -7523,10 +8367,12 @@ lv_cell_wds_rx(uint32_t dst_port, const uint8_t *d, uint32_t len)
+ 			cell_log("WDS(%s) packet_service_status=%u (1=DISC 2=CONN)", pname, v[0]);
+ 			if (v[0] == 1 && dst_port == wds_active_port && tulip_cell_data != 0) {
+ 				tulip_cell_data = 0;
++				cell_cur_ip_h = cell_cur_gw_h = cell_cur_mask_h = 0;
+ 				tulip_cell_ip[0] = tulip_cell_gw[0] = tulip_cell_mask[0] = tulip_cell_dns[0] = 0;
+ 				wds_pkt_handle = 0;
+ 				wds_start_inflight = false;
+ 				wds_last_try_ms = g_ms;
++				tulip_cell_net_configure(false, 0, 0, 0, 0);
+ 				tulip_cell_refresh_state();
+ 			}
+ 		}
+@@ -7585,7 +8431,7 @@ lv_cell_wds_rx(uint32_t dst_port, const uint8_t *d, uint32_t len)
+ 		wds_start_inflight = false;
+ 		wds_last_try_ms = g_ms;
+ 		if (res == 0 && (v = qm_find(d, len, 0x01, &l)) != NULL && l >= 4) {
+-			uint8_t ask[7] = { 0x10, 4, 0, 0x14, 0xa3, 0x00, 0x00 };    /* APN + DNS + GW + Family + MTU + IP/Mask */
++			uint8_t ask[7] = { 0x10, 4, 0, 0x14, 0xa3, 0x00, 0x00 };
+ 			wds_pkt_handle = cell_le32(v);
+ 			wds_active_port = dst_port;
+ 			if (wds_try_apn[0] != 0) {
+@@ -7615,14 +8461,19 @@ lv_cell_wds_rx(uint32_t dst_port, const uint8_t *d, uint32_t len)
+ 			tulip_cell_apn[cp] = 0;
+ 		}
+ 		if (ip != 0) {
++			cell_cur_ip_h = ip;
++			cell_cur_gw_h = gw;
++			cell_cur_mask_h = mask;
+ 			cell_ip4_str(tulip_cell_ip, sizeof(tulip_cell_ip), ip);
+ 			cell_ip4_str(tulip_cell_gw, sizeof(tulip_cell_gw), gw);
+ 			cell_ip4_str(tulip_cell_mask, sizeof(tulip_cell_mask), mask);
+ 			if (dns1 != 0) cell_ip4_str(d1, sizeof(d1), dns1);
+ 			if (dns2 != 0) cell_ip4_str(d2, sizeof(d2), dns2);
+ 			snprintf(tulip_cell_dns, sizeof(tulip_cell_dns), "%s%s%s", d1, (dns1 && dns2) ? " " : "", d2);
+-			tulip_cell_mtu = (int)(mtu != 0 ? mtu : 1500);
++			tulip_cell_mtu = (int)(mtu != 0 ? mtu : 1400);
+ 			tulip_cell_data = 1;
++			tulip_cell_net_configure(true, ip, gw, mask, tulip_cell_mtu);
++			cell_auto_ping_ms = g_ms + 600u;
+ 			tulip_cell_refresh_state();
+ 			cell_log("4G DATA UP (%s)! IP=%s GW=%s MASK=%s DNS=[%s] MTU=%d APN=\"%s\"",
+ 			    pname, tulip_cell_ip, tulip_cell_gw, tulip_cell_mask, tulip_cell_dns,
+@@ -7637,12 +8488,6 @@ lv_cell_wds_rx(uint32_t dst_port, const uint8_t *d, uint32_t len)
+ 	}
+ }
+ 
+-/*
+- * SDM636 IPA v3.1 (SPS NDP_4K BAM mode, qcom,ipa-hw-ver=6):
+- * ipahal_get_reg_base() = 0x00040000 -> IPA Core registers live at 0x14780000 + 0x40000 = 0x147c0000.
+- * 0x14780000..0x14783fff is the unused GSI wrapper (reading it hangs AXI!).
+- * NDP_4K BAM: REVISION = 0x14785000 (+0x1000), NUM_PIPES = 0x14785008 (+0x1008), PIPE_ATTR_EE0 = 0x1478700c (+0x300c).
+- */
+ static void
+ lv_cell_ipa_probe(uint32_t mode)
+ {
+@@ -7656,25 +8501,25 @@ lv_cell_ipa_probe(uint32_t mode)
+ 	if (!clk_ok) {
+ 		snprintf(tulip_cell_ipa, sizeof(tulip_cell_ipa), "rpm_clk_fail");
+ 		tulip_cell_refresh_state();
+-		cell_log("IPA v3.1 probe skipped: RPM ipa_clk vote not acked");
++		cell_log("IPA v2.6L probe skipped: RPM ipa_clk vote not acked");
+ 		return;
+ 	}
+ 	IODelay(1000);
+ 	IOMemoryMap *m = map_phys(0x147c0000ull, 0x4000, false);
+ 	if (m == NULL) {
+ 		snprintf(tulip_cell_ipa, sizeof(tulip_cell_ipa), "map_fail");
+-		if (lv_ipa_keep_en == 0) {
++		if (lv_ipa_keep_en == 0 && !lv_ipa_clk_active) {
+ 			(void)topaz_rpm_write(0, 0x00617069u, 0, 0x007a484bu, 0);
+ 		}
+ 		tulip_cell_refresh_state();
+-		cell_log("IPA v3.1 probe: map_phys(0x147c0000) failed");
++		cell_log("IPA v2.6L probe: map_phys(0x147c0000) failed");
+ 		return;
+ 	}
+ 	volatile uint8_t *b = (volatile uint8_t *)m->getVirtualAddress();
+ 	uint32_t comp_hw = *(volatile uint32_t *)(b + 0x0030);
+ 	uint32_t ipa_ver = *(volatile uint32_t *)(b + 0x0034);
+-	uint32_t comp_cfg = *(volatile uint32_t *)(b + 0x003c);
+-	uint32_t smem_sz = *(volatile uint32_t *)(b + 0x0054);
++	uint32_t comp_cfg = *(volatile uint32_t *)(b + 0x0038); /* IPA_COMP_CFG_OFST = 0x38 */
++	uint32_t smem_sz = *(volatile uint32_t *)(b + 0x0050);  /* IPA_SHARED_MEM_SIZE_OFST_v2_0 = 0x50 */
+ 	m->release();
+ 
+ 	uint32_t bam_rev = 0, bam_pipes = 0, ee0_attr = 0;
+@@ -7682,24 +8527,24 @@ lv_cell_ipa_probe(uint32_t mode)
+ 		IOMemoryMap *m2 = map_phys(0x14785000ull, 0x3000, false);
+ 		if (m2 != NULL) {
+ 			volatile uint8_t *b2 = (volatile uint8_t *)m2->getVirtualAddress();
+-			bam_rev = *(volatile uint32_t *)(b2 + 0x0000);       /* 0x14785000 BAM_REVISION */
+-			bam_pipes = *(volatile uint32_t *)(b2 + 0x0008) & 0xffu; /* 0x14785008 BAM_NUM_PIPES */
+-			ee0_attr = *(volatile uint32_t *)(b2 + 0x200c);      /* 0x1478700c PIPE_ATTR_EE0 */
++			bam_rev = *(volatile uint32_t *)(b2 + 0x0000);
++			bam_pipes = *(volatile uint32_t *)(b2 + 0x0008) & 0xffu;
++			ee0_attr = *(volatile uint32_t *)(b2 + 0x200c);
+ 			m2->release();
+ 		}
+ 	}
+-	if (lv_ipa_keep_en == 0) {
++	if (lv_ipa_keep_en == 0 && !lv_ipa_clk_active) {
+ 		(void)topaz_rpm_write(0, 0x00617069u, 0, 0x007a484bu, 0);
+ 	}
+ 	if (mode >= 2) {
+-		snprintf(tulip_cell_ipa, sizeof(tulip_cell_ipa), "ver=%#x comp=%#x smem=%#x bam=%#x/%u ee0=%#x",
+-		    ipa_ver, comp_hw, smem_sz, bam_rev, bam_pipes, ee0_attr);
+-		cell_log("IPA v3.1 + NDP_4K BAM OK: ver=%#x comp=%#x cfg=%#x smem=%#x | bam_rev=%#x pipes=%u ee0=%#x",
++		snprintf(tulip_cell_ipa, sizeof(tulip_cell_ipa), "v2.6L=%#x cfg=%#x smem=%#x bam=%#x/%u",
++		    comp_hw, comp_cfg, smem_sz, bam_rev, bam_pipes);
++		cell_log("IPA v2.6L + NDP_4K BAM OK: ver=%#x comp=%#x cfg=%#x smem=%#x | bam_rev=%#x pipes=%u ee0=%#x",
+ 		    ipa_ver, comp_hw, comp_cfg, smem_sz, bam_rev, bam_pipes, ee0_attr);
+ 	} else {
+-		snprintf(tulip_cell_ipa, sizeof(tulip_cell_ipa), "ver=%#x comp=%#x cfg=%#x smem=%#x",
+-		    ipa_ver, comp_hw, comp_cfg, smem_sz);
+-		cell_log("IPA v3.1 Core OK (0x147c0000): ver=%#x comp=%#x cfg=%#x smem=%#x",
++		snprintf(tulip_cell_ipa, sizeof(tulip_cell_ipa), "v2.6L=%#x cfg=%#x smem=%#x",
++		    comp_hw, comp_cfg, smem_sz);
++		cell_log("IPA v2.6L Core OK (0x147c0000): ver=%#x comp=%#x cfg=%#x smem=%#x",
+ 		    ipa_ver, comp_hw, comp_cfg, smem_sz);
+ 	}
+ 	tulip_cell_refresh_state();
+@@ -7714,7 +8559,6 @@ lv_cell_send_wds_start(void)
+ 	const char *named_apn = NULL;
+ 	uint8_t prof_num = 0;
+ 
+-	/* Smart M1 fallback: if mux bind 0x00a2 was refused, alternate with unbound PORT_WDSC2 */
+ 	if (lv_cell_bind_en == 0 || (!wds_mux_ok && wds_tries >= 1 && (wds_tries & 1) == 1)) {
+ 		port = PORT_WDSC2;
+ 		if (!wds2_bind_sent) {
+@@ -7731,22 +8575,29 @@ lv_cell_send_wds_start(void)
+ 
+ 	if (lv_apn_override[0] != 0) {
+ 		named_apn = lv_apn_override;
+-	} else if (wds_tries >= 2) {
+-		/* Cycle through non-special modem 3GPP profiles first, then "internet" / "INTERNET" */
+-		unsigned turn = (wds_tries - 2) / (wds_mux_ok ? 1u : 2u);
+-		unsigned good_seen = 0;
++	} else {
++		/* Try stored non-special modem 3GPP profiles (e.g. #5 APN="internet") FIRST on try=0! */
++		unsigned good_cnt = 0;
+ 		for (unsigned i = 0; i < cell_prof_cnt; i++) {
+ 			if (!cell_apn_is_special(cell_profs[i].apn)) {
+-				if (good_seen == turn) {
+-					prof_num = cell_profs[i].num;
+-					strlcpy(wds_try_apn, cell_profs[i].apn, sizeof(wds_try_apn));
+-					break;
+-				}
+-				good_seen++;
++				good_cnt++;
+ 			}
+ 		}
+-		if (prof_num == 0) {
+-			unsigned k = (turn >= good_seen) ? (turn - good_seen) % 3 : 0;
++		unsigned turn = wds_tries / (wds_mux_ok ? 1u : 2u);
++		if (turn < good_cnt) {
++			unsigned seen = 0;
++			for (unsigned i = 0; i < cell_prof_cnt; i++) {
++				if (!cell_apn_is_special(cell_profs[i].apn)) {
++					if (seen == turn) {
++						prof_num = cell_profs[i].num;
++						strlcpy(wds_try_apn, cell_profs[i].apn, sizeof(wds_try_apn));
++						break;
++					}
++					seen++;
++				}
++			}
++		} else {
++			unsigned k = (turn - good_cnt) % 3u;
+ 			if (k == 0) {
+ 				named_apn = "internet";
+ 			} else if (k == 1) {
+@@ -7762,9 +8613,9 @@ lv_cell_send_wds_start(void)
+ 		tlvs[n++] = 0x14; tlvs[n++] = alen; tlvs[n++] = 0;
+ 		memcpy(tlvs + n, named_apn, alen);
+ 		n += alen;
+-		tlvs[n++] = 0x16; tlvs[n++] = 1; tlvs[n++] = 0; tlvs[n++] = 0;     /* auth none */
++		tlvs[n++] = 0x16; tlvs[n++] = 1; tlvs[n++] = 0; tlvs[n++] = 0;
+ 		if (port == PORT_WDSC && wds_mux_ok) {
+-			tlvs[n++] = 0x35; tlvs[n++] = 1; tlvs[n++] = 0; tlvs[n++] = 1; /* call_type embedded */
++			tlvs[n++] = 0x35; tlvs[n++] = 1; tlvs[n++] = 0; tlvs[n++] = 1;
+ 		}
+ 		strlcpy(wds_try_apn, named_apn, sizeof(wds_try_apn));
+ 	}
+@@ -7781,10 +8632,11 @@ extern "C" int
+ tulip_cell_ctl(int act)
+ {
+ 	if (act < 0) {
+-		return lv_cell_on() ? 1 : 0;
++		return lv_cell_on() ? (lv_cell_data_en ? 2 : 1) : 0;
+ 	}
+ 	if (act == 0) {
+ 		lv_cell_cfg = 0;
++		lv_cell_data_en = 0;
+ 		lv_cell_force = 0;
+ 		cell_log("ctl: cellular polling disabled");
+ 		return 0;
+@@ -7792,20 +8644,36 @@ tulip_cell_ctl(int act)
+ 	if (act == 1) {
+ 		lv_cell_cfg = 1;
+ 		__atomic_or_fetch(&lv_cell_pending_cmd, 1u, __ATOMIC_RELAXED);
++		mw_kick();
+ 		return 1;
+ 	}
+-	if (act == 2) {
++	if (act == 2 || act == 20) {
+ 		lv_cell_cfg = 1;
++		lv_cell_data_en = 1;
+ 		lv_cell_force = 1;
+ 		__atomic_or_fetch(&lv_cell_pending_cmd, 3u, __ATOMIC_RELAXED);
+-		return 2;
++		mw_kick();
++		return act;
++	}
++	if (act == 3) {
++		tulip_cell_route_def = tulip_cell_route_def ? 0 : 1;
++		tulip_cell_refresh_state();
++		cell_log("ctl: 4G global default route override = %d", tulip_cell_route_def);
++		return 3;
++	}
++	if (act == 4) {
++		__atomic_or_fetch(&lv_cell_pending_cmd, 16u, __ATOMIC_RELAXED);
++		mw_kick();
++		return 4;
+ 	}
+ 	if (act == 10) {
+ 		__atomic_or_fetch(&lv_cell_pending_cmd, 4u, __ATOMIC_RELAXED);
++		mw_kick();
+ 		return 10;
+ 	}
+ 	if (act == 11) {
+ 		__atomic_or_fetch(&lv_cell_pending_cmd, 8u, __ATOMIC_RELAXED);
++		mw_kick();
+ 		return 11;
+ 	}
+ 	return -1;
+@@ -7817,7 +8685,7 @@ tulip_cell_set_apn(const char *apn)
+ 	strlcpy(lv_apn_override, apn != NULL ? apn : "", sizeof(lv_apn_override));
+ 	strlcpy(tulip_cell_apn, lv_apn_override, sizeof(tulip_cell_apn));
+ 	tulip_cell_refresh_state();
+-	cell_log("ctl: APN override set to \"%s\" -> retrying WDS", lv_apn_override);
++	cell_log("ctl: APN override set to \"%s\" -> starting M2 + WDS", lv_apn_override);
+ 	(void)tulip_cell_ctl(2);
+ }
+ 
+@@ -7827,8 +8695,9 @@ lv_cell_poll(void)
+ 	static uint32_t next_nas_ms;
+ 	uint32_t cmd = __atomic_exchange_n(&lv_cell_pending_cmd, 0u, __ATOMIC_ACQ_REL);
+ 	if (cmd & 1u) {
+-		cell_log("ctl: cellular enabled (sim=%d dms=%d nas=%d wds=%d uim_p=%#x)",
+-		    tulip_cell_sim_slot, dms_have ? 1 : 0, nas_srv_node != ~0u ? 1 : 0, wds_srv_node != ~0u ? 1 : 0, uim_port);
++		cell_log("ctl: cellular enabled (sim=%d dms=%d nas=%d wds=%d ipa_q6=%d data_en=%u)",
++		    tulip_cell_sim_slot, dms_have ? 1 : 0, nas_srv_node != ~0u ? 1 : 0,
++		    wds_srv_node != ~0u ? 1 : 0, ipa_q6_node != ~0u ? 1 : 0, lv_cell_data_en);
+ 		if (uim_port != 0 && tulip_cell_sim_slot <= 0) {
+ 			uint8_t getu[11] = { 0, 3, 0, 0x2f, 0, 4, 0, 0x10, 1, 0, 0 };
+ 			uint8_t slots[7] = { 0, 5, 0, 0x47, 0, 0, 0 };
+@@ -7844,9 +8713,15 @@ lv_cell_poll(void)
+ 	}
+ 	if (cmd & 2u) {
+ 		tulip_cell_data = 0;
++		cell_cur_ip_h = cell_cur_gw_h = cell_cur_mask_h = 0;
++		tulip_cell_net_configure(false, 0, 0, 0, 0);
+ 		wds_pkt_handle = 0;
+ 		wds_start_inflight = false;
+ 		wds_tries = 0;
++		ipa_m2_failed = false;
++		if (!ipa_q6_init_ok) {
++			ipa_q6_init_sent = false;
++		}
+ 		dpm_sent = dpm_done = dpm_ok = false;
+ 		wda_sent = wda_done = wda_ok = wda_raw_tried = false;
+ 		wds_bind_sent = wds_bind_done = wds_mux_ok = wds2_bind_sent = false;
+@@ -7854,7 +8729,7 @@ lv_cell_poll(void)
+ 		nas_reg_kicked = false;
+ 		wds_last_try_ms = 0;
+ 		tulip_cell_refresh_state();
+-		cell_log("ctl: reset DPM/WDA/WDS state -> forcing ONLINE + retry");
++		cell_log("ctl: M2+M3 4G data bring-up requested -> ONLINE + IPA v2.6L + QMI_IPA + WDS");
+ 		if (dms_have) {
+ 			uint8_t onl[4] = { 1, 1, 0, 0 };
+ 			cell_qmi_send(PORT_DMSC, dms_node, dms_port, 0x002e, onl, sizeof(onl));
+@@ -7865,10 +8740,19 @@ lv_cell_poll(void)
+ 	} else if (cmd & 4u) {
+ 		lv_cell_ipa_probe(1);
+ 	}
++	if (cmd & 16u) {
++		lv_ipa_send_test_ping((cell_ping_seq & 1u) ? 0x08080808u : 0x01010101u);
++	}
++	if (ipa_m2_hw_ok) {
++		(void)tulip_ipa_poll_rx();
++		if (cell_auto_ping_ms != 0 && g_ms >= cell_auto_ping_ms && tulip_cell_data != 0) {
++			cell_auto_ping_ms = 0;
++			lv_ipa_send_test_ping(0x01010101u); /* Auto-verify 1.1.1.1 over 4G LTE! */
++		}
++	}
+ 	if (!lv_cell_on() || g_ms < 3000) {
+ 		return;
+ 	}
+-	/* Re-query UIM after SIM power-up/ATR (0.5 s initial query is often too early!) */
+ 	if (uim_port != 0 && tulip_cell_sim_slot <= 0 && uim_retry_cnt < 5 && g_ms >= uim_next_ms) {
+ 		uint8_t getu[11] = { 0, 3, 0, 0x2f, 0, 4, 0, 0x10, 1, 0, 0 };
+ 		uim_retry_cnt++;
+@@ -7890,7 +8774,6 @@ lv_cell_poll(void)
+ 		cell_qmi_send(PORT_DMSC, dms_node, dms_port, 0x002e, onl, sizeof(onl));
+ 		cell_qmi_send(PORT_DMSC, dms_node, dms_port, 0x002d, get, 0);
+ 	}
+-	/* Stay idle when UIM confirmed no SIM inserted (matches 1621 LPM-on-no-SIM) unless lv_cell_force=1 */
+ 	if (uim_reported && tulip_cell_sim_slot <= 0 && lv_cell_force == 0) {
+ 		if (!nas_once_nosim && nas_srv_node != ~0u) {
+ 			nas_once_nosim = true;
+@@ -7898,7 +8781,6 @@ lv_cell_poll(void)
+ 		}
+ 		return;
+ 	}
+-	/* Periodic QMI NAS poll (2 s during bring-up, 6 s once data up, 15 s screen-off) */
+ 	if (nas_srv_node != ~0u && g_ms >= next_nas_ms) {
+ 		uint32_t period = lv_gpu_scr_off ? 15000u : (tulip_cell_data ? 6000u : 2000u);
+ 		next_nas_ms = g_ms + period;
+@@ -7927,26 +8809,48 @@ lv_cell_poll(void)
+ 			cell_qmi_send(PORT_NASC, nas_srv_node, nas_srv_port, 0x0022, reg_auto, sizeof(reg_auto));
+ 		}
+ 	}
+-	/* Data control plane: wait 2.5 s after WDS seen so DPM/WDA have arrived if hosted */
+-	if (wds_srv_node == ~0u || tulip_cell_data != 0 || g_ms < wds_seen_ms + 2500) {
++
++	/* ---- Mandatory Safety Gate: NEVER run DPM/WDA/WDS unless lv_cell_data_en != 0 AND Stage M2 + QMI_IPA(0x31) succeeded! ---- */
++	if (lv_cell_data_en == 0 || wds_srv_node == ~0u || tulip_cell_data != 0 || g_ms < wds_seen_ms + 2500) {
++		return;
++	}
++	if (!ipa_m2_hw_ok) {
++		if (!lv_ipa_m2_init()) {
++			return;
++		}
++	}
++	if (!ipa_srv_announced && q_hello_rx) {
++		struct qrtr_ctrl c = { QRTR_TYPE_NEW_SERVER, 0x31u, 0x0101u /* ver 1, inst 1 */, QRTR_NODE_APPS, PORT_IPAS };
++		qrtr_send(QRTR_TYPE_NEW_SERVER, QRTR_PORT_CTRL, q_modem_node, QRTR_PORT_CTRL, &c, sizeof(c));
++		ipa_srv_announced = true;
++		cell_log("QMI_IPA(srv) announced AP service 0x31:0x101 on port %#x", PORT_IPAS);
++	}
++	if (!ipa_q6_init_ok) {
++		if (ipa_q6_node == ~0u) {
++			return;
++		}
++		if (!ipa_q6_init_sent || g_ms >= ipa_q6_init_ms + 4000u) {
++			lv_ipa_send_init_modem_driver();
++		}
+ 		return;
+ 	}
++
+ 	if (!dpm_done) {
+ 		if (lv_cell_dpm_en == 0 || dpm_srv_node == ~0u) {
+ 			dpm_done = true;
+-			cell_log("DPM %s -> proceeding to WDA/WDS", lv_cell_dpm_en == 0 ? "disabled" : "not hosted by MPSS.AT.3.1");
++			cell_log("DPM %s -> proceeding to WDA/WDS", lv_cell_dpm_en == 0 ? "disabled" : "not hosted");
+ 		} else if (!dpm_sent) {
+-			/* TLV 0x11: count=1, ep_type=4 (embedded), iface=1, rx_ep=3 (APPS_WAN_PROD), tx_ep=16 (APPS_WAN_CONS) */
++			/* Exact IPA_2_6L pipes: ep_type=4 (embedded), iface=1, consumer(to_modem)=4, producer(from_modem)=5 */
+ 			uint8_t dpm_req[20] = {
+ 				0x11, 17, 0, 1,
+ 				4, 0, 0, 0,
+ 				1, 0, 0, 0,
+-				3, 0, 0, 0,
+-				16, 0, 0, 0
++				IPA2_PIPE_WAN_PROD, 0, 0, 0,
++				IPA2_PIPE_WAN_CONS, 0, 0, 0
+ 			};
+ 			dpm_sent = true;
+ 			dpm_sent_ms = g_ms;
+-			cell_log("DPM sending OPEN_PORT (ep=4/1 rx_ep=3 tx_ep=16)");
++			cell_log("DPM sending OPEN_PORT (ep=4/1 IPA v2.6L to_modem=4 from_modem=5)");
+ 			cell_qmi_send(PORT_DPMC, dpm_srv_node, dpm_srv_port, 0x0020, dpm_req, sizeof(dpm_req));
+ 			return;
+ 		} else if (g_ms < dpm_sent_ms + 3000) {
+@@ -7965,13 +8869,13 @@ lv_cell_poll(void)
+ 				0x11, 4, 0, 2, 0, 0, 0,             /* link_prot = 2 (Raw IP) */
+ 				0x12, 4, 0, 5, 0, 0, 0,             /* ul_data_agg = 5 (QMAP) */
+ 				0x13, 4, 0, 5, 0, 0, 0,             /* dl_data_agg = 5 (QMAP) */
+-				0x15, 4, 0, 16, 0, 0, 0,            /* dl_max_datagrams = 16 */
+-				0x16, 4, 0, 0x00, 0x38, 0, 0,       /* dl_max_size = 14336 */
++				0x15, 4, 0, 4, 0, 0, 0,             /* dl_max_datagrams = 4 */
++				0x16, 4, 0, 0x00, 0x10, 0, 0,       /* dl_max_size = 4096 (fits 1 BAM RX buf!) */
+ 				0x17, 8, 0, 4, 0, 0, 0, 1, 0, 0, 0  /* ep_type=4, iface=1 */
+ 			};
+ 			wda_sent = true;
+ 			wda_sent_ms = g_ms;
+-			cell_log("WDA sending SET_DATA_FORMAT (Raw IP + QMAP on ep 4/1)");
++			cell_log("WDA sending SET_DATA_FORMAT (Raw IP + QMAP 4KB on ep 4/1)");
+ 			cell_qmi_send(PORT_WDAC, wda_srv_node, wda_srv_port, 0x0020, wda_req, sizeof(wda_req));
+ 			return;
+ 		} else if (g_ms < wda_sent_ms + 3000) {
+@@ -7983,11 +8887,11 @@ lv_cell_poll(void)
+ 	}
+ 	if (!wds_bind_sent) {
+ 		uint8_t mux[15] = {
+-			0x10, 8, 0, 4, 0, 0, 0, 1, 0, 0, 0,     /* ep_type=4, iface=1 */
+-			0x11, 1, 0, 1                           /* mux_id=1 */
++			0x10, 8, 0, 4, 0, 0, 0, 1, 0, 0, 0,
++			0x11, 1, 0, 1
+ 		};
+-		uint8_t sub[7] = { 0x01, 4, 0, 1, 0, 0, 0 };    /* primary subscription = 1 */
+-		uint8_t fam[4] = { 0x01, 1, 0, 4 };             /* IPv4 = 4 */
++		uint8_t sub[7] = { 0x01, 4, 0, 1, 0, 0, 0 };
++		uint8_t fam[4] = { 0x01, 1, 0, 4 };
+ 		wds_bind_sent = true;
+ 		wds_last_try_ms = g_ms;
+ 		if (lv_cell_bind_en != 0) {
+@@ -8024,7 +8928,7 @@ lv_cell_poll(void)
+ 		wds_tries++;
+ 		cell_log("WDS START_NETWORK_INTERFACE timed out after 10 s -> retrying");
+ 	}
+-	if (!wds_start_inflight && g_ms >= wds_last_try_ms + (wds_tries == 0 ? 1000u : 5000u)) {
++	if (!wds_start_inflight && g_ms >= wds_last_try_ms + (wds_tries == 0 ? 500u : 5000u)) {
+ 		lv_cell_send_wds_start();
+ 	}
+ }
+@@ -8107,6 +9011,14 @@ svc_rx(uint32_t src_node, uint32_t src_port, uint32_t dst_port, const uint8_t *d
+ 		lv_cell_wds_rx(dst_port, data, len);
+ 		return true;
+ 	}
++	if (dst_port == PORT_IPAS) {
++		lv_ipa_srv_rx(src_node, src_port, data, len);
++		return true;
++	}
++	if (dst_port == PORT_IPAC) {
++		lv_ipa_clnt_rx(data, len);
++		return true;
++	}
+ 	if (dst_port == PORT_LOCP || dst_port == PORT_LOCPDS) {   /* lavender (mk_locprobe.py, mk_pdsloc.py) */
+ 		loc_rx(data, len);
+ 		return true;
+@@ -8174,6 +9086,7 @@ modem_watch(struct smem_part_hdr *part, unsigned seconds)
+ 		return;
+ 	}
+ 	ipa_out = smp2p_add_out(out, "ipa", 0);
++	g_ipa_smp2p_out = ipa_out;
+ 	bool glink = false;
+ 	/* lavender: longer sleeps while glink is quiet (xnu/src/mk_modemidle.py) */
+ 	uint32_t idle_ms = 8, last_act = ~0u, quiet = 0, step = 1, said = 0;
+@@ -8248,7 +9161,7 @@ modem_watch(struct smem_part_hdr *part, unsigned seconds)
+ 		if (ipa_in != NULL && ipa_out != NULL && *ipa_in != ipa_last) {
+ 			uint32_t v = *ipa_in;
+ 			if ((v & 1) && !(ipa_last != ~0u && (ipa_last & 1))) {
+-				*ipa_out = 1;                   /* answer valid, AP IPA power off */
++				*ipa_out = lv_ipa_clk_active ? 3u : 1u; /* bit0=valid, bit1=clk_on */
+ 				smp2p_kick();
+ 				LOG("t=%u ms: answered IPA power query (%08x)", ms, v);
+ 			}
