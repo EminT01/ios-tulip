@@ -1,5 +1,5 @@
 From: tulip <tulip@localhost>
-Subject: [PATCH] tulip: 2045 Stage M2+M3 4G/LTE IPA v2.6L + NDP_4K BAM + QMI_IPA(0x31) + virtual en1
+Subject: [PATCH] tulip: 2046 Stage M2+M3 4G/LTE IPA v2.6L + NDP_4K BAM + QMI_IPA(0x31) + virtual en1
 
 ---
 diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
