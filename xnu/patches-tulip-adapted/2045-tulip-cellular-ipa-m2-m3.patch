@@ -3,7 +3,7 @@ Subject: [PATCH] tulip: 2045 Stage M2+M3 4G/LTE IPA v2.6L + NDP_4K BAM + QMI_IPA
 
 ---
 diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
-index 1eb7f69..4da069a 100644
+index 1eb7f69..992596c 100644
 --- a/bsd/dev/redwood_net.c
 +++ b/bsd/dev/redwood_net.c
 @@ -24,7 +24,10 @@ extern void thread_set_thread_name(struct thread *th, const char *name);       /
@@ -17,11 +17,15 @@ index 1eb7f69..4da069a 100644
  #include <pexpert/pexpert.h>
  #include <sys/kern_event.h>
  #include <sys/kpi_mbuf.h>
-@@ -271,6 +274,420 @@ redwood_net_link_state(bool up)
+@@ -271,6 +274,425 @@ redwood_net_link_state(bool up)
  	net_link_event(net_ifp, up ? KEV_DL_LINK_ON : KEV_DL_LINK_OFF);
  }
  
 +/* ---- Stage M3: Virtual Cellular Ethernet Interface en1 (QMAP/Raw-IP <-> Ethernet + ARP Proxy) ---- */
++extern int tulip_cell_route_def;
++extern uint64_t tulip_cell_tx_pkts, tulip_cell_rx_pkts;
++extern uint64_t tulip_cell_tx_bytes, tulip_cell_rx_bytes;
++void tulip_cell_log_append(const char *line);
 +extern bool tulip_ipa_wan_tx(const uint8_t *ip_pkt, uint32_t ip_len);
 +extern bool tulip_ipa_poll_rx(void);
 +void tulip_cell_net_rx_ip(const uint8_t *ip_pkt, uint32_t ip_len);
@@ -98,30 +102,31 @@ index 1eb7f69..4da069a 100644
 +cell_net_output(ifnet_t ifp, mbuf_t packet)
 +{
 +	uint8_t frame[1536];
-+	size_t total = 0;
++	size_t tot_len = 0;
 +	uint16_t etype;
++	mbuf_t m;
 +
-+	for (mbuf_t m = packet; m != NULL; m = mbuf_next(m)) {
++	for (m = packet; m != NULL; m = mbuf_next(m)) {
 +		size_t chunk = mbuf_len(m);
-+		if (total + chunk > sizeof(frame)) {
++		if (tot_len + chunk > sizeof(frame)) {
 +			ifnet_stat_increment_out(ifp, 0, 0, 1);
 +			mbuf_freem(packet);
 +			return 0;
 +		}
-+		memcpy(frame + total, mbuf_data(m), chunk);
-+		total += chunk;
++		memcpy(frame + tot_len, mbuf_data(m), chunk);
++		tot_len += chunk;
 +	}
-+	if (total >= ETHER_HDR_LEN) {
++	if (tot_len >= ETHER_HDR_LEN) {
 +		bpf_tap_out(ifp, DLT_EN10MB, packet, NULL, 0);
 +	}
 +	mbuf_freem(packet);
-+	if (total < ETHER_HDR_LEN) {
++	if (tot_len < ETHER_HDR_LEN) {
 +		ifnet_stat_increment_out(ifp, 0, 0, 1);
 +		return 0;
 +	}
 +	etype = (uint16_t)((frame[12] << 8) | frame[13]);
 +	/* Kernel ARP proxy: Raw-IP LTE has no L2 ARP, so answer ARP Who-Has with synthetic cell_gw_mac */
-+	if (etype == ETHERTYPE_ARP && total >= 42 &&
++	if (etype == ETHERTYPE_ARP && tot_len >= 42 &&
 +	    frame[14] == 0x00 && frame[15] == 0x01 &&
 +	    frame[16] == 0x08 && frame[17] == 0x00 &&
 +	    frame[18] == 6 && frame[19] == 4 &&
@@ -138,22 +143,22 @@ index 1eb7f69..4da069a 100644
 +		memcpy(rep + 28, frame + 38, 4);
 +		memcpy(rep + 32, frame + 22, 6);
 +		memcpy(rep + 38, frame + 28, 4);
-+		ifnet_stat_increment_out(ifp, 1, (uint32_t)total, 0);
++		ifnet_stat_increment_out(ifp, 1, (uint32_t)tot_len, 0);
 +		tulip_cell_net_rx_eth(rep, sizeof(rep));
 +		return 0;
 +	}
-+	if ((etype == ETHERTYPE_IP || etype == 0x86dd) && total > ETHER_HDR_LEN) {
-+		uint32_t ip_len = (uint32_t)(total - ETHER_HDR_LEN);
++	if ((etype == ETHERTYPE_IP || etype == 0x86dd) && tot_len > ETHER_HDR_LEN) {
++		uint32_t ip_len = (uint32_t)(tot_len - ETHER_HDR_LEN);
 +		if (tulip_ipa_wan_tx(frame + ETHER_HDR_LEN, ip_len)) {
 +			tulip_cell_tx_pkts++;
 +			tulip_cell_tx_bytes += ip_len;
-+			ifnet_stat_increment_out(ifp, 1, (uint32_t)total, 0);
++			ifnet_stat_increment_out(ifp, 1, (uint32_t)tot_len, 0);
 +		} else {
 +			ifnet_stat_increment_out(ifp, 0, 0, 1);
 +		}
 +		return 0;
 +	}
-+	ifnet_stat_increment_out(ifp, 1, (uint32_t)total, 0);
++	ifnet_stat_increment_out(ifp, 1, (uint32_t)tot_len, 0);
 +	return 0;
 +}
 +
@@ -377,6 +382,9 @@ index 1eb7f69..4da069a 100644
 +			uint32_t ip_be = __builtin_bswap32(ip_h);
 +			uint32_t gw_be = __builtin_bswap32(gw_h);
 +			uint32_t mask_be = __builtin_bswap32(mask_h);
++			errno_t aerr;
++			int rerr;
++			char logl[160];
 +
 +			bzero(&ifr, sizeof(ifr));
 +			strlcpy(ifr.ifr_name, "en1", sizeof(ifr.ifr_name));
@@ -384,34 +392,31 @@ index 1eb7f69..4da069a 100644
 +
 +			bzero(&ifra, sizeof(ifra));
 +			strlcpy(ifra.ifra_name, "en1", sizeof(ifra.ifra_name));
-+			sin = (struct sockaddr_in *)&ifra.ifra_addr;
++			sin = (struct sockaddr_in *)(void *)&ifra.ifra_addr;
 +			sin->sin_len = sizeof(*sin);
 +			sin->sin_family = AF_INET;
 +			sin->sin_addr.s_addr = ip_be;
 +
-+			sin = (struct sockaddr_in *)&ifra.ifra_mask;
++			sin = (struct sockaddr_in *)(void *)&ifra.ifra_mask;
 +			sin->sin_len = sizeof(*sin);
 +			sin->sin_family = AF_INET;
 +			sin->sin_addr.s_addr = mask_be;
 +
-+			sin = (struct sockaddr_in *)&ifra.ifra_broadaddr;
++			sin = (struct sockaddr_in *)(void *)&ifra.ifra_broadaddr;
 +			sin->sin_len = sizeof(*sin);
 +			sin->sin_family = AF_INET;
 +			sin->sin_addr.s_addr = (ip_be & mask_be) | ~mask_be;
 +
-+			errno_t aerr = sock_ioctl(so, SIOCAIFADDR, &ifra);
++			aerr = sock_ioctl(so, SIOCAIFADDR, &ifra);
 +			sock_close(so);
 +
 +			(void)cell_rt_cmd(RTM_DELETE, gw_be, true, (uint16_t)ifnet_index(cell_ifp));
-+			int rerr = cell_rt_cmd(RTM_ADD, gw_be, true, (uint16_t)ifnet_index(cell_ifp));
++			rerr = cell_rt_cmd(RTM_ADD, gw_be, true, (uint16_t)ifnet_index(cell_ifp));
 +			cell_unscoped_gw_be = gw_be;
 +			cell_last_wifi_up = -1;
-+			{
-+				char logl[160];
-+				snprintf(logl, sizeof(logl), "[en1] SIOCAIFADDR=%d scoped_rt=%d mtu=%d if_idx=%u",
-+				    (int)aerr, rerr, mtu, (unsigned)ifnet_index(cell_ifp));
-+				tulip_cell_log_append(logl);
-+			}
++			snprintf(logl, sizeof(logl), "[en1] SIOCAIFADDR=%d scoped_rt=%d mtu=%d if_idx=%u",
++			    (int)aerr, rerr, mtu, (unsigned)ifnet_index(cell_ifp));
++			tulip_cell_log_append(logl);
 +		}
 +	}
 +	if (cell_link_up && cell_cfg_ip_h != 0 && (wifi_up != cell_last_wifi_up || force_def != cell_last_force_def)) {
@@ -419,15 +424,15 @@ index 1eb7f69..4da069a 100644
 +		cell_last_wifi_up = wifi_up;
 +		cell_last_force_def = force_def;
 +		if (want_unscoped && !cell_unscoped_rt_installed) {
++			char logl[128];
 +			int r = cell_rt_cmd(RTM_ADD, cell_unscoped_gw_be, false, (uint16_t)ifnet_index(cell_ifp));
 +			cell_unscoped_rt_installed = (r == 0 || r == EEXIST);
-+			char logl[128];
 +			snprintf(logl, sizeof(logl), "[en1] default route -> 4G en1 (rc=%d wifi=%d force=%d)", r, wifi_up, force_def);
 +			tulip_cell_log_append(logl);
 +		} else if (!want_unscoped && cell_unscoped_rt_installed) {
++			char logl[128];
 +			int r = cell_rt_cmd(RTM_DELETE, cell_unscoped_gw_be, false, (uint16_t)ifnet_index(cell_ifp));
 +			cell_unscoped_rt_installed = false;
-+			char logl[128];
 +			snprintf(logl, sizeof(logl), "[en1] default route restored to Wi-Fi en0 (rc=%d)", r);
 +			tulip_cell_log_append(logl);
 +		}
@@ -438,7 +443,7 @@ index 1eb7f69..4da069a 100644
  /* The interface's own thread: for a link that wants to be asked, and for the minute's line in the log. */
  static void
  net_thread(__unused void *parameter, __unused wait_result_t result)
-@@ -282,7 +699,12 @@ net_thread(__unused void *parameter, __unused wait_result_t result)
+@@ -282,7 +704,12 @@ net_thread(__unused void *parameter, __unused wait_result_t result)
  	(void)PE_parse_boot_argn("lv_wlan_stat", &stat_on, sizeof(stat_on));   /* (mk_wlanstat.py) */
  
  	for (unsigned tick = 1;; tick++) {
@@ -452,7 +457,7 @@ index 1eb7f69..4da069a 100644
  		/* about once a minute, if anything has moved since */
  		total = net_count.sent + net_count.received + net_count.dropped_out + net_count.dropped_in;
  		if (tick % 8192 == 0 && total != said) {
-@@ -375,6 +797,7 @@ redwood_net_attach(const struct redwood_net_link *link)
+@@ -375,6 +802,7 @@ redwood_net_attach(const struct redwood_net_link *link)
  		printf("net: en0 attached on %s, address %02x:%02x:%02x:%02x:%02x:%02x, link %s\n", link->name, address[0],
  		    address[1], address[2], address[3], address[4], address[5], net_link_up ? "up" : "down");
  	}
@@ -460,7 +465,7 @@ index 1eb7f69..4da069a 100644
  	if (kernel_thread_start(net_thread, NULL, &thread) == KERN_SUCCESS) {
  		thread_set_thread_name(thread, "net_thread");      /* lavender: mk_kthreadnames.py */
  		thread_deallocate(thread);
-@@ -535,6 +958,9 @@ int tulip_cell_mnc = 0;
+@@ -535,6 +963,9 @@ int tulip_cell_mnc = 0;
  int tulip_cell_sim_slot = 0;
  int tulip_cell_data = 0;
  int tulip_cell_mtu = 0;
@@ -470,7 +475,7 @@ index 1eb7f69..4da069a 100644
  char tulip_cell_operator[48] = "";
  char tulip_cell_ip[20] = "";
  char tulip_cell_gw[20] = "";
-@@ -561,7 +987,7 @@ tulip_cell_refresh_state(void)
+@@ -561,7 +992,7 @@ tulip_cell_refresh_state(void)
  	    tulip_cell_radio == 12 ? "5G" : "-";
  	snprintf(tulip_cell_state_buf, sizeof(tulip_cell_state_buf),
  	    "up=%d reg=%d cs=%d ps=%d rat=%s bars=%d dbm=%d sim=%d mcc=%d mnc=%02d op=%s | "
@@ -479,7 +484,7 @@ index 1eb7f69..4da069a 100644
  	    tulip_cell_up, tulip_cell_reg, tulip_cell_cs, tulip_cell_ps, rat,
  	    tulip_cell_bars, tulip_cell_dbm, tulip_cell_sim_slot,
  	    tulip_cell_mcc, tulip_cell_mnc,
-@@ -573,6 +999,9 @@ tulip_cell_refresh_state(void)
+@@ -573,6 +1004,9 @@ tulip_cell_refresh_state(void)
  	    tulip_cell_dns[0] ? tulip_cell_dns : "-",
  	    tulip_cell_mtu,
  	    tulip_cell_apn[0] ? tulip_cell_apn : "-",
@@ -489,7 +494,7 @@ index 1eb7f69..4da069a 100644
  	    tulip_cell_ipa[0] ? tulip_cell_ipa : "-");
  }
  
-@@ -668,6 +1097,7 @@ SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_mnc, CTLFLAG_RD | CTLFLAG_LOCKED, &tu
+@@ -668,6 +1102,7 @@ SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_mnc, CTLFLAG_RD | CTLFLAG_LOCKED, &tu
  SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_sim, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_cell_sim_slot, 0, "");
  SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_data, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_cell_data, 0, "");
  SYSCTL_INT(_kern_tulip, OID_AUTO, cellular_mtu, CTLFLAG_RD | CTLFLAG_LOCKED, &tulip_cell_mtu, 0, "");
