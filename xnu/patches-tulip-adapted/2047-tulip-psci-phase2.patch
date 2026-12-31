@@ -158,3 +158,18 @@ diff --git a/osfmk/arm/cpu_common.c b/osfmk/arm/cpu_common.c
 +#endif
  #if HAS_CLUSTER && USE_APPLEARMSMP
  	/*
+diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -376,6 +376,11 @@
+ 	}
+ #else
++#if defined(SWEET)
++	cpu_data_ptr->cpu_sleep_token = ARM_CPU_ON_SLEEP_PATH;
++	__builtin_arm_dsb(DSB_SY);
++	CleanPoC_Dcache();
++#endif
+ 	PE_cpu_machine_quiesce(cpu_data_ptr->cpu_id);
+ #endif
+ 	/*NOTREACHED*/
+ }
