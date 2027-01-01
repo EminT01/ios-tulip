@@ -40,10 +40,10 @@
 @property UILabel *pwrL,*subL,*cpuL,*gpuL,*topL,*kBadge,*sysL;
 @property UIProgressView *gBar,*sBar,*gpuBar;
 @property GraphView *gr;
-@property UISegmentedControl *cpuS,*gpuS,*uvS,*logS,*chgS,*idleS;
+@property UISegmentedControl *cpuS,*gpuS,*uvS,*logS,*chgS,*idleS,*p2S;
 @property UISwitch *capSw,*teleSw;
 @property UITextView *logV;
-@property UILabel *fpsL,*pwrActL,*chgL,*idleL,*cellL;
+@property UILabel *fpsL,*pwrActL,*chgL,*idleL,*p2L,*cellL;
 @property NSArray *cLbls,*cBars;
 @property UISwitch *benchSw;
 @property UIView *bTrk,*bDot;
@@ -132,11 +132,14 @@
     self.chgS=[[UISegmentedControl alloc] initWithItems:@[@"500mA",@"Oto 3.5A",@"Zorla 3.5A"]];
     [self.chgS addTarget:self action:@selector(onCtrl:) forControlEvents:4096];
     for(id v in @[self.chgL,self.chgS])[cCh addArrangedSubview:v];
-    UIStackView *cId=[self card:@"PSCI IDLE (2033)" in:st];
+    UIStackView *cId=[self card:@"PSCI IDLE (2033) + PHASE 2 (2047)" in:st];
     self.idleL=[self lbl:11 c:RGB(48,209,88)]; self.idleL.numberOfLines=0;
     self.idleS=[[UISegmentedControl alloc] initWithItems:@[@"WFI",@"Ekran Kapali",@"Her Zaman"]];
     [self.idleS addTarget:self action:@selector(onCtrl:) forControlEvents:4096];
-    for(id v in @[self.idleL,self.idleS])[cId addArrangedSubview:v];
+    self.p2L=[self lbl:11 c:RGB(100,210,255)]; self.p2L.numberOfLines=0;
+    self.p2S=[[UISegmentedControl alloc] initWithItems:@[@"P2 Kapali",@"P2 Ekran Kapali"]];
+    [self.p2S addTarget:self action:@selector(onCtrl:) forControlEvents:4096];
+    for(id v in @[self.idleL,self.idleS,self.p2L,self.p2S])[cId addArrangedSubview:v];
     UIStackView *c4=[self card:@"CANLI KERNEL KONTROL (kern.tulip)" in:st];
     self.kBadge=[self lbl:11 c:RGB(255,214,10)];
     self.cpuS=[[UISegmentedControl alloc] initWithItems:@[@"Stok 1.8G",@"Dengeli",@"OC 2.46G"]];
@@ -177,6 +180,8 @@
     if (sysGetI("kern.tulip.fast_chg",&v) && v>=0 && v<=2) self.chgS.selectedSegmentIndex=v;
     if (sysGetI("kern.tulip.idle_pc",&v) && v>=0 && v<=2) self.idleS.selectedSegmentIndex=v;
     { char is[160]=""; size_t il=159; self.idleL.text=(!sysctlbyname("kern.tulip.idle_state",is,&il,NULL,0))?@(is):@"2033 gerekli"; }
+    if (sysGetI("kern.tulip.psci_off",&v) && v>=0 && v<=1) self.p2S.selectedSegmentIndex=v;
+    { char ps[128]=""; size_t pl=127; self.p2L.text=(!sysctlbyname("kern.tulip.p2_state",ps,&pl,NULL,0))?@(ps):@"2047 gerekli"; }
     { char cs[160]=""; size_t cl=159; self.chgL.text=(!sysctlbyname("kern.tulip.chg_state",cs,&cl,NULL,0))?@(cs):@"2031 gerekli"; }
 }
 extern void sync(void);
@@ -202,6 +207,7 @@ extern void sync(void);
     if (s==self.uvS) sysSetI("kern.tulip.off_uv_mv",u[self.uvS.selectedSegmentIndex]);
     if (s==self.capSw) sysSetI("kern.tulip.off_cap",self.capSw.on?1:0);
     if (s==self.idleS) { sysSetI("kern.tulip.idle_pc",(int)self.idleS.selectedSegmentIndex); }
+    if (s==self.p2S) { sysSetI("kern.tulip.psci_off",(int)self.p2S.selectedSegmentIndex); char ps[128]=""; size_t pl=127; if(!sysctlbyname("kern.tulip.p2_state",ps,&pl,NULL,0)) self.p2L.text=@(ps); }
     if (s==self.chgS) { sysSetI("kern.tulip.fast_chg",(int)self.chgS.selectedSegmentIndex); char cs[160]=""; size_t cl=159; if(!sysctlbyname("kern.tulip.chg_state",cs,&cl,NULL,0)) self.chgL.text=@(cs); }
     self.cellL.text=cellStateText();
     if (s==self.teleSw) sysSetI("kern.tulip.cam_tele",self.teleSw.on?1:0);
@@ -245,6 +251,7 @@ extern void sync(void);
         self.pwrL.text=[NSString stringWithFormat:@"%@ %+d mA  (%+.2f W)",b.chg?@"SARJ":@"TUKETIM",b.ma,b.w];
         self.pwrL.textColor=b.chg?RGB(255,179,64):(b.ma<-600?RGB(255,69,58):RGB(48,209,88));
         { char is[160]=""; size_t il=159; if(!sysctlbyname("kern.tulip.idle_state",is,&il,NULL,0)) self.idleL.text=@(is); }
+        { char ps[128]=""; size_t pl=127; if(!sysctlbyname("kern.tulip.p2_state",ps,&pl,NULL,0)) self.p2L.text=@(ps); }
         NSString *ds=hd?[NSString stringWithFormat:@"%.1f C",die/10.0]:@"--";
         self.subL.text=[NSString stringWithFormat:@"%.2f V  |  Pil %%%d (%.1f C)  |  Die: %@  |  %d/%d mAh",b.mv/1000.0,b.pct,b.c,ds,b.cap,b.des];
     }
