@@ -46,7 +46,7 @@ diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
 +				tulip_emmc_timing = ext[185]; tulip_emmc_hc2 = sd_rd(SDHCI_HOST_CTRL2);
 +				tulip_emmc_rcg = g[0x30/4]; tulip_emmc_st = sd_rd(0x208);
 +				tulip_emmc_vs = sd_rd(0x20c); tulip_emmc_ddr = sd_rd(0x25c);
-+				printf("SWEET EMMC HS400: e=%d/%d/%d/%d lk=%d t=%u rcg=%#x st=%#x c2=%#x\n",
++				printf("TULIP EMMC HS400: e=%d/%d/%d/%d lk=%d t=%u rcg=%#x st=%#x c2=%#x\n",
 +				    e1, e2, e3, e4, lk, ext[185], tulip_emmc_rcg, tulip_emmc_st, sd_rd(0x254));
 +				if (e1 || e2 || e3 || e4 || lk != 3) delay(5000000);
 +			}

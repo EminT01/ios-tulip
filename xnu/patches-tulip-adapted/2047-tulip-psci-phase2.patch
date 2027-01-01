@@ -36,7 +36,7 @@ diff --git a/iokit/Kernel/arm/SweetCPU.cpp b/iokit/Kernel/arm/SweetCPU.cpp
  	IOLog("SWEET CPU: %u/%u CPUs initialized, SGI1 verified\n",
  	    topology->num_cpus, topology->num_cpus);
 +	PE_parse_boot_argn("tl_psci_off", &tulip_psci_off, sizeof(tulip_psci_off));
-+	IOLog("SWEET CPU: p2 en=%u\n", tulip_psci_off);
++	IOLog("TULIP CPU: p2 en=%u\n", tulip_psci_off);
 +	thread_t p2t;
 +	if (kernel_thread_start(&SweetCPU::p2Loop, NULL, &p2t) == KERN_SUCCESS) thread_deallocate(p2t);
  	thread_terminate(current_thread());
@@ -58,7 +58,7 @@ diff --git a/iokit/Kernel/arm/SweetCPU.cpp b/iokit/Kernel/arm/SweetCPU.cpp
  	signalCPU(this);
  	setCPUState(kIOCPUStateRunning);
 -	kprintf("SWEET CPU: cpu=%u entered initCPU mpidr=0x%llx EL%llu IRQs=%u\n",
-+	if (boot) kprintf("SWEET CPU: cpu=%u entered initCPU mpidr=0x%llx EL%llu IRQs=%u\n",
++	if (boot) kprintf("TULIP CPU: cpu=%u entered initCPU mpidr=0x%llx EL%llu IRQs=%u\n",
  	    getCPUNumber(), __builtin_arm_rsr64("MPIDR_EL1") & 0xffffULL,
  	    __builtin_arm_rsr64("CurrentEL") >> 2, ml_get_interrupts_enabled());
  	__atomic_store_n(&initialized, 1, __ATOMIC_RELEASE);
@@ -85,12 +85,12 @@ diff --git a/iokit/Kernel/arm/SweetCPU.cpp b/iokit/Kernel/arm/SweetCPU.cpp
  {
 -	panic("SWEET CPU: CPU halt/suspend is not implemented");
 +	const ml_topology_cpu_t *cpu = &ml_get_topology_info()->cpus[getCPUNumber()];
-+	if (cpu == ml_get_topology_info()->boot_cpu) panic("SWEET CPU: boot halt");
++	if (cpu == ml_get_topology_info()->boot_cpu) panic("TULIP CPU: boot halt");
 +	setCPUState(kIOCPUStateStopped);
 +	__atomic_store_n(&initialized, 0, __ATOMIC_RELEASE);
 +	int32_t rc = sweet_psci_cpu_off();
 +	__atomic_add_fetch(&tulip_p2_err, 1, __ATOMIC_RELAXED);
-+	kprintf("SWEET CPU: cpu=%u PSCI CPU_OFF rc=%d\n", getCPUNumber(), rc);
++	kprintf("TULIP CPU: cpu=%u PSCI CPU_OFF rc=%d\n", getCPUNumber(), rc);
 +	for (;;) __asm__ volatile("wfi");
 +}
 +void SweetCPU::p2Loop(void *arg __unused, wait_result_t res __unused) {
@@ -111,9 +111,9 @@ diff --git a/iokit/Kernel/arm/SweetCPU.cpp b/iokit/Kernel/arm/SweetCPU.cpp
 +				if (cp && processor_start(cp->machProcessor) == KERN_SUCCESS) {
 +					uint64_t dl; nanoseconds_to_deadline(2 * NSEC_PER_SEC, &dl);
 +					for (uint32_t t = 0; (!__atomic_load_n(&cp->initialized, __ATOMIC_ACQUIRE) || !sweet_cpu_signal_is_enabled(c)) && mach_absolute_time() < dl; t++) { if (cp->initialized && !sweet_cpu_signal_is_enabled(c) && (t % 10) == 5) cp->signalCPU(cp); IOSleep(2); }
-+					if (cp->initialized && sweet_cpu_signal_is_enabled(c)) { tulip_p2_on_cnt++; tulip_p2_mask &= ~(1u << c); } else { tulip_p2_err++; bad_m |= (1u << c); tulip_p2_mask &= ~(1u << c); IOLog("SWEET CPU: p2 wake c=%u i=%u s=%u d=%#x a=%d\n", c, cp->initialized, sweet_cpu_signal_is_enabled(c), sweet_cpu_dbg(c), sweet_psci_aff(top->cpus[c].phys_id)); }
++					if (cp->initialized && sweet_cpu_signal_is_enabled(c)) { tulip_p2_on_cnt++; tulip_p2_mask &= ~(1u << c); } else { tulip_p2_err++; bad_m |= (1u << c); tulip_p2_mask &= ~(1u << c); IOLog("TULIP CPU: p2 wake c=%u i=%u s=%u d=%#x a=%d\n", c, cp->initialized, sweet_cpu_signal_is_enabled(c), sweet_cpu_dbg(c), sweet_psci_aff(top->cpus[c].phys_id)); }
 +				} else tulip_p2_err++;
-+				IOLog("SWEET CPU: p2 on c=%u cur=%d m=%#x\n", c, cpu_number(), tulip_p2_mask); IOSleep(50);
++				IOLog("TULIP CPU: p2 on c=%u cur=%d m=%#x\n", c, cpu_number(), tulip_p2_mask); IOSleep(50);
 +			}
 +			tulip_p2_busy = 0;
 +		}
@@ -122,7 +122,7 @@ diff --git a/iokit/Kernel/arm/SweetCPU.cpp b/iokit/Kernel/arm/SweetCPU.cpp
 +			uint32_t ce = __atomic_load_n(&tulip_psci_off, __ATOMIC_RELAXED); if (!ce || ((ce == 1 || ce == 3) && !lv_gpu_scr_off)) break;
 +			SweetCPU *cp = __atomic_load_n(&sweet_cpus[c], __ATOMIC_ACQUIRE);
 +			tulip_p2_busy = 1; kern_return_t kr = (cp && sweet_cpu_signal_is_enabled(c)) ? processor_exit(cp->machProcessor) : KERN_FAILURE; tulip_p2_busy = 0;
-+			if (kr == KERN_SUCCESS) { for (int k = 0; k < 25 && sweet_psci_aff(top->cpus[c].phys_id) != 1; k++) IOSleep(2); tulip_p2_mask |= (1u << c); tulip_p2_off_cnt++; } else { tulip_p2_err++; IOLog("SWEET CPU: p2 exit c=%u kr=%d\n", c, kr); }
++			if (kr == KERN_SUCCESS) { for (int k = 0; k < 25 && sweet_psci_aff(top->cpus[c].phys_id) != 1; k++) IOSleep(2); tulip_p2_mask |= (1u << c); tulip_p2_off_cnt++; } else { tulip_p2_err++; IOLog("TULIP CPU: p2 exit c=%u kr=%d\n", c, kr); }
 +		}
 +	}
  }

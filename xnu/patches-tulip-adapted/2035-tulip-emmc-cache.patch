@@ -12,7 +12,7 @@ diff --git a/bsd/dev/sweet_ufs.c b/bsd/dev/sweet_ufs.c
 +		if (en != 0 && !su.cache_on && csz > 0 &&
 +		    mmc_cmd(6, (3u << 24) | (33u << 16) | (1u << 8), R1B, 0, 0, 0, NULL) == 0) {
 +			su.cache_on = true;
-+			printf("SWEET EMMC: write cache ENABLED (%u KiB)\n", csz);
++			printf("TULIP EMMC: write cache ENABLED (%u KiB)\n", csz);
 +		}
 +	}
  	tulip_emmc_cache = su.cache_on ? 1 : 0;

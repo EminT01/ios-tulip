@@ -30,7 +30,7 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 +			if (pid != lv_stop_pids[i]) {
 +				psignal(p, SIGSTOP);
 +				lv_stop_pids[i] = pid;
-+				printf("LV TULIP: stopped %s (pid %d)\n", comm, pid);
++				printf("TULIP: stopped %s (pid %d)\n", comm, pid);
 +			}
 +			break;
 +		}

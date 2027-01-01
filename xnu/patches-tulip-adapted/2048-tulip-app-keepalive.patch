@@ -12,7 +12,7 @@ diff --git a/bsd/kern/kern_sig.c b/bsd/kern/kern_sig.c
 +	if (args->reason_namespace == 15 && args->reason_code == 0xdead10ccULL) {
 +		extern int tl_no_dead10cc_on(void);
 +		if (tl_no_dead10cc_on()) {
-+			printf("LV TULIP: suppressed 0xDEAD10CC kill for pid %d\n", args->pid);
++			printf("TULIP: suppressed 0xDEAD10CC kill for pid %d\n", args->pid);
 +			return 0;
 +		}
 +	}

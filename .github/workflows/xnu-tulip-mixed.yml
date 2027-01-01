@@ -118,7 +118,7 @@ jobs:
       - name: Collect kernel
         run: |
           mkdir -p out out-dbg
-          find dxb/build -maxdepth 4 -type f -name "kernel.development.sweet" -exec cp {} out/ \;
+          find dxb/build -maxdepth 4 -type f -name "kernel.development.sweet" -exec cp {} out/kernel.development.tulip \;
           find dxb/build -maxdepth 4 -type f -name "kernel.*.unstripped" -exec cp {} out-dbg/ \;
           ls -lh out/ out-dbg/
 
