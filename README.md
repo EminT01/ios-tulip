@@ -42,7 +42,7 @@ _Last updated: 2026-12-28_
 | ✅ | Kernel-side default boot-args | patch `2011` (`tulip_defaults=0` to disable) |
 | ✅ | Bluetooth | WCN3990 UART1 @ 3.2 Mbit/s, A2DP audio (`tulip-mixed-gpu-cam-bt.adt`, `2015`) |
 | ✅ | On-device IPA installer | `TulipIPA.app` (`2013`) — installs decrypted `.ipa`s |
-| ✅ | Power & standby | 300 MHz + 600 MHz PLL-off + uV (`2018`/`2019`/`2021`), idle `SIGSTOP` (`2012`/`2017`) → **~65–70 mA** daily (`76 mA` w/ log) & **~297 mA** active; PSCI 1.0 `0x22` Retention (`2033`), PSCI Phase 2 6-Core Gold+Silver `CPU_OFF/ON` (`2047`, 8→2 cores), PM660 9V QC 3.0 Fast Charge `+3507 mA / +15.35 W` (`2031`), Power/Sync/Fastboot/TWRP (`2029`) |
+| ✅ | Power & standby | 300 MHz + 600 MHz PLL-off + uV (`2018`/`2019`/`2021`), idle `SIGSTOP` (`2012`/`2017`) → **~65–70 mA** daily (`76 mA` w/ log) & **~297 mA** active; PSCI 1.0 `0x22` Retention (`2033`), PSCI Phase 2 6-Core Gold+Silver `CPU_OFF/ON` (`2047`, 8→2 cores), app keepalive `0xDEAD10CC` (`2048`), PM660 9V QC 3.0 Fast Charge `+3507 mA / +15.35 W` (`2031`), Power/Sync/Fastboot/TWRP (`2029`) |
 | 🧪 | Portrait mode | Dual rear + depth verified (`lv_cam_tele=1`); renderer needs A509 `LVMetal.cache` |
 | ✅ | GPS / Location, Privacy & Date/Time | `libtulip-locfix.dylib` (`2020`) + `lv_pds=1` — Location Services & Date/Time work |
 | ✅ | Apple Weather & App Store (on-device SAP) | Live Weather & App Store catalog/search via `sapd-ios` (Unicorn+CoreFP) + `libtulip-mescal.dylib` (`inject_mescal` + `inject_store`, TR `143480-2,29`; App Store inject off by default to save CPU) |
