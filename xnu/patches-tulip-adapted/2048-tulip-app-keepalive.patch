@@ -1,0 +1,62 @@
+From: tulip <tulip@localhost>
+Subject: [PATCH] tulip: 2048 suppress 0xDEAD10CC and raise UI app bg RAM floor
+
+---
+diff --git a/bsd/kern/kern_sig.c b/bsd/kern/kern_sig.c
+--- a/bsd/kern/kern_sig.c
++++ b/bsd/kern/kern_sig.c
+@@ -1608,6 +1608,13 @@
+ terminate_with_payload(struct proc *cur_proc, struct terminate_with_payload_args *args,
+     __unused int32_t *retval)
+ {
++	if (args->reason_namespace == 15 && args->reason_code == 0xdead10ccULL) {
++		extern int tl_no_dead10cc_on(void);
++		if (tl_no_dead10cc_on()) {
++			printf("LV TULIP: suppressed 0xDEAD10CC kill for pid %d\n", args->pid);
++			return 0;
++		}
++	}
+ 	return terminate_with_payload_internal(cur_proc, args->pid, args->reason_namespace, args->reason_code, args->payload,
+ 	           args->payload_size, args->reason_string, args->reason_flags);
+ }
+diff --git a/bsd/kern/kern_memorystatus.c b/bsd/kern/kern_memorystatus.c
+--- a/bsd/kern/kern_memorystatus.c
++++ b/bsd/kern/kern_memorystatus.c
+@@ -2390,5 +2390,21 @@
+ 	return lv_isp_running() != 0 || ns < 10000000000ull ? lv_msd_active_mb : mb;
+ }
+ 
++int tl_no_dead10cc_on(void);
++int
++tl_no_dead10cc_on(void)
++{
++	static int on = -1;
++	if (on < 0) { uint32_t v = 1; (void)PE_parse_boot_argn("tl_no_dead10cc", &v, sizeof(v)); on = v != 0 ? 1 : 0; }
++	return on;
++}
++static int32_t
++tl_app_bg_limit(int32_t a, int32_t i)
++{
++	static int32_t fl = -1;
++	if (fl < 0) { uint32_t v = 256; (void)PE_parse_boot_argn("tl_app_bg_mb", &v, sizeof(v)); fl = (int32_t)v; }
++	return (fl > 0 && a >= 400 && i > 0 && i < fl) ? fl : i;
++}
++
+ int
+ memorystatus_update(proc_t p, int priority, uint64_t user_data, boolean_t is_assertion, boolean_t effective, boolean_t update_memlimit,
+@@ -2410,5 +2426,8 @@
+ 	if (update_memlimit && strcmp(p->p_name, "mediaserverd") == 0) {
+ 		memlimit_active = lv_msd_limit(memlimit_active);
+ 		memlimit_inactive = lv_msd_limit(memlimit_inactive);
+ 	}
++	if (update_memlimit) {
++		memlimit_inactive = tl_app_bg_limit(memlimit_active, memlimit_inactive);
++	}
+ #endif
+@@ -7737,5 +7756,6 @@
+ 	if (strcmp(p->p_name, "mediaserverd") == 0) {
+ 		p_entry->memlimit_active = lv_msd_limit(p_entry->memlimit_active);
+ 		p_entry->memlimit_inactive = lv_msd_limit(p_entry->memlimit_inactive);
+ 	}
++	p_entry->memlimit_inactive = tl_app_bg_limit(p_entry->memlimit_active, p_entry->memlimit_inactive);
+ #endif

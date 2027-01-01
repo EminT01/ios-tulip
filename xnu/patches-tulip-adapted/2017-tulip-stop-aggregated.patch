@@ -10,8 +10,8 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
  	return PROC_RETURNED;
  }
 +
-+static const char * const lv_stop_names[] = { "aggregated", "vmd", "accessoryupdater", "ReportCrash", "siriinferenced", "triald", "axassetsd", "CAReportingServi", "suggestd", "searchpartyd", "wifip2pd", "analyticsd", "diagnosticd", "assistantd", "parsec-fbf", "geoanalyticsd" };
-+static int lv_stop_pids[16];
++static const char * const lv_stop_names[] = { "aggregated", "vmd", "accessoryupdater", "ReportCrash", "siriinferenced", "triald", "axassetsd", "CAReportingServi", "suggestd", "searchpartyd", "wifip2pd", "analyticsd", "diagnosticd", "assistantd", "parsec-fbf", "geoanalyticsd", "wifianalyticsd" };
++static int lv_stop_pids[17];
 +extern volatile uint32_t lv_gpu_scr_off;
 +static const char * const lv_scr_names[] = { "coreduetd", "biomed", "dasd", "duetexpertd" };
 +static int lv_scr_pids[4];
