@@ -20,7 +20,7 @@ diff --git a/iokit/Kernel/arm/SweetCPU.cpp b/iokit/Kernel/arm/SweetCPU.cpp
 +} static int32_t sweet_psci_aff(uint64_t m) { register uint64_t x0 __asm__("x0") = 0xC4000004ULL, x1 __asm__("x1") = m, x2 __asm__("x2") = 0; __asm__ volatile("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2) : : "x3","x4","x5","x6","x7","x8","x9","x10","x11","x12","x13","x14","x15","x16","x17","cc","memory"); return (int32_t)x0; }
 +extern "C" {
 +extern volatile uint32_t lv_gpu_scr_off; uint32_t sweet_cpu_dbg(unsigned int); processor_t thread_bind(processor_t);
-+unsigned int tulip_psci_off = 0;
++unsigned int tulip_psci_off = 3;
 +uint32_t tulip_p2_mask, tulip_p2_busy, tulip_p2_off_cnt, tulip_p2_on_cnt, tulip_p2_err;
 +}
  class SweetCPU : public IOCPU {
