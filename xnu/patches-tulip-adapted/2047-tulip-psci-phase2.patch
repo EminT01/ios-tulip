@@ -19,7 +19,7 @@ diff --git a/iokit/Kernel/arm/SweetCPU.cpp b/iokit/Kernel/arm/SweetCPU.cpp
 +	return (int32_t)x0;
 +}
 +extern "C" {
-+extern volatile uint32_t lv_gpu_scr_off; uint32_t sweet_cpu_dbg(unsigned int);
++extern volatile uint32_t lv_gpu_scr_off; uint32_t sweet_cpu_dbg(unsigned int); processor_t thread_bind(processor_t);
 +unsigned int tulip_psci_off = 0;
 +uint32_t tulip_p2_mask, tulip_p2_busy, tulip_p2_off_cnt, tulip_p2_on_cnt, tulip_p2_err;
 +}
@@ -95,7 +95,7 @@ diff --git a/iokit/Kernel/arm/SweetCPU.cpp b/iokit/Kernel/arm/SweetCPU.cpp
 +}
 +void SweetCPU::p2Loop(void *arg __unused, wait_result_t res __unused) {
 +	const ml_topology_info_t *top = ml_get_topology_info();
-+	uint32_t off_tk = 0, bad_m = 0;
++	uint32_t off_tk = 0, bad_m = 0; if (sweet_cpus[0]) thread_bind(sweet_cpus[0]->machProcessor);
 +	for (;;) {
 +		IOSleep(500);
 +		uint32_t en = __atomic_load_n(&tulip_psci_off, __ATOMIC_RELAXED);
@@ -119,7 +119,7 @@ diff --git a/iokit/Kernel/arm/SweetCPU.cpp b/iokit/Kernel/arm/SweetCPU.cpp
 +					for (uint32_t t = 0; (!__atomic_load_n(&cp->initialized, __ATOMIC_ACQUIRE) || !sweet_cpu_signal_is_enabled(c)) && mach_absolute_time() < dl; t++) { if (cp->initialized && !sweet_cpu_signal_is_enabled(c) && (t % 10) == 5) cp->signalCPU(cp); IOSleep(2); }
 +					if (cp->initialized && sweet_cpu_signal_is_enabled(c)) { tulip_p2_on_cnt++; tulip_p2_mask &= ~(1u << c); } else { tulip_p2_err++; bad_m |= (1u << c); tulip_p2_mask &= ~(1u << c); IOLog("SWEET CPU: p2 wake c=%u i=%u s=%u d=%#x\n", c, cp->initialized, sweet_cpu_signal_is_enabled(c), sweet_cpu_dbg(c)); }
 +				} else tulip_p2_err++;
-+				IOLog("SWEET CPU: p2 on c=%u m=%#x\n", c, tulip_p2_mask); if (!tulip_p2_mask) tulip_p2_busy = 0; IOSleep(50);
++				IOLog("SWEET CPU: p2 on c=%u cur=%d m=%#x\n", c, cpu_number(), tulip_p2_mask); if (!tulip_p2_mask) tulip_p2_busy = 0; IOSleep(50);
 +			}
 +		}
 +	}
