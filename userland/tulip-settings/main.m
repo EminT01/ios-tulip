@@ -137,7 +137,7 @@
     self.idleS=[[UISegmentedControl alloc] initWithItems:@[@"WFI",@"Ekran Kapali",@"Her Zaman"]];
     [self.idleS addTarget:self action:@selector(onCtrl:) forControlEvents:4096];
     self.p2L=[self lbl:11 c:RGB(100,210,255)]; self.p2L.numberOfLines=0;
-    self.p2S=[[UISegmentedControl alloc] initWithItems:@[@"P2 Kapali",@"P2 Ekran Kapali"]];
+    self.p2S=[[UISegmentedControl alloc] initWithItems:@[@"P2 Kapali",@"P2 Gold",@"P2 6-Core"]];
     [self.p2S addTarget:self action:@selector(onCtrl:) forControlEvents:4096];
     for(id v in @[self.idleL,self.idleS,self.p2L,self.p2S])[cId addArrangedSubview:v];
     UIStackView *c4=[self card:@"CANLI KERNEL KONTROL (kern.tulip)" in:st];
@@ -180,7 +180,7 @@
     if (sysGetI("kern.tulip.fast_chg",&v) && v>=0 && v<=2) self.chgS.selectedSegmentIndex=v;
     if (sysGetI("kern.tulip.idle_pc",&v) && v>=0 && v<=2) self.idleS.selectedSegmentIndex=v;
     { char is[160]=""; size_t il=159; self.idleL.text=(!sysctlbyname("kern.tulip.idle_state",is,&il,NULL,0))?@(is):@"2033 gerekli"; }
-    if (sysGetI("kern.tulip.psci_off",&v) && v>=0 && v<=1) self.p2S.selectedSegmentIndex=v;
+    if (sysGetI("kern.tulip.psci_off",&v)) self.p2S.selectedSegmentIndex=(v>=3)?2:(v>=1)?1:0;
     { char ps[128]=""; size_t pl=127; self.p2L.text=(!sysctlbyname("kern.tulip.p2_state",ps,&pl,NULL,0))?@(ps):@"2047 gerekli"; }
     { char cs[160]=""; size_t cl=159; self.chgL.text=(!sysctlbyname("kern.tulip.chg_state",cs,&cl,NULL,0))?@(cs):@"2031 gerekli"; }
 }
@@ -207,7 +207,7 @@ extern void sync(void);
     if (s==self.uvS) sysSetI("kern.tulip.off_uv_mv",u[self.uvS.selectedSegmentIndex]);
     if (s==self.capSw) sysSetI("kern.tulip.off_cap",self.capSw.on?1:0);
     if (s==self.idleS) { sysSetI("kern.tulip.idle_pc",(int)self.idleS.selectedSegmentIndex); }
-    if (s==self.p2S) { sysSetI("kern.tulip.psci_off",(int)self.p2S.selectedSegmentIndex); char ps[128]=""; size_t pl=127; if(!sysctlbyname("kern.tulip.p2_state",ps,&pl,NULL,0)) self.p2L.text=@(ps); }
+    if (s==self.p2S) { static const int pm[]={0,1,3}; sysSetI("kern.tulip.psci_off",pm[self.p2S.selectedSegmentIndex]); char ps[128]=""; size_t pl=127; if(!sysctlbyname("kern.tulip.p2_state",ps,&pl,NULL,0)) self.p2L.text=@(ps); }
     if (s==self.chgS) { sysSetI("kern.tulip.fast_chg",(int)self.chgS.selectedSegmentIndex); char cs[160]=""; size_t cl=159; if(!sysctlbyname("kern.tulip.chg_state",cs,&cl,NULL,0)) self.chgL.text=@(cs); }
     self.cellL.text=cellStateText();
     if (s==self.teleSw) sysSetI("kern.tulip.cam_tele",self.teleSw.on?1:0);
