@@ -28,7 +28,7 @@ phone's own hardware. No emulation, no virtual machine.
 
 ## Status
 
-_Last updated: 2026-12-28_
+_Last updated: 2027-01-01_
 
 | | Feature | Notes |
 |:-:|---|---|
