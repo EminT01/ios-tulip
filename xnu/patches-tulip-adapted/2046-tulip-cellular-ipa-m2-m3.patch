@@ -503,18 +503,10 @@ index 1eb7f69..992596c 100644
  SYSCTL_STRING(_kern_tulip, OID_AUTO, cellular_ip, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_ip, 0, "");
  SYSCTL_STRING(_kern_tulip, OID_AUTO, cellular_gateway, CTLFLAG_RD | CTLFLAG_LOCKED, tulip_cell_gw, 0, "");
 diff --git a/iokit/Kernel/arm/TopazModem.cpp b/iokit/Kernel/arm/TopazModem.cpp
-index 1d8bcc9..04f05f3 100644
+index 1d8bcc9..ad13fff 100644
 --- a/iokit/Kernel/arm/TopazModem.cpp
 +++ b/iokit/Kernel/arm/TopazModem.cpp
-@@ -19,6 +19,7 @@ extern "C" void thread_set_thread_name(struct thread *th, const char *name);   /
- #if defined(SWEET)
- #include <IOKit/IOLib.h>
- #include <IOKit/IOMemoryDescriptor.h>
-+#include <IOKit/IOBufferMemoryDescriptor.h>
- #include <IOKit/IODeviceTreeSupport.h>
- #include <kern/thread.h>
- #include <kern/clock.h>
-@@ -991,7 +992,16 @@ static unsigned q_odd;
+@@ -991,7 +991,15 @@ static unsigned q_odd;
  #define PORT_WDAC           0x4022              /* QMI WDA client (0x1a) */
  #define PORT_WDSC           0x4023              /* QMI WDS mux-bound client (0x01) */
  #define PORT_WDSC2          0x4024              /* QMI WDS unbound fallback client (0x01) */
@@ -525,13 +517,12 @@ index 1d8bcc9..04f05f3 100644
 +static volatile uint32_t *g_ipa_smp2p_out;
 +static volatile bool lv_ipa_clk_active;
 +static bool lv_cell_on(void);
-+static void lv_ipa_pre_modem_prep(void);
 +static void lv_ipa_srv_rx(uint32_t src_node, uint32_t src_port, const uint8_t *d, uint32_t len);
 +static void lv_ipa_clnt_rx(const uint8_t *d, uint32_t len);
  static uint32_t dpm_srv_node = ~0u, dpm_srv_port;
  static uint32_t wda_srv_node = ~0u, wda_srv_port;
  static uint32_t wds_srv_node = ~0u, wds_srv_port, wds_seen_ms;
-@@ -1194,6 +1204,9 @@ qrtr_rx(const uint8_t *p, uint32_t len)
+@@ -1194,6 +1202,9 @@ qrtr_rx(const uint8_t *p, uint32_t len)
  		if (c->a == 0x2f && dpm_srv_node == ~0u) {
  			dpm_srv_node = c->c; dpm_srv_port = c->d;
  		}
@@ -541,7 +532,7 @@ index 1d8bcc9..04f05f3 100644
  		if (c->a == 2 && !dms_have) {                   /* DMS: remember endpoint; defer mode=0 until UIM reports SIM */
  			uint32_t mode = 0, auto_lpm = 1;
  			dms_node = c->c;
-@@ -7050,7 +7063,7 @@ uim_prov_rx(const uint8_t *d, uint32_t len)
+@@ -7050,7 +7061,7 @@ uim_prov_rx(const uint8_t *d, uint32_t len)
  	if (gw != 0xffff) {
  		lv_cell_uim_note(best_slot > 0 ? best_slot : (int)((gw >> 8) & 0xff) + 1, best_type, 7, gw);
  		LOG("uim prov: GW primary session already on application %#x", gw);
@@ -550,7 +541,7 @@ index 1d8bcc9..04f05f3 100644
  		return;
  	}
  	if (best_slot < 0) {
-@@ -7074,32 +7087,37 @@ uim_prov_rx(const uint8_t *d, uint32_t len)
+@@ -7074,32 +7085,37 @@ uim_prov_rx(const uint8_t *d, uint32_t len)
  	memcpy(req + 5, &body, 2);
  	LOG("uim prov: activating the %s application of slot %d as GW primary", best_type == 2 ? "USIM" : "SIM", best_slot);
  	qrtr_send(QRTR_TYPE_DATA, PORT_UIMC, uim_node, uim_port, req, n);
@@ -592,7 +583,7 @@ index 1d8bcc9..04f05f3 100644
  	va_list ap;
  	va_start(ap, fmt);
  	vsnprintf(body, sizeof(body), fmt, ap);
-@@ -7112,8 +7130,9 @@ cell_log(const char *fmt, ...)
+@@ -7112,8 +7128,9 @@ cell_log(const char *fmt, ...)
  static volatile int lv_cell_cfg = -1;
  static volatile uint32_t lv_cell_force = 0;
  static volatile uint32_t lv_cell_pending_cmd = 0;
@@ -603,7 +594,7 @@ index 1d8bcc9..04f05f3 100644
  static char lv_apn_override[64] = "";
  
  static bool
-@@ -7122,6 +7141,7 @@ lv_cell_on(void)
+@@ -7122,6 +7139,7 @@ lv_cell_on(void)
  	if (lv_cell_cfg < 0) {
  		uint32_t v = 1;
  		(void)PE_parse_boot_argn("lv_cell", &v, sizeof(v));
@@ -611,7 +602,7 @@ index 1d8bcc9..04f05f3 100644
  		(void)PE_parse_boot_argn("lv_cell_dpm", &lv_cell_dpm_en, sizeof(lv_cell_dpm_en));
  		(void)PE_parse_boot_argn("lv_cell_wda", &lv_cell_wda_en, sizeof(lv_cell_wda_en));
  		(void)PE_parse_boot_argn("lv_cell_bind", &lv_cell_bind_en, sizeof(lv_cell_bind_en));
-@@ -7143,7 +7163,7 @@ static bool nas_once_nosim;
+@@ -7143,7 +7161,7 @@ static bool nas_once_nosim;
  static bool dpm_sent, dpm_done, dpm_ok;
  static uint32_t dpm_sent_ms;
  static bool wda_sent, wda_done, wda_ok, wda_raw_tried;
@@ -620,7 +611,7 @@ index 1d8bcc9..04f05f3 100644
  static bool wds_bind_sent, wds_bind_done, wds_mux_ok, wds2_bind_sent;
  static bool wds_prof_asked, wds_prof_done;
  static uint32_t wds_prof_ms;
-@@ -7151,10 +7171,80 @@ static struct { uint8_t num; char apn[64]; } cell_profs[12];
+@@ -7151,10 +7169,75 @@ static struct { uint8_t num; char apn[64]; } cell_profs[12];
  static unsigned cell_prof_cnt, cell_prof_idx;
  static bool wds_start_inflight;
  static uint32_t wds_last_try_ms, wds_tries, wds_active_port, wds_pkt_handle;
@@ -676,11 +667,6 @@ index 1d8bcc9..04f05f3 100644
 +static volatile uint8_t *lv_bam_mmio;
 +static uint8_t *lv_ipa_dma_va;
 +static uint64_t lv_ipa_dma_pa;
-+static uint8_t *lv_ipa_low_va;
-+static uint64_t lv_ipa_low_pa;
-+static uint8_t *lv_ipa_pool_va;
-+static uint64_t lv_ipa_pool_pa;
-+static IOBufferMemoryDescriptor *lv_ipa_dma_md;
 +static IOLock *lv_ipa_tx_lock;
 +static IOLock *lv_ipa_rx_lock;
 +
@@ -701,7 +687,7 @@ index 1d8bcc9..04f05f3 100644
  static uint16_t
  cell_le16(const uint8_t *p)
  {
-@@ -7167,6 +7257,22 @@ cell_le32(const uint8_t *p)
+@@ -7167,6 +7250,22 @@ cell_le32(const uint8_t *p)
  	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
  }
  
@@ -724,7 +710,7 @@ index 1d8bcc9..04f05f3 100644
  static void
  cell_qmi_send(uint32_t src_port, uint32_t dst_node, uint32_t dst_port, uint16_t msg, const void *tlvs, uint16_t tlen)
  {
-@@ -7202,6 +7308,931 @@ cell_qmi_res(const uint8_t *d, uint32_t len, uint16_t *res, uint16_t *err)
+@@ -7202,6 +7301,852 @@ cell_qmi_res(const uint8_t *d, uint32_t len, uint16_t *res, uint16_t *err)
  	return true;
  }
  
@@ -737,81 +723,8 @@ index 1d8bcc9..04f05f3 100644
 + */
 +static volatile uint8_t *lv_ipa_s_a2;
 +static uint32_t lv_ipa_smr_slot = ~0u;
-+static bool lv_ipa_try_pool_fallback;
-+
-+static void
-+lv_ipa_pre_modem_prep(void)
-+{
-+	if (!lv_cell_on()) {
-+		return;
-+	}
-+	/* 1. Pre-allocate 232 KB uncached coherent <2 GB low-DDR buffer while 570+ MB contiguous low RAM is free!
-+	 *    Completely eliminates runtime vm_page_find_contiguous / zone_gc stalls when ctl=2 is triggered later.
-+	 */
-+	if (lv_ipa_dma_md == NULL) {
-+		lv_ipa_dma_md = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-+		    kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous | kIOMapInhibitCache,
-+		    LV_IPA_DMA_TOTAL, 0x000000007ffff000ull);
-+		if (lv_ipa_dma_md != NULL && lv_ipa_dma_md->prepare() == kIOReturnSuccess) {
-+			IOByteCount seg_len = 0;
-+			addr64_t seg_pa = lv_ipa_dma_md->getPhysicalSegment(0, &seg_len);
-+			if (seg_pa != 0 && seg_len >= LV_IPA_DMA_TOTAL && (seg_pa + LV_IPA_DMA_TOTAL) < 0x80000000ull) {
-+				lv_ipa_low_va = (uint8_t *)lv_ipa_dma_md->getBytesNoCopy();
-+				lv_ipa_low_pa = (uint64_t)seg_pa;
-+				bzero(lv_ipa_low_va, LV_IPA_DMA_TOTAL);
-+				IOLog("TopazModem: LV CELL: pre-allocated %u KB uncached <2GB IPA DMA @ %#llx\n",
-+				    LV_IPA_DMA_TOTAL / 1024u, (unsigned long long)lv_ipa_low_pa);
-+			}
-+		}
-+	}
-+
-+	/* 2. Optional pre-PAS_MODEM BAM global init (lv_ipa_early_bam=0 by default so boot touches zero IPA/BAM MMIO!).
-+	 *    If lv_ipa_early_bam=1/2 is passed in boot-args, initializes BAM global page 0 BEFORE PAS_MODEM locks BAM_MPU.
-+	 */
-+	uint32_t early_bam = 0;
-+	(void)PE_parse_boot_argn("lv_ipa_early_bam", &early_bam, sizeof(early_bam));
-+	if (early_bam == 0) {
-+		return;
-+	}
-+	(void)topaz_rpm_write(0, 0x316b6c63u /* clk1: snoc */, 1, 0x007a484bu /* KHz */, 200000);
-+	(void)topaz_rpm_write(0, 0x316b6c63u /* clk1: cnoc */, 2, 0x007a484bu /* KHz */, 100000);
-+	(void)topaz_rpm_write(0, 0x616b6c63u /* clka: aggre2_noc */, 2, 0x007a484bu /* KHz */, 150000);
-+	if (!topaz_rpm_write(0, 0x00617069u /* ipa */, 0, 0x007a484bu /* KHz */, 75000)) {
-+		IOLog("TopazModem: LV CELL: lv_ipa_early_bam RPM ipa_clk vote failed\n");
-+		return;
-+	}
-+	lv_ipa_clk_active = true;
-+	IODelay(1000);
-+	if (lv_ipa_mmio == NULL) {
-+		lv_ipa_mmio = (volatile uint8_t *)ml_io_map(0x147c0000ull, 0x8000u);
-+	}
-+	if (lv_bam_mmio == NULL) {
-+		lv_bam_mmio = (volatile uint8_t *)ml_io_map(0x14784000ull, 0x27000u);
-+	}
-+	if (lv_ipa_mmio == NULL || lv_bam_mmio == NULL) {
-+		return;
-+	}
-+	ipa_w32(lv_ipa_mmio, 0x003cu, 1u);
-+	IODelay(50);
-+	ipa_w32(lv_ipa_mmio, 0x003cu, 0u);
-+	IODelay(50);
-+	ipa_w32(lv_ipa_mmio, 0x0038u, 0x11u);
-+	ipa_w32(lv_ipa_mmio, 0x05b0u, 0x001fff7fu);
-+	if (early_bam >= 2u) {
-+		ipa_w32(lv_bam_mmio, 0x0000u, 1u);
-+		IODelay(20);
-+		ipa_w32(lv_bam_mmio, 0x0000u, 0u);
-+		IODelay(20);
-+	}
-+	uint32_t c0 = (ipa_r32(lv_bam_mmio, 0x0000u) & ~0x1e0001u) | 0x2u;
-+	ipa_w32(lv_bam_mmio, 0x0000u, c0);
-+	ipa_w32(lv_bam_mmio, 0x0008u, 0x10u);
-+	ipa_w32(lv_bam_mmio, 0x007cu, 0xfffff7ffu);
-+	ipa_w32(lv_bam_mmio, 0x001cu, 0u);
-+	ipa_w32(lv_bam_mmio, 0x3004u, 0u);
-+	IOLog("TopazModem: LV CELL: early_bam=%u done before PAS_MODEM (ctrl=%#x cnfg=%#x ee0=%#x)\n",
-+	    early_bam, ipa_r32(lv_bam_mmio, 0x0000u), ipa_r32(lv_bam_mmio, 0x007cu), ipa_r32(lv_bam_mmio, 0x300cu));
-+}
++static volatile bool lv_ipa_bam_allow_page0;
++static volatile bool lv_ipa_no_sw_rst;
 +
 +static bool
 +lv_ipa_smmu_add_sid(uint32_t sid, uint32_t mask)
@@ -1062,28 +975,17 @@ index 1d8bcc9..04f05f3 100644
 +		return false;
 +	}
 +
-+	/* 3. Select pre-allocated <2 GB uncached coherent DMA buffer (or modem pool fallback; ZERO runtime IOBuffer alloc!) */
-+	if (!lv_ipa_try_pool_fallback && lv_ipa_low_va != NULL && lv_ipa_low_pa != 0) {
-+		lv_ipa_dma_va = lv_ipa_low_va;
-+		lv_ipa_dma_pa = lv_ipa_low_pa;
-+		cell_log("[M2 3/6] DMA: %u KB pre-allocated uncached <2GB DDR @ %#llx",
-+		    LV_IPA_DMA_TOTAL / 1024u, (unsigned long long)lv_ipa_dma_pa);
-+	} else {
-+		if (lv_ipa_pool_va == NULL) {
-+			uint64_t pa = 0;
-+			void *va = pool_alloc(LV_IPA_DMA_TOTAL, &pa);
-+			if (va != NULL && pa != 0 && (pa + LV_IPA_DMA_TOTAL) < 0x100000000ull) {
-+				lv_ipa_pool_va = (uint8_t *)va;
-+				lv_ipa_pool_pa = pa;
-+			}
-+		}
-+		if (lv_ipa_pool_va != NULL) {
-+			lv_ipa_dma_va = lv_ipa_pool_va;
-+			lv_ipa_dma_pa = lv_ipa_pool_pa;
++	/* 3. Allocate 232 KB Normal-NC DMA buffer from TopazModem pool (DC ZVA-safe, used by WLAN on same anoc2 CB0!) */
++	if (lv_ipa_dma_va == NULL) {
++		uint64_t pa = 0;
++		void *va = pool_alloc(LV_IPA_DMA_TOTAL, &pa);
++		if (va != NULL && pa != 0 && (pa + LV_IPA_DMA_TOTAL) < 0x100000000ull) {
++			lv_ipa_dma_va = (uint8_t *)va;
++			lv_ipa_dma_pa = pa;
 +			cell_log("[M2 3/6] DMA: %u KB Normal-NC modem pool @ %#llx",
 +			    LV_IPA_DMA_TOTAL / 1024u, (unsigned long long)lv_ipa_dma_pa);
 +		} else {
-+			cell_log("IPA M2 ERR: no pre-allocated <2GB or modem pool DMA buffer available");
++			cell_log("IPA M2 ERR: pool_alloc(%u KB) failed", LV_IPA_DMA_TOTAL / 1024u);
 +			ipa_m2_failed = true;
 +			return false;
 +		}
@@ -1117,8 +1019,8 @@ index 1d8bcc9..04f05f3 100644
 +	    pre_ver, pre_comp, pre_cfg, pre_smem, bam_ctrl, bam_cnfg, bam_irq0, bam_rev, bam_ee0, pre_ahbc, pre_ahba);
 +	IOSleep(220); /* Guarantee USB log flush before writing any IPA/BAM registers */
 +
-+	/* 5. IPA v2.6L Core init: COMP_SW_RESET (unless lv_ipa_no_rst=1 or already enabled), COMP_CFG=0x11, BCR=0x001fff7f, SRAM canaries */
-+	uint32_t no_rst = 0;
++	/* 5. IPA v2.6L Core init: COMP_SW_RESET (unless lv_ipa_no_rst=1 or ctl=13), COMP_CFG=0x11, BCR=0x001fff7f, SRAM canaries */
++	uint32_t no_rst = lv_ipa_no_sw_rst ? 1u : 0u;
 +	(void)PE_parse_boot_argn("lv_ipa_no_rst", &no_rst, sizeof(no_rst));
 +	if ((pre_cfg & 1u) == 0 && no_rst == 0) {
 +		ipa_w32(lv_ipa_mmio, 0x003cu, 1u);  /* IPA_COMP_SW_RESET_OFST = 0x3c */
@@ -1148,11 +1050,21 @@ index 1d8bcc9..04f05f3 100644
 +		}
 +	}
 +
-+	/* 6. CRITICAL XPU RULE FOR SPS_BAM_NDP_4K (0x14784000, rev=0x00674427 BAM_SECURED=1):
-+	 *    After PAS_MODEM boots Q6 MPSS, BAM global page 0x0000 (0x0000..0x0fff) is TZ XPU READ-ONLY for HLOS!
-+	 *    Writing 0x0000/0x0008/0x0018/0x001c/0x007c after PAS_MODEM triggers an instant TZ XPU synchronous abort
-+	 *    (proven in 76ce121 vs 91af33a!). Only write EE0 page 0x3000 (0x3004) and EE0-owned pipe pages 0x13000+pipe*0x1000!
++	/* 6. SPS_BAM_NDP_4K setup:
++	 *    By default (ctl=2), do NOT write BAM global page 0x0000 (only EE0 0x3004 and pipe pages 2,3,4,5).
++	 *    If ctl=12 (lv_ipa_bam_allow_page0) is explicitly triggered because BAM ctrl was 0, program CTRL + CNFG_BITS.
 +	 */
++	if (lv_ipa_bam_allow_page0) {
++		cell_log("[M2 5a] ctl=12 programming BAM global page 0 (was ctrl=%#x cnfg=%#x)...", bam_ctrl, bam_cnfg);
++		IOSleep(220);
++		uint32_t new_ctrl = (bam_ctrl & ~0x1e0001u) | 0x00000002u;
++		ipa_w32(lv_bam_mmio, 0x0000u, new_ctrl);
++		ipa_w32(lv_bam_mmio, 0x0008u, 0x10u);
++		ipa_w32(lv_bam_mmio, 0x007cu, 0xfffff7ffu);
++		ipa_w32(lv_bam_mmio, 0x001cu, 0u);
++		bam_ctrl = ipa_r32(lv_bam_mmio, 0x0000u);
++		bam_cnfg = ipa_r32(lv_bam_mmio, 0x007cu);
++	}
 +	ipa_w32(lv_bam_mmio, 0x3004u, 0u);          /* IRQ_SRCS_MSK_EE0 = 0 (poll mode) */
 +	cell_log("[M2 5/6] IPA v2.6L SRAM canaries (%u/%u B) + EE0 ready (BAM ctrl=%#x cnfg=%#x); sending 6 imm cmds...",
 +	    sw_sram_sz, ipa_smem_restr, bam_ctrl, bam_cnfg);
@@ -1203,11 +1115,6 @@ index 1d8bcc9..04f05f3 100644
 +	    !lv_ipa_send_imm(IPA2_IMM_V6_RT_INIT,  c_rt6,     3) ||
 +	    !lv_ipa_send_imm(IPA2_IMM_V4_FLT_INIT, c_flt4,    4) ||
 +	    !lv_ipa_send_imm(IPA2_IMM_V6_FLT_INIT, c_flt6,    5)) {
-+		if (!lv_ipa_try_pool_fallback && lv_ipa_low_va != NULL) {
-+			cell_log("IPA M2 AUTO-HEAL: retrying with Normal-NC modem pool instead of <2GB buffer...");
-+			lv_ipa_try_pool_fallback = true;
-+			return lv_ipa_m2_init();
-+		}
 +		ipa_m2_failed = true;
 +		return false;
 +	}
@@ -1656,7 +1563,7 @@ index 1d8bcc9..04f05f3 100644
  static void
  lv_cell_uim_slot(int slot, uint8_t card, uint8_t err, uint8_t napp)
  {
-@@ -7233,12 +8264,8 @@ lv_cell_uim_note(int slot, int app_type, int app_state, uint16_t gw)
+@@ -7233,12 +8178,8 @@ lv_cell_uim_note(int slot, int app_type, int app_state, uint16_t gw)
  	tulip_cell_sim_slot = slot;
  	tulip_cell_refresh_state();
  	if (lv_cell_on()) {
@@ -1671,7 +1578,7 @@ index 1d8bcc9..04f05f3 100644
  	}
  }
  
-@@ -7426,7 +8453,7 @@ lv_cell_dpm_rx(const uint8_t *d, uint32_t len)
+@@ -7426,7 +8367,7 @@ lv_cell_dpm_rx(const uint8_t *d, uint32_t len)
  	(void)cell_qmi_res(d, len, &res, &err);
  	dpm_done = true;
  	dpm_ok = res == 0;
@@ -1680,7 +1587,7 @@ index 1d8bcc9..04f05f3 100644
  	    dpm_ok ? "OK" : "REFUSED", res, err);
  }
  
-@@ -7461,6 +8488,10 @@ lv_cell_wda_rx(const uint8_t *d, uint32_t len)
+@@ -7461,6 +8402,10 @@ lv_cell_wda_rx(const uint8_t *d, uint32_t len)
  	}
  	wda_done = true;
  	wda_ok = res == 0;
@@ -1691,7 +1598,7 @@ index 1d8bcc9..04f05f3 100644
  	cell_log("WDA SET_DATA_FORMAT -> %s (res=%u err=%u wda=%u/%u/%u)",
  	    wda_ok ? "OK" : "REFUSED", res, err, wda_link_prot, wda_ul_agg, wda_dl_agg);
  }
-@@ -7523,10 +8554,12 @@ lv_cell_wds_rx(uint32_t dst_port, const uint8_t *d, uint32_t len)
+@@ -7523,10 +8468,12 @@ lv_cell_wds_rx(uint32_t dst_port, const uint8_t *d, uint32_t len)
  			cell_log("WDS(%s) packet_service_status=%u (1=DISC 2=CONN)", pname, v[0]);
  			if (v[0] == 1 && dst_port == wds_active_port && tulip_cell_data != 0) {
  				tulip_cell_data = 0;
@@ -1704,7 +1611,7 @@ index 1d8bcc9..04f05f3 100644
  				tulip_cell_refresh_state();
  			}
  		}
-@@ -7585,7 +8618,7 @@ lv_cell_wds_rx(uint32_t dst_port, const uint8_t *d, uint32_t len)
+@@ -7585,7 +8532,7 @@ lv_cell_wds_rx(uint32_t dst_port, const uint8_t *d, uint32_t len)
  		wds_start_inflight = false;
  		wds_last_try_ms = g_ms;
  		if (res == 0 && (v = qm_find(d, len, 0x01, &l)) != NULL && l >= 4) {
@@ -1713,7 +1620,7 @@ index 1d8bcc9..04f05f3 100644
  			wds_pkt_handle = cell_le32(v);
  			wds_active_port = dst_port;
  			if (wds_try_apn[0] != 0) {
-@@ -7615,14 +8648,19 @@ lv_cell_wds_rx(uint32_t dst_port, const uint8_t *d, uint32_t len)
+@@ -7615,14 +8562,19 @@ lv_cell_wds_rx(uint32_t dst_port, const uint8_t *d, uint32_t len)
  			tulip_cell_apn[cp] = 0;
  		}
  		if (ip != 0) {
@@ -1734,7 +1641,7 @@ index 1d8bcc9..04f05f3 100644
  			tulip_cell_refresh_state();
  			cell_log("4G DATA UP (%s)! IP=%s GW=%s MASK=%s DNS=[%s] MTU=%d APN=\"%s\"",
  			    pname, tulip_cell_ip, tulip_cell_gw, tulip_cell_mask, tulip_cell_dns,
-@@ -7637,12 +8675,6 @@ lv_cell_wds_rx(uint32_t dst_port, const uint8_t *d, uint32_t len)
+@@ -7637,12 +8589,6 @@ lv_cell_wds_rx(uint32_t dst_port, const uint8_t *d, uint32_t len)
  	}
  }
  
@@ -1747,7 +1654,7 @@ index 1d8bcc9..04f05f3 100644
  static void
  lv_cell_ipa_probe(uint32_t mode)
  {
-@@ -7656,25 +8688,25 @@ lv_cell_ipa_probe(uint32_t mode)
+@@ -7656,25 +8602,25 @@ lv_cell_ipa_probe(uint32_t mode)
  	if (!clk_ok) {
  		snprintf(tulip_cell_ipa, sizeof(tulip_cell_ipa), "rpm_clk_fail");
  		tulip_cell_refresh_state();
@@ -1778,7 +1685,7 @@ index 1d8bcc9..04f05f3 100644
  	m->release();
  
  	uint32_t bam_rev = 0, bam_pipes = 0, ee0_attr = 0;
-@@ -7682,24 +8714,24 @@ lv_cell_ipa_probe(uint32_t mode)
+@@ -7682,24 +8628,24 @@ lv_cell_ipa_probe(uint32_t mode)
  		IOMemoryMap *m2 = map_phys(0x14785000ull, 0x3000, false);
  		if (m2 != NULL) {
  			volatile uint8_t *b2 = (volatile uint8_t *)m2->getVirtualAddress();
@@ -1813,7 +1720,7 @@ index 1d8bcc9..04f05f3 100644
  		    ipa_ver, comp_hw, comp_cfg, smem_sz);
  	}
  	tulip_cell_refresh_state();
-@@ -7714,7 +8746,6 @@ lv_cell_send_wds_start(void)
+@@ -7714,7 +8660,6 @@ lv_cell_send_wds_start(void)
  	const char *named_apn = NULL;
  	uint8_t prof_num = 0;
  
@@ -1821,7 +1728,7 @@ index 1d8bcc9..04f05f3 100644
  	if (lv_cell_bind_en == 0 || (!wds_mux_ok && wds_tries >= 1 && (wds_tries & 1) == 1)) {
  		port = PORT_WDSC2;
  		if (!wds2_bind_sent) {
-@@ -7731,22 +8762,29 @@ lv_cell_send_wds_start(void)
+@@ -7731,22 +8676,29 @@ lv_cell_send_wds_start(void)
  
  	if (lv_apn_override[0] != 0) {
  		named_apn = lv_apn_override;
@@ -1863,7 +1770,7 @@ index 1d8bcc9..04f05f3 100644
  			if (k == 0) {
  				named_apn = "internet";
  			} else if (k == 1) {
-@@ -7762,9 +8800,9 @@ lv_cell_send_wds_start(void)
+@@ -7762,9 +8714,9 @@ lv_cell_send_wds_start(void)
  		tlvs[n++] = 0x14; tlvs[n++] = alen; tlvs[n++] = 0;
  		memcpy(tlvs + n, named_apn, alen);
  		n += alen;
@@ -1875,7 +1782,7 @@ index 1d8bcc9..04f05f3 100644
  		}
  		strlcpy(wds_try_apn, named_apn, sizeof(wds_try_apn));
  	}
-@@ -7781,10 +8819,11 @@ extern "C" int
+@@ -7781,10 +8733,11 @@ extern "C" int
  tulip_cell_ctl(int act)
  {
  	if (act < 0) {
@@ -1888,7 +1795,7 @@ index 1d8bcc9..04f05f3 100644
  		lv_cell_force = 0;
  		cell_log("ctl: cellular polling disabled");
  		return 0;
-@@ -7792,20 +8831,36 @@ tulip_cell_ctl(int act)
+@@ -7792,20 +8745,51 @@ tulip_cell_ctl(int act)
  	if (act == 1) {
  		lv_cell_cfg = 1;
  		__atomic_or_fetch(&lv_cell_pending_cmd, 1u, __ATOMIC_RELAXED);
@@ -1897,13 +1804,28 @@ index 1d8bcc9..04f05f3 100644
  	}
 -	if (act == 2) {
 +	if (act == 2 || act == 20) {
++		lv_ipa_bam_allow_page0 = false;
++		lv_cell_cfg = 1;
++		lv_cell_data_en = 1;
++		lv_cell_force = 1;
++		__atomic_or_fetch(&lv_cell_pending_cmd, 3u, __ATOMIC_RELAXED);
++		mw_kick();
++		return act;
++	}
++	if (act == 12) {
++		lv_ipa_bam_allow_page0 = true;
  		lv_cell_cfg = 1;
 +		lv_cell_data_en = 1;
  		lv_cell_force = 1;
  		__atomic_or_fetch(&lv_cell_pending_cmd, 3u, __ATOMIC_RELAXED);
 -		return 2;
 +		mw_kick();
-+		return act;
++		return 12;
++	}
++	if (act == 13) {
++		lv_ipa_no_sw_rst = !lv_ipa_no_sw_rst;
++		cell_log("ctl: lv_ipa_no_sw_rst = %d", lv_ipa_no_sw_rst ? 1 : 0);
++		return 13;
 +	}
 +	if (act == 3) {
 +		tulip_cell_route_def = tulip_cell_route_def ? 0 : 1;
@@ -1927,7 +1849,7 @@ index 1d8bcc9..04f05f3 100644
  		return 11;
  	}
  	return -1;
-@@ -7817,7 +8872,7 @@ tulip_cell_set_apn(const char *apn)
+@@ -7817,7 +8801,7 @@ tulip_cell_set_apn(const char *apn)
  	strlcpy(lv_apn_override, apn != NULL ? apn : "", sizeof(lv_apn_override));
  	strlcpy(tulip_cell_apn, lv_apn_override, sizeof(tulip_cell_apn));
  	tulip_cell_refresh_state();
@@ -1936,7 +1858,7 @@ index 1d8bcc9..04f05f3 100644
  	(void)tulip_cell_ctl(2);
  }
  
-@@ -7827,8 +8882,9 @@ lv_cell_poll(void)
+@@ -7827,8 +8811,9 @@ lv_cell_poll(void)
  	static uint32_t next_nas_ms;
  	uint32_t cmd = __atomic_exchange_n(&lv_cell_pending_cmd, 0u, __ATOMIC_ACQ_REL);
  	if (cmd & 1u) {
@@ -1948,7 +1870,7 @@ index 1d8bcc9..04f05f3 100644
  		if (uim_port != 0 && tulip_cell_sim_slot <= 0) {
  			uint8_t getu[11] = { 0, 3, 0, 0x2f, 0, 4, 0, 0x10, 1, 0, 0 };
  			uint8_t slots[7] = { 0, 5, 0, 0x47, 0, 0, 0 };
-@@ -7844,9 +8900,17 @@ lv_cell_poll(void)
+@@ -7844,9 +8829,16 @@ lv_cell_poll(void)
  	}
  	if (cmd & 2u) {
  		tulip_cell_data = 0;
@@ -1958,7 +1880,6 @@ index 1d8bcc9..04f05f3 100644
  		wds_start_inflight = false;
  		wds_tries = 0;
 +		ipa_m2_failed = false;
-+		lv_ipa_try_pool_fallback = false;
 +		if (!ipa_q6_init_ok) {
 +			ipa_q6_init_sent = false;
 +		}
@@ -1966,7 +1887,7 @@ index 1d8bcc9..04f05f3 100644
  		dpm_sent = dpm_done = dpm_ok = false;
  		wda_sent = wda_done = wda_ok = wda_raw_tried = false;
  		wds_bind_sent = wds_bind_done = wds_mux_ok = wds2_bind_sent = false;
-@@ -7854,21 +8918,26 @@ lv_cell_poll(void)
+@@ -7854,21 +8846,26 @@ lv_cell_poll(void)
  		nas_reg_kicked = false;
  		wds_last_try_ms = 0;
  		tulip_cell_refresh_state();
@@ -1999,7 +1920,7 @@ index 1d8bcc9..04f05f3 100644
  	if (uim_port != 0 && tulip_cell_sim_slot <= 0 && uim_retry_cnt < 5 && g_ms >= uim_next_ms) {
  		uint8_t getu[11] = { 0, 3, 0, 0x2f, 0, 4, 0, 0x10, 1, 0, 0 };
  		uim_retry_cnt++;
-@@ -7882,7 +8951,7 @@ lv_cell_poll(void)
+@@ -7882,7 +8879,7 @@ lv_cell_poll(void)
  	if (lv_ipa_probe_en != 0 && !ipa_probed && g_ms >= 9000) {
  		lv_cell_ipa_probe(lv_ipa_probe_en);
  	}
@@ -2008,7 +1929,7 @@ index 1d8bcc9..04f05f3 100644
  		uint8_t onl[4] = { 1, 1, 0, 0 };
  		uint8_t get[1] = { 0 };
  		dms_retry_online_ms = 0;
-@@ -7890,7 +8959,6 @@ lv_cell_poll(void)
+@@ -7890,7 +8887,6 @@ lv_cell_poll(void)
  		cell_qmi_send(PORT_DMSC, dms_node, dms_port, 0x002e, onl, sizeof(onl));
  		cell_qmi_send(PORT_DMSC, dms_node, dms_port, 0x002d, get, 0);
  	}
@@ -2016,7 +1937,7 @@ index 1d8bcc9..04f05f3 100644
  	if (uim_reported && tulip_cell_sim_slot <= 0 && lv_cell_force == 0) {
  		if (!nas_once_nosim && nas_srv_node != ~0u) {
  			nas_once_nosim = true;
-@@ -7898,7 +8966,6 @@ lv_cell_poll(void)
+@@ -7898,7 +8894,6 @@ lv_cell_poll(void)
  		}
  		return;
  	}
@@ -2024,7 +1945,7 @@ index 1d8bcc9..04f05f3 100644
  	if (nas_srv_node != ~0u && g_ms >= next_nas_ms) {
  		uint32_t period = lv_gpu_scr_off ? 15000u : (tulip_cell_data ? 6000u : 2000u);
  		next_nas_ms = g_ms + period;
-@@ -7927,26 +8994,56 @@ lv_cell_poll(void)
+@@ -7927,26 +8922,56 @@ lv_cell_poll(void)
  			cell_qmi_send(PORT_NASC, nas_srv_node, nas_srv_port, 0x0022, reg_auto, sizeof(reg_auto));
  		}
  	}
@@ -2088,7 +2009,7 @@ index 1d8bcc9..04f05f3 100644
  			cell_qmi_send(PORT_DPMC, dpm_srv_node, dpm_srv_port, 0x0020, dpm_req, sizeof(dpm_req));
  			return;
  		} else if (g_ms < dpm_sent_ms + 3000) {
-@@ -7965,13 +9062,13 @@ lv_cell_poll(void)
+@@ -7965,13 +8990,13 @@ lv_cell_poll(void)
  				0x11, 4, 0, 2, 0, 0, 0,             /* link_prot = 2 (Raw IP) */
  				0x12, 4, 0, 5, 0, 0, 0,             /* ul_data_agg = 5 (QMAP) */
  				0x13, 4, 0, 5, 0, 0, 0,             /* dl_data_agg = 5 (QMAP) */
@@ -2105,7 +2026,7 @@ index 1d8bcc9..04f05f3 100644
  			cell_qmi_send(PORT_WDAC, wda_srv_node, wda_srv_port, 0x0020, wda_req, sizeof(wda_req));
  			return;
  		} else if (g_ms < wda_sent_ms + 3000) {
-@@ -7983,11 +9080,11 @@ lv_cell_poll(void)
+@@ -7983,11 +9008,11 @@ lv_cell_poll(void)
  	}
  	if (!wds_bind_sent) {
  		uint8_t mux[15] = {
@@ -2121,7 +2042,7 @@ index 1d8bcc9..04f05f3 100644
  		wds_bind_sent = true;
  		wds_last_try_ms = g_ms;
  		if (lv_cell_bind_en != 0) {
-@@ -8024,7 +9121,7 @@ lv_cell_poll(void)
+@@ -8024,7 +9049,7 @@ lv_cell_poll(void)
  		wds_tries++;
  		cell_log("WDS START_NETWORK_INTERFACE timed out after 10 s -> retrying");
  	}
@@ -2130,7 +2051,7 @@ index 1d8bcc9..04f05f3 100644
  		lv_cell_send_wds_start();
  	}
  }
-@@ -8107,6 +9204,14 @@ svc_rx(uint32_t src_node, uint32_t src_port, uint32_t dst_port, const uint8_t *d
+@@ -8107,6 +9132,14 @@ svc_rx(uint32_t src_node, uint32_t src_port, uint32_t dst_port, const uint8_t *d
  		lv_cell_wds_rx(dst_port, data, len);
  		return true;
  	}
@@ -2145,7 +2066,7 @@ index 1d8bcc9..04f05f3 100644
  	if (dst_port == PORT_LOCP || dst_port == PORT_LOCPDS) {   /* lavender (mk_locprobe.py, mk_pdsloc.py) */
  		loc_rx(data, len);
  		return true;
-@@ -8174,6 +9279,7 @@ modem_watch(struct smem_part_hdr *part, unsigned seconds)
+@@ -8174,6 +9207,7 @@ modem_watch(struct smem_part_hdr *part, unsigned seconds)
  		return;
  	}
  	ipa_out = smp2p_add_out(out, "ipa", 0);
@@ -2153,7 +2074,7 @@ index 1d8bcc9..04f05f3 100644
  	bool glink = false;
  	/* lavender: longer sleeps while glink is quiet (xnu/src/mk_modemidle.py) */
  	uint32_t idle_ms = 8, last_act = ~0u, quiet = 0, step = 1, said = 0;
-@@ -8248,7 +9354,7 @@ modem_watch(struct smem_part_hdr *part, unsigned seconds)
+@@ -8248,7 +9282,7 @@ modem_watch(struct smem_part_hdr *part, unsigned seconds)
  		if (ipa_in != NULL && ipa_out != NULL && *ipa_in != ipa_last) {
  			uint32_t v = *ipa_in;
  			if ((v & 1) && !(ipa_last != ~0u && (ipa_last & 1))) {
@@ -2162,11 +2083,3 @@ index 1d8bcc9..04f05f3 100644
  				smp2p_kick();
  				LOG("t=%u ms: answered IPA power query (%08x)", ms, v);
  			}
-@@ -8585,6 +9691,7 @@ mss_mba_start(void)
- 	if (!qdss) {
- 		return false;
- 	}
-+	lv_ipa_pre_modem_prep();
- 	IOSleep(20);
- 	IOMemoryMap *g = map_phys(MSS_GCC_PA, 0x90000, false), *q = map_phys(MSS_Q6_PA, 0x1000, false);
- 	IOMemoryMap *r = map_phys(MSS_RMB_PA, 0x1000, false), *h = map_phys(MSS_HALT_PA, 0x3000, false);
