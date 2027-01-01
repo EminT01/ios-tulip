@@ -137,3 +137,5 @@ All OCs default OFF (`lv_max_oc=0`, opt-in `=1`). Live check: `sysctl kern.tulip
 
 ### 2027-01-01 — PSCI Phase 2 Gold 1-3 `CPU_OFF/ON` (`2047`, `x73`)
 - **PSCI Phase 2 Gold 1-3 CPU_OFF/ON (`2047`, `x73`, verified):** Powers off Gold 1-3 (`0x101..0x103`) via `PSCI_CPU_OFF (0x84000002)` 3s after screen-off (`300075 0 0 0`, 31–33 °C) and wakes via `PSCI_CPU_ON (0xC4000003)` on screen-on (`tl_psci_off=1`, `kern.tulip.psci_off`/`p2_state`). Includes `quiesceCPU()->haltCPU()`, `ml_cpu_can_exit()`, `ARM_CPU_ON_SLEEP_PATH`, Gold 0 `0x22` guard, DVFS freeze (`tulip_p2_busy`), `thread_bind(Gold 0)`, `CNTV_CTL_EL0=0`/`ICC_IGRPEN1_EL1=0` + `PSCI_AFFINITY_INFO` → **18/18 (100%) across 6 consecutive cycles**.
+- **PSCI Phase 2 v2 Silver 1-3 (`2047`, `x75`, verified):** `psci_off=3/4` powers off Gold 1-3 + Silver 1-3 (`0xEE`, **8→2 cores**: Gold 0 + Silver 0) with per-cluster `0x22` guard; verified **24/24 (100%)** across 4 cycles (`tl_psci_off=3` daily + `TulipSettings` `P2 6-Core`).
+- **Bloat Trim (`2017`, `x74`, verified):** Added 6 zero-risk daemons (`wifip2pd`, `analyticsd`, `diagnosticd`, `assistantd`, `parsec-fbf`, `geoanalyticsd`) + `lv_bg_duty=6`.
