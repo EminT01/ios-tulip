@@ -14,6 +14,7 @@ jobs:
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           CC="$(xcrun --sdk iphoneos -f clang) -target arm64-apple-ios16.0 -isysroot $SDK -O1"
           mkdir -p out
+          python3 -c 'p="base/userland/gpu/topaz_inject.c"; s=open(p).read(); assert "/topaz/lib/libtopaz-gl.dylib" in s; open(p,"w").write(s.replace("/topaz/lib/libtopaz-gl.dylib","/usr/lib/libtopaz-gl.dylib"))'
           python3 userland/lavender-gpu/patch_glsoft.py base/userland/gpu/topaz_inject.c
           python3 userland/lavender-gpu/patch_flashdiag.py base/userland/gpu/topaz_inject.c
           $CC -dynamiclib -install_name /usr/lib/libtopaz-inject.dylib -framework CoreFoundation -framework IOKit -lobjc -o out/libtopaz-inject.dylib base/userland/gpu/topaz_inject.c userland/tulip-notif/notif_quiet.m
