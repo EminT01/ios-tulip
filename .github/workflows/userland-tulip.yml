@@ -1,6 +1,6 @@
 name: userland
 
-# lavender: the GPU user space for iOS 16 (arm64, iphoneos SDK) on a macOS runner:
+# lavender: the GPU user space for iOS 16 (arm64, iphotulipneos SDK) on a macOS runner:
 # Mesa 25.0.7 (softpipe + freedreno over redwood-drm) as libOSMesa.8.dylib, the EAGL stand-in
 # (eagl.c + gl_osmesa.c) as libtopaz-gl.dylib, the backboardd loader (topaz_inject.c) as
 # libtopaz-inject.dylib and the backboardd wrapper (bbd_wrap.c), for /usr/lib and
