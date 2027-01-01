@@ -1,0 +1,55 @@
+name: release
+# Publishes a GitHub release from the latest successful CI artifacts on main.
+# Run: Actions -> release -> Run workflow (tag, e.g. v1.1). Notes come from docs/RELEASE-NOTES-<tag>.md.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.1)"
+        required: true
+        default: "v1.1"
+      draft:
+        description: "Create as draft first"
+        required: false
+        default: "true"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch latest successful artifacts from main
+        run: |
+          set -euo pipefail
+          mkdir -p dl rel
+          latest() { gh run list --workflow "$1" --branch main --status success --limit 1 --json databaseId,headSha --jq '.[0]|"\(.databaseId) \(.headSha[0:7])"'; }
+          get() { # workflow artifact dir
+            read -r id sha < <(latest "$1"); [ -n "$id" ] || { echo "::error::no successful run for $1"; exit 1; }
+            echo "$1 -> run $id @ $sha ($2)" | tee -a rel/SOURCES.txt
+            gh run download "$id" -n "$2" -D "dl/$2"
+          }
+          get xnu-tulip-mixed.yml xnu-tulip-mixed-kernel
+          get userland-lavender.yml topaz-userland
+          get tulip-ipa.yml tulip-ipa
+          get tulip-settings.yml tulip-settings
+          cp dl/xnu-tulip-mixed-kernel/kernel.development.sweet rel/
+          cp tools/tulip-mixed-gpu-cam-bt.adt rel/
+          (cd dl/topaz-userland && zip -qr ../../rel/topaz-userland.zip .)
+          (cd dl/tulip-ipa && zip -qr ../../rel/tulip-ipa.zip .)
+          cp dl/tulip-settings/TulipSettings.ipa rel/
+          (cd rel && sha256sum kernel.development.sweet tulip-mixed-gpu-cam-bt.adt topaz-userland.zip tulip-ipa.zip TulipSettings.ipa > SHA256SUMS)
+          ls -l rel; cat rel/SOURCES.txt
+      - name: Create release
+        run: |
+          set -euo pipefail
+          NOTES="docs/RELEASE-NOTES-${TAG}.md"; [ -f "$NOTES" ] || { echo "::error::$NOTES missing"; exit 1; }
+          FLAGS=""; [ "${{ inputs.draft }}" = "true" ] && FLAGS="--draft"
+          gh release create "$TAG" $FLAGS --target "${GITHUB_SHA}" --title "$TAG" --notes-file "$NOTES" \
+            rel/kernel.development.sweet rel/tulip-mixed-gpu-cam-bt.adt rel/topaz-userland.zip rel/tulip-ipa.zip rel/TulipSettings.ipa rel/SHA256SUMS
