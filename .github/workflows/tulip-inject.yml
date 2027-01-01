@@ -1,0 +1,22 @@
+name: tulip-inject
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build libtopaz-inject
+        run: |
+          git init -q base
+          git -C base fetch -q --depth 1 https://github.com/MakrSas/ios-topaz e4772911e116ab4ab6c4ac1f38e6106fefe8b483
+          git -C base checkout -q FETCH_HEAD
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          CC="$(xcrun --sdk iphoneos -f clang) -target arm64-apple-ios16.0 -isysroot $SDK -O1"
+          mkdir -p out
+          $CC -dynamiclib -install_name /usr/lib/libtopaz-inject.dylib -framework CoreFoundation -framework IOKit -lobjc -o out/libtopaz-inject.dylib base/userland/gpu/topaz_inject.c userland/tulip-notif/notif_quiet.m
+          codesign -s - --force out/libtopaz-inject.dylib || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tulip-inject
+          path: out/libtopaz-inject.dylib
