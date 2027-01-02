@@ -2008,9 +2008,12 @@ index 1d8bcc9..03120c7 100644
  		if (uim_port != 0 && tulip_cell_sim_slot <= 0) {
  			uint8_t getu[11] = { 0, 3, 0, 0x2f, 0, 4, 0, 0x10, 1, 0, 0 };
  			uint8_t slots[7] = { 0, 5, 0, 0x47, 0, 0, 0 };
-@@ -7844,9 +8889,16 @@ lv_cell_poll(void)
+@@ -7844,9 +8889,18 @@ lv_cell_poll(void)
  	}
- 	if (cmd & 2u) {
+-	if (cmd & 2u) {
++	if ((cmd & 2u) && tulip_cell_data && wds_pkt_handle != 0) {
++		cell_log("ctl: 4G data already UP (handle=%#x), keeping active session", wds_pkt_handle);
++	} else if (cmd & 2u) {
  		tulip_cell_data = 0;
 +		cell_cur_ip_h = cell_cur_gw_h = cell_cur_mask_h = 0;
 +		tulip_cell_net_configure(false, 0, 0, 0, 0);
@@ -2025,7 +2028,7 @@ index 1d8bcc9..03120c7 100644
  		dpm_sent = dpm_done = dpm_ok = false;
  		wda_sent = wda_done = wda_ok = wda_raw_tried = false;
  		wds_bind_sent = wds_bind_done = wds_mux_ok = wds2_bind_sent = false;
-@@ -7854,21 +8906,26 @@ lv_cell_poll(void)
+@@ -7854,21 +8908,26 @@ lv_cell_poll(void)
  		nas_reg_kicked = false;
  		wds_last_try_ms = 0;
  		tulip_cell_refresh_state();
@@ -2058,7 +2061,7 @@ index 1d8bcc9..03120c7 100644
  	if (uim_port != 0 && tulip_cell_sim_slot <= 0 && uim_retry_cnt < 5 && g_ms >= uim_next_ms) {
  		uint8_t getu[11] = { 0, 3, 0, 0x2f, 0, 4, 0, 0x10, 1, 0, 0 };
  		uim_retry_cnt++;
-@@ -7882,7 +8939,7 @@ lv_cell_poll(void)
+@@ -7882,7 +8941,7 @@ lv_cell_poll(void)
  	if (lv_ipa_probe_en != 0 && !ipa_probed && g_ms >= 9000) {
  		lv_cell_ipa_probe(lv_ipa_probe_en);
  	}
@@ -2067,7 +2070,7 @@ index 1d8bcc9..03120c7 100644
  		uint8_t onl[4] = { 1, 1, 0, 0 };
  		uint8_t get[1] = { 0 };
  		dms_retry_online_ms = 0;
-@@ -7890,7 +8947,6 @@ lv_cell_poll(void)
+@@ -7890,7 +8949,6 @@ lv_cell_poll(void)
  		cell_qmi_send(PORT_DMSC, dms_node, dms_port, 0x002e, onl, sizeof(onl));
  		cell_qmi_send(PORT_DMSC, dms_node, dms_port, 0x002d, get, 0);
  	}
@@ -2075,7 +2078,7 @@ index 1d8bcc9..03120c7 100644
  	if (uim_reported && tulip_cell_sim_slot <= 0 && lv_cell_force == 0) {
  		if (!nas_once_nosim && nas_srv_node != ~0u) {
  			nas_once_nosim = true;
-@@ -7898,7 +8954,6 @@ lv_cell_poll(void)
+@@ -7898,7 +8956,6 @@ lv_cell_poll(void)
  		}
  		return;
  	}
@@ -2083,7 +2086,7 @@ index 1d8bcc9..03120c7 100644
  	if (nas_srv_node != ~0u && g_ms >= next_nas_ms) {
  		uint32_t period = lv_gpu_scr_off ? 15000u : (tulip_cell_data ? 6000u : 2000u);
  		next_nas_ms = g_ms + period;
-@@ -7927,26 +8982,56 @@ lv_cell_poll(void)
+@@ -7927,26 +8984,56 @@ lv_cell_poll(void)
  			cell_qmi_send(PORT_NASC, nas_srv_node, nas_srv_port, 0x0022, reg_auto, sizeof(reg_auto));
  		}
  	}
@@ -2147,7 +2150,7 @@ index 1d8bcc9..03120c7 100644
  			cell_qmi_send(PORT_DPMC, dpm_srv_node, dpm_srv_port, 0x0020, dpm_req, sizeof(dpm_req));
  			return;
  		} else if (g_ms < dpm_sent_ms + 3000) {
-@@ -7965,13 +9050,13 @@ lv_cell_poll(void)
+@@ -7965,13 +9052,13 @@ lv_cell_poll(void)
  				0x11, 4, 0, 2, 0, 0, 0,             /* link_prot = 2 (Raw IP) */
  				0x12, 4, 0, 5, 0, 0, 0,             /* ul_data_agg = 5 (QMAP) */
  				0x13, 4, 0, 5, 0, 0, 0,             /* dl_data_agg = 5 (QMAP) */
@@ -2164,7 +2167,7 @@ index 1d8bcc9..03120c7 100644
  			cell_qmi_send(PORT_WDAC, wda_srv_node, wda_srv_port, 0x0020, wda_req, sizeof(wda_req));
  			return;
  		} else if (g_ms < wda_sent_ms + 3000) {
-@@ -7983,11 +9068,11 @@ lv_cell_poll(void)
+@@ -7983,11 +9070,11 @@ lv_cell_poll(void)
  	}
  	if (!wds_bind_sent) {
  		uint8_t mux[15] = {
@@ -2180,7 +2183,7 @@ index 1d8bcc9..03120c7 100644
  		wds_bind_sent = true;
  		wds_last_try_ms = g_ms;
  		if (lv_cell_bind_en != 0) {
-@@ -8024,7 +9109,7 @@ lv_cell_poll(void)
+@@ -8024,7 +9111,7 @@ lv_cell_poll(void)
  		wds_tries++;
  		cell_log("WDS START_NETWORK_INTERFACE timed out after 10 s -> retrying");
  	}
@@ -2189,7 +2192,7 @@ index 1d8bcc9..03120c7 100644
  		lv_cell_send_wds_start();
  	}
  }
-@@ -8107,6 +9192,14 @@ svc_rx(uint32_t src_node, uint32_t src_port, uint32_t dst_port, const uint8_t *d
+@@ -8107,6 +9194,14 @@ svc_rx(uint32_t src_node, uint32_t src_port, uint32_t dst_port, const uint8_t *d
  		lv_cell_wds_rx(dst_port, data, len);
  		return true;
  	}
@@ -2204,7 +2207,7 @@ index 1d8bcc9..03120c7 100644
  	if (dst_port == PORT_LOCP || dst_port == PORT_LOCPDS) {   /* lavender (mk_locprobe.py, mk_pdsloc.py) */
  		loc_rx(data, len);
  		return true;
-@@ -8174,6 +9267,7 @@ modem_watch(struct smem_part_hdr *part, unsigned seconds)
+@@ -8174,6 +9269,7 @@ modem_watch(struct smem_part_hdr *part, unsigned seconds)
  		return;
  	}
  	ipa_out = smp2p_add_out(out, "ipa", 0);
@@ -2212,7 +2215,7 @@ index 1d8bcc9..03120c7 100644
  	bool glink = false;
  	/* lavender: longer sleeps while glink is quiet (xnu/src/mk_modemidle.py) */
  	uint32_t idle_ms = 8, last_act = ~0u, quiet = 0, step = 1, said = 0;
-@@ -8248,7 +9342,7 @@ modem_watch(struct smem_part_hdr *part, unsigned seconds)
+@@ -8248,7 +9344,7 @@ modem_watch(struct smem_part_hdr *part, unsigned seconds)
  		if (ipa_in != NULL && ipa_out != NULL && *ipa_in != ipa_last) {
  			uint32_t v = *ipa_in;
  			if ((v & 1) && !(ipa_last != ~0u && (ipa_last & 1))) {
@@ -2221,7 +2224,7 @@ index 1d8bcc9..03120c7 100644
  				smp2p_kick();
  				LOG("t=%u ms: answered IPA power query (%08x)", ms, v);
  			}
-@@ -8568,6 +9662,33 @@ lv_wlan_smmu(const char *when, bool program)
+@@ -8568,6 +9664,33 @@ lv_wlan_smmu(const char *when, bool program)
  	}
  	LOG("anoc2 smmu: WLAN stream %x/%x -> CB%u in SMR%u: SMR %08x S2CR %08x CBAR %08x SCTLR %08x", LV_WLAN_SID, LV_WLAN_SID_MASK,
  	    cb, slot, a2r(0x800 + 4 * slot), a2r(0xC00 + 4 * slot), a2r(gr1 + 4 * cb), a2r(cbp));
@@ -2255,7 +2258,7 @@ index 1d8bcc9..03120c7 100644
  }
  
  static bool
-@@ -8997,8 +10118,8 @@ topaz_modem_thread(void *arg __unused, wait_result_t wr __unused)
+@@ -8997,8 +10120,8 @@ topaz_modem_thread(void *arg __unused, wait_result_t wr __unused)
  		return;
  	}
  	LOG("SMEM version %u", *(volatile uint32_t *)(smem + 64 + 7 * 4) >> 16);
