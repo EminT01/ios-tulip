@@ -46,7 +46,7 @@ static void *csc_thr(void *u) { (void)u;
   int t4=0; for (;;) { @autoreleasepool {
     if (!t4) { t4=1; locfix_say("TULIP CELL_SC: t4\n"); }
     static char b[8192]; size_t sz = sizeof(b)-1; errno = 0;
-    int rc = sysctlbyname("kern.tulip.cellular_state", b, &sz, NULL, 0), er = errno;
+    int rc = sysctlbyname("kern.tulip.cell_state", b, &sz, NULL, 0), er = errno;
     int ok = (rc == 0); if (ok) b[sz<sizeof(b)?sz:sizeof(b)-1]=0;
     static int le=0; if (!ok && !le) { le=1; locfix_say("TULIP CELL_SC: sysctl rc=%d err=%d sz=%zu\n", rc, er, sz); }
     NSString *s = ok ? [NSString stringWithUTF8String:b] : @"";
