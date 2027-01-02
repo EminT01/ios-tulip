@@ -1,4 +1,4 @@
-import CoreGraphics, Foundation, ImageIO, UniformTypeIdentifiers
+import CoreGraphics; import Foundation; import ImageIO; import UniformTypeIdentifiers
 let s = 1024, cs = CGColorSpaceCreateDeviceRGB()
 let ctx = CGContext(data: nil, width: s, height: s, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
 let g = CGGradient(colorsSpace: cs, colors: [CGColor(red:0.08,green:0.12,blue:0.24,alpha:1), CGColor(red:0.03,green:0.05,blue:0.10,alpha:1)] as CFArray, locations: [0,1])!
