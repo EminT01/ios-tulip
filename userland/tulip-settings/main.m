@@ -263,6 +263,7 @@ extern void sync(void);
         { char is[160]=""; size_t il=159; if(!sysctlbyname("kern.tulip.idle_state",is,&il,NULL,0)) self.idleL.text=@(is); }
         { char ps[128]=""; size_t pl=127; if(!sysctlbyname("kern.tulip.p2_state",ps,&pl,NULL,0)) self.p2L.text=@(ps); }
         NSString *ds=hd?[NSString stringWithFormat:@"%.1f C",die/10.0]:@"--";
+        self.gpsL.text=gpsStateText();
         self.subL.text=[NSString stringWithFormat:@"%.2f V  |  Pil %%%d (%.1f C)  |  Die: %@  |  %d/%d mAh",b.mv/1000.0,b.pct,b.c,ds,b.cap,b.des];
     }
     int tot=0,gl=0,sl=0,gm=0,sm=0,gpm=0,gpb=0; readCpuLoad(&tot,&gl,&sl);
