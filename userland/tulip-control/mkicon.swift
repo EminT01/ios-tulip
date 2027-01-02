@@ -1,19 +1,15 @@
-import AppKit
-let s: CGFloat = 180
-let img = NSImage(size: NSSize(width: s, height: s))
-img.lockFocus()
-let ctx = NSGraphicsContext.current!.cgContext
-let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [NSColor(red:0.05,green:0.08,blue:0.15,alpha:1).cgColor, NSColor(red:0.02,green:0.03,blue:0.06,alpha:1).cgColor] as CFArray, locations: [0,1])!
-ctx.drawLinearGradient(g, start: CGPoint(x:0,y:s), end: CGPoint(x:s,y:0), options: [])
-ctx.setStrokeColor(NSColor(red:0.2,green:0.85,blue:1,alpha:0.2).cgColor)
-ctx.setLineWidth(12); ctx.addArc(center: CGPoint(x:90,y:90), radius: 62, startAngle: -0.6, endAngle: 3.74, clockwise: false); ctx.strokePath()
-ctx.setLineCap(.round); ctx.setStrokeColor(NSColor(red:0.19,green:0.82,blue:0.35,alpha:1).cgColor)
-ctx.addArc(center: CGPoint(x:90,y:90), radius: 62, startAngle: 0.4, endAngle: 3.74, clockwise: false); ctx.strokePath()
-ctx.setStrokeColor(NSColor(red:1,green:0.27,blue:0.23,alpha:1).cgColor)
-ctx.addArc(center: CGPoint(x:90,y:90), radius: 62, startAngle: -0.6, endAngle: 0.25, clockwise: false); ctx.strokePath()
-ctx.setStrokeColor(NSColor(red:1,green:0.65,blue:0.1,alpha:1).cgColor); ctx.setLineWidth(7)
-ctx.move(to: CGPoint(x:90,y:90)); ctx.addLine(to: CGPoint(x:128,y:126)); ctx.strokePath()
-ctx.setFillColor(NSColor.white.cgColor); ctx.fillEllipse(in: CGRect(x:81,y:81,width:18,height:18))
-("636" as NSString).draw(at: CGPoint(x:68,y:24), withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 22, weight: .bold), .foregroundColor: NSColor(red:0.4,green:0.85,blue:1,alpha:1)])
-img.unlockFocus()
-try! NSBitmapImageRep(data: img.tiffRepresentation!)!.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
+import CoreGraphics, Foundation, ImageIO, UniformTypeIdentifiers
+let s = 1024, cs = CGColorSpaceCreateDeviceRGB()
+let ctx = CGContext(data: nil, width: s, height: s, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+let g = CGGradient(colorsSpace: cs, colors: [CGColor(red:0.08,green:0.12,blue:0.24,alpha:1), CGColor(red:0.03,green:0.05,blue:0.10,alpha:1)] as CFArray, locations: [0,1])!
+ctx.drawLinearGradient(g, start: CGPoint(x:0,y:1024), end: CGPoint(x:1024,y:0), options: [])
+func pill(_ y: CGFloat, _ on: Bool, _ col: CGColor) {
+  let r = CGRect(x: 192, y: y, width: 640, height: 240)
+  ctx.setFillColor(col); ctx.addPath(CGPath(roundedRect: r, cornerWidth: 120, cornerHeight: 120, transform: nil)); ctx.fillPath()
+  let kx: CGFloat = on ? 612 : 212
+  ctx.setFillColor(CGColor(red:1,green:1,blue:1,alpha:1)); ctx.fillEllipse(in: CGRect(x: kx, y: y+20, width: 200, height: 200))
+}
+pill(564, true, CGColor(red:0.18,green:0.82,blue:0.44,alpha:1))
+pill(220, false, CGColor(red:0.22,green:0.48,blue:0.96,alpha:1))
+let d = CGImageDestinationCreateWithURL(URL(fileURLWithPath: CommandLine.arguments[1]) as CFURL, UTType.png.identifier as CFString, 1, nil)!
+CGImageDestinationAddImage(d, ctx.makeImage()!, nil); CGImageDestinationFinalize(d)
