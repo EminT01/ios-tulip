@@ -60,7 +60,25 @@ static void tl_pb_skip(const uint8_t *p, size_t len, size_t *off, int wt) {
     else *off = len;
 }
 
-static NSArray<NSString *> *tl_get_bssids(void) {
+
+typedef struct { CFTypeRef (*gp)(void *, CFStringRef); NSMutableArray *arr; CFRunLoopRef rl; int done; } TLScanCtx;
+static void tl_scan_cb(void *d, CFArrayRef res, int err, void *c) {
+    (void)d; (void)err; TLScanCtx *x = (TLScanCtx *)c;
+    if (res && x && x->gp) {
+        CFIndex n = CFArrayGetCount(res);
+        for (CFIndex i = 0; i < n && x->arr.count < 12; i++) {
+            CFTypeRef bs = x->gp((void *)CFArrayGetValueAtIndex(res, i), CFSTR("BSSID")); char mac[24];
+            if (bs && CFGetTypeID(bs) == CFStringGetTypeID() &&
+                tl_norm_mac([(__bridge NSString *)bs UTF8String], mac, sizeof(mac))) {
+                NSString *ns = [NSString stringWithUTF8String:mac];
+                if (![x->arr containsObject:ns]) [x->arr addObject:ns];
+            }
+        }
+    }
+    if (x) { x->done = 1; CFRunLoopStop(x->rl); }
+}
+
+static NSArray<NSString *> *tl_get_bssids(int do_scan) {
     NSMutableArray<NSString *> *arr = [NSMutableArray array];
     void *mw = dlopen("/System/Library/PrivateFrameworks/MobileWiFi.framework/MobileWiFi", RTLD_LAZY);
     if (mw) {
@@ -80,6 +98,18 @@ static NSArray<NSString *> *tl_get_bssids(void) {
                             tl_norm_mac([(__bridge NSString *)bs UTF8String], mac, sizeof(mac)))
                             [arr addObject:[NSString stringWithUTF8String:mac]];
                         CFRelease(net);
+                    }
+                }
+                if (do_scan && ds && CFArrayGetCount(ds) > 0) {
+                    int (*sa)(void *, CFDictionaryRef, void *, void *) = dlsym(mw, "WiFiDeviceClientScanAsync");
+                    void (*sch)(void *, CFRunLoopRef, CFStringRef) = dlsym(mw, "WiFiManagerClientScheduleWithRunLoop");
+                    void (*uns)(void *, CFRunLoopRef, CFStringRef) = dlsym(mw, "WiFiManagerClientUnscheduleFromRunLoop");
+                    if (sa && sch && uns) {
+                        TLScanCtx ctx = { gp, arr, CFRunLoopGetCurrent(), 0 };
+                        sch(m, ctx.rl, kCFRunLoopDefaultMode);
+                        if (sa((void *)CFArrayGetValueAtIndex(ds, 0), (__bridge CFDictionaryRef)@{}, (void *)tl_scan_cb, &ctx) == 0)
+                            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 4.0, false);
+                        uns(m, ctx.rl, kCFRunLoopDefaultMode);
                     }
                 }
                 if (ds) CFRelease(ds);
@@ -231,7 +261,7 @@ static void *tl_gps_thread(void *arg) {
             }
             if (now - last_hw < 15 || now - last_scan < 5) continue;
             last_scan = now;
-            NSArray<NSString *> *bs = tl_get_bssids();
+            NSArray<NSString *> *bs = tl_get_bssids(!wps_ok);
             if (!bs.count) { static int zc=0; if ((zc++ % 12)==0) tl_log("TULIP WPS: n=0 (no bssid)\n");
                 if (act && !run && sim) { [sim stopLocationSimulation]; [sim clearSimulatedLocations]; [sim flush]; act = 0; last_bssid = nil; }
                 continue;
