@@ -41,9 +41,9 @@
 @property UIProgressView *gBar,*sBar,*gpuBar;
 @property GraphView *gr;
 @property UISegmentedControl *cpuS,*gpuS,*uvS,*logS,*chgS,*idleS,*p2S;
-@property UISwitch *capSw,*teleSw;
+@property UISwitch *capSw,*teleSw,*gpsSw;
 @property UITextView *logV;
-@property UILabel *fpsL,*pwrActL,*chgL,*idleL,*p2L,*cellL;
+@property UILabel *fpsL,*pwrActL,*chgL,*idleL,*p2L,*cellL,*gpsL;
 @property NSArray *cLbls,*cBars;
 @property UISwitch *benchSw;
 @property UIView *bTrk,*bDot;
@@ -145,12 +145,12 @@
     self.cpuS=[[UISegmentedControl alloc] initWithItems:@[@"Stok 1.8G",@"Dengeli",@"OC 2.46G"]];
     self.gpuS=[[UISegmentedControl alloc] initWithItems:@[@"430",@"465",@"510",@"588",@"647"]];
     self.uvS=[[UISegmentedControl alloc] initWithItems:@[@"uV 640",@"600",@"572 mV"]];
-    self.capSw=[UISwitch new]; self.teleSw=[UISwitch new];
-    for (UIControl *x in @[self.cpuS,self.gpuS,self.uvS,self.capSw,self.teleSw])
+    self.capSw=[UISwitch new]; self.teleSw=[UISwitch new]; self.gpsSw=[UISwitch new]; self.gpsL=[self lbl:11 c:RGB(100,210,255)]; self.gpsL.numberOfLines=0;
+    for (UIControl *x in @[self.cpuS,self.gpuS,self.uvS,self.capSw,self.teleSw,self.gpsSw])
         [x addTarget:self action:@selector(onCtrl:) forControlEvents:UIControlEventValueChanged];
     for (id v in @[self.kBadge,self.cpuS,self.gpuS,self.uvS,
         [self swRow:@"Ekran Kapali 300MHz Cap" sw:self.capSw],
-        [self swRow:@"Kamera Tele/Portre (lv_cam_tele)" sw:self.teleSw]]) [c4 addArrangedSubview:v];
+        [self swRow:@"Kamera Tele/Portre (lv_cam_tele)" sw:self.teleSw],[self swRow:@"Donanimsal GPS (QMI LOC)" sw:self.gpsSw],self.gpsL]) [c4 addArrangedSubview:v];
     UIStackView *c5=[self card:@"SISTEM / MODEM & SWEETLOG" in:st];
     self.sysL=[self lbl:11 c:RGB(185,185,195)]; [c5 addArrangedSubview:self.sysL];
     self.logS=[[UISegmentedControl alloc] initWithItems:@[@"SWEETLOG",@"Crash Log",@"4G Log"]];
@@ -170,7 +170,7 @@
     int v=0; BOOL ok=sysGetI("kern.tulip.cpu_profile",&v);
     self.kBadge.text=ok?@"Canli sysctl aktif (2024 kernel)":@"2024 kernel bekleniyor (sensor+top CPU aktif)";
     self.kBadge.textColor=ok?RGB(48,209,88):RGB(255,214,10);
-    for (UIControl *x in @[self.cpuS,self.gpuS,self.uvS,self.capSw,self.teleSw]) x.enabled=ok;
+    for (UIControl *x in @[self.cpuS,self.gpuS,self.uvS,self.capSw,self.teleSw,self.gpsSw]) x.enabled=ok;
     if (!ok) return;
     self.cpuS.selectedSegmentIndex=v>=0&&v<3?v:2;
     if (sysGetI("kern.tulip.gpu_hi",&v)) self.gpuS.selectedSegmentIndex=v>=620?4:v>=550?3:v>=490?2:v>=450?1:0;
@@ -183,6 +183,14 @@
     if (sysGetI("kern.tulip.psci_off",&v)) self.p2S.selectedSegmentIndex=(v>=3)?2:(v>=1)?1:0;
     { char ps[128]=""; size_t pl=127; self.p2L.text=(!sysctlbyname("kern.tulip.p2_state",ps,&pl,NULL,0))?@(ps):@"2047 gerekli"; }
     { char cs[160]=""; size_t cl=159; self.chgL.text=(!sysctlbyname("kern.tulip.chg_state",cs,&cl,NULL,0))?@(cs):@"2031 gerekli"; }
+    if (sysGetI("kern.tulip.gps_ctl",&v)) self.gpsSw.on=(v!=0); self.gpsL.text=gpsStateText();
+}
+static NSString *gpsStateText(void){
+    char b[224]=""; size_t sz=sizeof(b)-1;
+    if(sysctlbyname("kern.tulip.gps_fix",b,&sz,NULL,0)!=0) return @"2049 kernel gerekli";
+    unsigned r=0,st=0,fx=0,su=0,ss=0,sl=0,sn=0,ag=0; long long la=0,lo=0; int al=0,ha=0,va=0,sp=0,cr=0;
+    sscanf(b,"run=%u st=%u fix=%u sv=%u/%u/%u snr=%u lat=%lld lon=%lld alt=%d hacc=%d vacc=%d spd=%d crs=%d age=%u",&r,&st,&fx,&su,&ss,&sl,&sn,&la,&lo,&al,&ha,&va,&sp,&cr,&ag);
+    return r ? [NSString stringWithFormat:@"GPS: ACIK | Uydu %u/%u | %.1f dB | Fix #%u (+-%dm)",su,sl,sn/10.0,fx,ha/100] : [NSString stringWithFormat:@"GPS: KAPALI | Fix #%u",fx];
 }
 extern void sync(void);
 - (UIButton*)pB:(NSString*)t t:(int)g c:(UIColor*)c{
@@ -208,9 +216,11 @@ extern void sync(void);
     if (s==self.capSw) sysSetI("kern.tulip.off_cap",self.capSw.on?1:0);
     if (s==self.idleS) { sysSetI("kern.tulip.idle_pc",(int)self.idleS.selectedSegmentIndex); }
     if (s==self.p2S) { static const int pm[]={0,1,3}; sysSetI("kern.tulip.psci_off",pm[self.p2S.selectedSegmentIndex]); char ps[128]=""; size_t pl=127; if(!sysctlbyname("kern.tulip.p2_state",ps,&pl,NULL,0)) self.p2L.text=@(ps); }
+        self.gpsL.text=gpsStateText();
     if (s==self.chgS) { sysSetI("kern.tulip.fast_chg",(int)self.chgS.selectedSegmentIndex); char cs[160]=""; size_t cl=159; if(!sysctlbyname("kern.tulip.chg_state",cs,&cl,NULL,0)) self.chgL.text=@(cs); }
     self.cellL.text=cellStateText();
     if (s==self.teleSw) sysSetI("kern.tulip.cam_tele",self.teleSw.on?1:0);
+    if (s==self.gpsSw) { sysSetI("kern.tulip.gps_ctl",self.gpsSw.on?1:0); self.gpsL.text=gpsStateText(); }
 }
 - (void)onBench:(UISwitch*)sw {
     [self.dl invalidate]; self.dl=nil; self.fCnt=0; self.fT0=0; self.fMin=999; self.fMax=0;
