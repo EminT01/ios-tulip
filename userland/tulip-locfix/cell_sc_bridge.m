@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #include <arpa/inet.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
 #include <pthread.h>
