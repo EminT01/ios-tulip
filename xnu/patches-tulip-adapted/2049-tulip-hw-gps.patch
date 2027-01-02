@@ -1,0 +1,108 @@
+From: tulip <tulip@localhost>
+Subject: [PATCH] tulip: on-demand HW GNSS sysctl (kern.tulip.gps_ctl/gps_fix)
+---
+diff --git a/iokit/Kernel/arm/TopazModem.cpp b/iokit/Kernel/arm/TopazModem.cpp
+--- a/iokit/Kernel/arm/TopazModem.cpp
++++ b/iokit/Kernel/arm/TopazModem.cpp
+@@ -5254,3 +5254,5 @@
+ #define PORT_LOCPDS         0x6101              /* the PDS bridge's LOC client (mk_pdsloc.py) */
+ static void pdsloc_fix(const uint8_t *d, uint32_t len);
++static void tl_gps_on_pos(const uint8_t *d, uint32_t len);
++static void tl_gps_on_sv(uint32_t li, uint32_t se, uint32_t us, uint32_t b10);
+ static void qmux_deliver(unsigned chan, uint8_t svc, uint8_t cid, const uint8_t *sdu, uint32_t len);
+@@ -5348,4 +5350,5 @@
+ 	switch (msg) {
+ 	case 0x24: {                                        /* position report */
+ 		pdsloc_fix(d, len);
++		tl_gps_on_pos(d, len);
+ 		uint32_t st = 0;
+@@ -5376,4 +5379,5 @@
+ 			used += stat == 3;
+ 			best = MAX(best, s10);
+ 		}
++		tl_gps_on_sv(n, seen, used, (uint32_t)best);
+ 		LOG("t=%u ms: loc: sv report %u: %u listed, %u with SNR, %u tracked/used, best %lld.%lld dB-Hz", g_ms, loc_svs, n, seen,
+@@ -5611,9 +5615,66 @@
+ 	pdsloc_run = want;
+ 	LOG("t=%u ms: pds: LOC session %s for locationd", g_ms, want ? "started" : "stopped");
+ }
+ 
++extern "C" unsigned int tl_gps_ctl;
++unsigned int tl_gps_ctl = 0;
++static struct {
++	int64_t lat, lon;
++	int32_t alt, hacc, vacc, spd, crs;
++	uint32_t sv_l, sv_s, sv_u, snr10, st, fixes, last_ms;
++	uint8_t run, init;
++} tl_gps;
++static void tl_gps_on_pos(const uint8_t *d, uint32_t len) {
++	uint16_t l = 0; const uint8_t *v;
++	uint32_t st = 0, hu = 0, vu = 0, alt = 0, spd = 0, crs = 0;
++	uint64_t la = 0, lo = 0;
++	if ((v = loc_tlv(d, len, 0x01, &l)) && l >= 4) memcpy(&st, v, 4);
++	if ((v = loc_tlv(d, len, 0x10, &l)) && l >= 8) memcpy(&la, v, 8);
++	if ((v = loc_tlv(d, len, 0x11, &l)) && l >= 8) memcpy(&lo, v, 8);
++	if ((v = loc_tlv(d, len, 0x12, &l)) && l >= 4) memcpy(&hu, v, 4);
++	if ((v = loc_tlv(d, len, 0x15, &l)) && l >= 4) memcpy(&alt, v, 4);
++	if ((v = loc_tlv(d, len, 0x17, &l)) && l >= 4) memcpy(&vu, v, 4);
++	if ((v = loc_tlv(d, len, 0x18, &l)) && l >= 4) memcpy(&spd, v, 4);
++	if ((v = loc_tlv(d, len, 0x1a, &l)) && l >= 4) memcpy(&crs, v, 4);
++	tl_gps.st = st;
++	if (la || lo) {
++		tl_gps.lat = loc_fx(la, true, 10000000); tl_gps.lon = loc_fx(lo, true, 10000000);
++		tl_gps.hacc = (int32_t)loc_fx(hu, false, 100); tl_gps.vacc = (int32_t)loc_fx(vu, false, 100);
++		tl_gps.alt = (int32_t)loc_fx(alt, false, 100); tl_gps.spd = (int32_t)loc_fx(spd, false, 100);
++		tl_gps.crs = (int32_t)loc_fx(crs, false, 100); tl_gps.last_ms = g_ms;
++		if ((++tl_gps.fixes) == 1 || tl_gps.fixes % 60 == 0)
++			LOG("TULIP GPS: fix #%u st=%u unc=%d m sv=%u/%u", tl_gps.fixes, st, tl_gps.hacc / 100, tl_gps.sv_u, tl_gps.sv_l);
++	}
++}
++static void tl_gps_on_sv(uint32_t li, uint32_t se, uint32_t us, uint32_t b10) {
++	tl_gps.sv_l = li; tl_gps.sv_s = se; tl_gps.sv_u = us; tl_gps.snr10 = b10;
++}
++extern "C" int tl_gps_format(char *b, size_t n) {
++	uint32_t age = tl_gps.fixes ? (g_ms - tl_gps.last_ms) : 0;
++	return snprintf(b, n, "run=%u st=%u fix=%u sv=%u/%u/%u snr=%u lat=%lld lon=%lld alt=%d hacc=%d vacc=%d spd=%d crs=%d age=%u",
++		tl_gps.run, tl_gps.st, tl_gps.fixes, tl_gps.sv_u, tl_gps.sv_s, tl_gps.sv_l, tl_gps.snr10,
++		(long long)tl_gps.lat, (long long)tl_gps.lon, tl_gps.alt, tl_gps.hacc, tl_gps.vacc, tl_gps.spd, tl_gps.crs, age);
++}
++static void tl_gps_poll(void) {
++	if (!tl_gps.init) { tl_gps.init = 1; PE_parse_boot_argn("tl_gps", &tl_gps_ctl, sizeof(tl_gps_ctl)); }
++	bool want = (tl_gps_ctl != 0);
++	if (loc_node == ~0u || want == (tl_gps.run != 0)) return;
++	uint8_t t[32]; uint16_t n = 0;
++	if (want) { uint64_t m = 0x183; t[n++]=1; t[n++]=8; t[n++]=0; memcpy(t+n,&m,8); n+=8;
++		loc_req_on(PORT_LOCPDS, 0x21, t, n); n = 0; uint32_t r=1, a=3, iv=1, ms=1000;
++		t[n++]=1; t[n++]=1; t[n++]=0; t[n++]=3;
++		t[n++]=0x10; t[n++]=4; t[n++]=0; memcpy(t+n,&r,4); n+=4;
++		t[n++]=0x11; t[n++]=4; t[n++]=0; memcpy(t+n,&a,4); n+=4;
++		t[n++]=0x12; t[n++]=4; t[n++]=0; memcpy(t+n,&iv,4); n+=4;
++		t[n++]=0x13; t[n++]=4; t[n++]=0; memcpy(t+n,&ms,4); n+=4;
++		loc_req_on(PORT_LOCPDS, 0x22, t, n);
++	} else { uint8_t s3[4]={1,1,0,3}; loc_req_on(PORT_LOCPDS, 0x23, s3, 4); }
++	tl_gps.run = want; LOG("TULIP GPS: HW GNSS %s (fixes=%u)", want ? "started" : "stopped", tl_gps.fixes);
++}
++
+ static void
+ loc_poll(void)
+ {
+ 	pdsloc_poll();
++	tl_gps_poll();
+ 	static uint32_t secs = 2, delay = 40;
+diff --git a/bsd/dev/redwood_net.c b/bsd/dev/redwood_net.c
+--- a/bsd/dev/redwood_net.c
++++ b/bsd/dev/redwood_net.c
+@@ -340,5 +340,13 @@
+ SYSCTL_UINT(_kern_tulip, OID_AUTO, psci_off, CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, &tulip_psci_off, 0, "");
+ SYSCTL_PROC(_kern_tulip, OID_AUTO, p2_state, CTLTYPE_STRING|CTLFLAG_RD|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 0, tulip_sysctl_p2_state, "A", "");
++extern unsigned int tl_gps_ctl;
++extern int tl_gps_format(char *b, size_t n);
++static int tulip_sysctl_gps_fix SYSCTL_HANDLER_ARGS {
++	char b[192]; int n = tl_gps_format(b, sizeof(b));
++	return SYSCTL_OUT(req, b, n > 0 ? (size_t)n + 1 : 1);
++}
++SYSCTL_UINT(_kern_tulip, OID_AUTO, gps_ctl, CTLFLAG_RW|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, &tl_gps_ctl, 0, "");
++SYSCTL_PROC(_kern_tulip, OID_AUTO, gps_fix, CTLTYPE_STRING|CTLFLAG_RD|CTLFLAG_ANYBODY|CTLFLAG_LOCKED, 0, 0, tulip_sysctl_gps_fix, "A", "");
+ 
+ void
+ redwood_net_init(void)
