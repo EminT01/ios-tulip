@@ -205,6 +205,8 @@ index 1eb7f69..a70261d 100644
 +	    frame[16] == 0x08 && frame[17] == 0x00 &&
 +	    frame[18] == 6 && frame[19] == 4 &&
 +	    frame[20] == 0x00 && frame[21] == 0x01) {
++		uint32_t tpa = ((uint32_t)frame[38]<<24)|((uint32_t)frame[39]<<16)|((uint32_t)frame[40]<<8)|frame[41];
++		if (cell_cfg_ip_h != 0 && tpa == cell_cfg_ip_h) return 0;
 +		uint8_t rep[42];
 +		memcpy(rep, frame + 22, 6);
 +		memcpy(rep + 6, cell_gw_mac, 6);
@@ -501,6 +503,7 @@ index 1eb7f69..a70261d 100644
 +		if (want_unscoped && !cell_unscoped_rt_installed) {
 +			char logl[128];
 +			int r = cell_rt_cmd(RTM_ADD, cell_unscoped_gw_be, false, (uint16_t)ifnet_index(cell_ifp));
++			if (r == EEXIST) r = cell_rt_cmd(RTM_CHANGE, cell_unscoped_gw_be, false, (uint16_t)ifnet_index(cell_ifp));
 +			cell_unscoped_rt_installed = (r == 0 || r == EEXIST);
 +			snprintf(logl, sizeof(logl), "[en1] default route -> 4G en1 (rc=%d wifi=%d force=%d)", r, wifi_up, force_def);
 +			tulip_cell_log_append(logl);
