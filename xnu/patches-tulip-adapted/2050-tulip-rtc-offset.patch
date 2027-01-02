@@ -3,7 +3,7 @@ tulip: persist PM660 RTC calendar offset in /private/var/db/tulip_rtc_off
 diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 --- a/bsd/dev/sweet_usb.c
 +++ b/bsd/dev/sweet_usb.c
-@@ -654,6 +654,19 @@ sweet_rtc_set(uint32_t secs)
+@@ -654,8 +654,21 @@ sweet_rtc_set(uint32_t secs)
  	if (r == 0) {
  		r = rtc_read32(&back);
  	}
@@ -23,6 +23,8 @@ diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
 +{
 +	return rtc_read32(out);
 +}
+ 
+ /* "lv:time SECS": seconds since 1970 (UTC) from the host. */
 diff --git a/bsd/dev/topaz_fw.c b/bsd/dev/topaz_fw.c
 --- a/bsd/dev/topaz_fw.c
 +++ b/bsd/dev/topaz_fw.c
