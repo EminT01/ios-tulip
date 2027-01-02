@@ -232,18 +232,20 @@ static int tl_wloc(NSArray<NSString *> *bssids, double *oLat, double *oLon, doub
 }
 
 
-static int tl_iploc(double *oLat, double *oLon) {
-    NSURLRequest *rq = [NSURLRequest requestWithURL:[NSURL URLWithString:@"https://ipwho.is/"] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:8.0];
-    __block NSData *rd = nil; dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-    [[[NSURLSession sharedSession] dataTaskWithRequest:rq completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
-        if (!e && d.length > 20) rd = d; dispatch_semaphore_signal(sem);
-    }] resume];
-    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 9 * NSEC_PER_SEC));
-    if (!rd) return 0;
-    NSDictionary *j = [NSJSONSerialization JSONObjectWithData:rd options:0 error:nil];
-    if (![j isKindOfClass:[NSDictionary class]] || ![j[@"latitude"] isKindOfClass:[NSNumber class]]) return 0;
-    *oLat = [j[@"latitude"] doubleValue]; *oLon = [j[@"longitude"] doubleValue];
-    return (*oLat || *oLon) ? 1 : 0;
+#define TL_BCACHE "/private/var/db/locationd/tulip_bssid.plist"
+static void tl_bcache_save(NSString *b, double la, double lo) {
+    if (!b.length) return;
+    NSMutableDictionary *d = [NSMutableDictionary dictionaryWithContentsOfFile:@TL_BCACHE] ?: [NSMutableDictionary dictionary];
+    d[b] = @{@"la": @(la), @"lo": @(lo)};
+    [d writeToFile:@TL_BCACHE atomically:YES];
+}
+static int tl_bcache_load(NSString *b, double *la, double *lo) {
+    if (!b.length) return 0;
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:@TL_BCACHE];
+    NSDictionary *e = [d isKindOfClass:[NSDictionary class]] ? d[b] : nil;
+    if (![e isKindOfClass:[NSDictionary class]]) return 0;
+    *la = [e[@"la"] doubleValue]; *lo = [e[@"lo"] doubleValue];
+    return (*la || *lo) ? 1 : 0;
 }
 
 static void tl_push(CLSimulationManager **sp, Class cls, int *act,
@@ -284,6 +286,7 @@ static void *tl_gps_thread(void *arg) {
                 last_fix = fix; last_hw = now;
                 double ha = (double)hacc/100.0; if (ha < 1.0) ha = 5.0;
                 double va = (double)vacc/100.0; if (va <= 0.0) va = 10.0;
+                static time_t last_cs = 0; if (ha <= 50.0 && now - last_cs >= 30) { NSArray *cb = tl_get_bssids(0); if (cb.count) { tl_bcache_save(cb[0], (double)lat/1e7, (double)lon/1e7); last_cs = now; tl_log("TULIP WPS: cached local AP\n"); } }
                 tl_push(&sim, cls, &act, (double)lat/1e7, (double)lon/1e7, (double)alt/100.0,
                     ha, va, (double)crs/100.0, spd > 0 ? (double)spd/100.0 : 0.0);
                 continue;
@@ -301,7 +304,7 @@ static void *tl_gps_thread(void *arg) {
                 if (tl_wloc(bs, &wl, &wn, &wa)) {
                     last_bssid = bs[0]; wps_ok = 1;
                     tl_push(&sim, cls, &act, wl, wn, 0.0, wa, 20.0, -1.0, 0.0);
-                } else if (tl_iploc(&wl, &wn)) { last_bssid = bs[0]; wps_ok = 1; tl_log("TULIP WPS: ip-fallback ok\n"); tl_push(&sim, cls, &act, wl, wn, 0.0, 1500.0, 50.0, -1.0, 0.0); } else wps_ok = 0;
+                } else if (tl_bcache_load(bs[0], &wl, &wn)) { last_bssid = bs[0]; wps_ok = 1; tl_log("TULIP WPS: local-cache ok\n"); tl_push(&sim, cls, &act, wl, wn, 0.0, 30.0, 15.0, -1.0, 0.0); } else wps_ok = 0;
             }
         }
     }
