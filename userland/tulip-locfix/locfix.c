@@ -60,7 +60,7 @@ static IMP g_orig_init_in_silo = NULL;
 static IMP g_orig_reachable = NULL;
 static volatile int g_mescal_hooked = 0;
 
-static void
+void
 locfix_say(const char *fmt, ...)
 {
 	char line[320];

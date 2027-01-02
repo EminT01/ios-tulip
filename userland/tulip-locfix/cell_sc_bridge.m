@@ -10,10 +10,8 @@
 typedef CFTypeRef (*sc_cre_t)(CFAllocatorRef, CFStringRef, void *, void *);
 typedef Boolean (*sc_set_t)(CFTypeRef, CFStringRef, CFPropertyListRef);
 typedef Boolean (*sc_rem_t)(CFTypeRef, CFStringRef);
-static void csc_log(const char *m) {
-  int fd = open("/dev/console", O_WRONLY|O_NOCTTY|O_CLOEXEC);
-  if (fd >= 0) { (void)write(fd, m, strlen(m)); close(fd); }
-}
+extern void locfix_say(const char *fmt, ...);
+#define csc_log(m) locfix_say("%s",(m))
 static int wifi_has_ip(void) {
   struct ifaddrs *ia = NULL, *p;
   if (getifaddrs(&ia) != 0) return 0;
@@ -45,7 +43,10 @@ static void *csc_thr(void *u) { (void)u;
     char b[1024] = ""; size_t sz = sizeof(b) - 1;
     int ok = (sysctlbyname("kern.tulip.cellular_state", b, &sz, NULL, 0) == 0);
     NSString *s = ok ? [NSString stringWithUTF8String:b] : @"";
-    int d1 = [s containsString:@"data=1"] && !wifi_has_ip();
+    int wf = wifi_has_ip(), d1 = [s containsString:@"data=1"] && !wf;
+    static int lp = -1;
+    int st_k = ok*4 + wf*2 + d1;
+    if (st_k != lp) { lp = st_k; locfix_say("TULIP CELL_SC: st ok=%d w=%d d1=%d len=%zu\n", ok, wf, d1, sz); }
     NSString *ip = d1 ? kv(s, @"ip=") : nil, *gw = d1 ? kv(s, @"gw=") : nil;
     NSString *mk = d1 ? kv(s, @"mask=") : nil;
     NSMutableArray *dns = [NSMutableArray array];
@@ -83,6 +84,7 @@ static void *csc_thr(void *u) { (void)u;
 }
 __attribute__((constructor)) static void csc_init(void) {
   const char *p = getprogname(); if (!p || strcmp(p, "locationd") != 0) return;
+  locfix_say("TULIP CELL_SC: init\n");
   pthread_t t; pthread_attr_t a; pthread_attr_init(&a);
   pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
   pthread_create(&t, &a, csc_thr, NULL); pthread_attr_destroy(&a);
