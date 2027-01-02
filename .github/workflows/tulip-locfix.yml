@@ -1,0 +1,20 @@
+name: tulip-locfix
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build libtulip-locfix
+        run: |
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          CC="$(xcrun --sdk iphoneos -f clang) -target arm64-apple-ios16.0 -isysroot $SDK -O1"
+          mkdir -p out
+          $CC -c -o out/locfix.o userland/tulip-locfix/locfix.c
+          $CC -c -fobjc-arc -o out/gps_bridge.o userland/tulip-locfix/gps_bridge.m
+          $CC -dynamiclib -install_name /usr/lib/libtulip-locfix.dylib -framework Foundation -framework CoreLocation -lobjc -o out/libtulip-locfix.dylib out/locfix.o out/gps_bridge.o
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tulip-locfix
+          path: out/libtulip-locfix.dylib
