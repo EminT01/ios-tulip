@@ -1,0 +1,74 @@
+tulip: persist PM660 RTC calendar offset in /private/var/db/tulip_rtc_off
+
+diff --git a/bsd/dev/sweet_usb.c b/bsd/dev/sweet_usb.c
+--- a/bsd/dev/sweet_usb.c
++++ b/bsd/dev/sweet_usb.c
+@@ -654,6 +654,19 @@ sweet_rtc_set(uint32_t secs)
+ 	if (r == 0) {
+ 		r = rtc_read32(&back);
+ 	}
++	if (r != 0 && secs >= 1700000000u) {
++		extern void tulip_rtc_offset_save(int64_t off);
++		uint32_t raw = 0;
++		if (rtc_read32(&raw) == 0) {
++			tulip_rtc_offset_save((int64_t)secs - (int64_t)raw);
++		}
++	}
+ 	printf("SWEET RTC: set %u -> %d, reads back %u\n", secs, r, back);
+ 	return r;
+ }
++
++int
++sweet_rtc_raw(uint32_t *out)
++{
++	return rtc_read32(out);
++}
+diff --git a/bsd/dev/topaz_fw.c b/bsd/dev/topaz_fw.c
+--- a/bsd/dev/topaz_fw.c
++++ b/bsd/dev/topaz_fw.c
+@@ -200,5 +200,45 @@ lavender_userland_install(void)
+ 		changed += lv_write(bbd, wrap, size) == 0;
+ 	}
+ 	printf("LVINSTALL done: %d file(s) changed%s\n", changed, changed ? " (in effect from the next boot)" : "");
++	{
++		extern int sweet_rtc_raw(uint32_t *out);
++		extern void clock_get_calendar_microtime(clock_sec_t *secs, clock_usec_t *microsecs);
++		extern void clock_set_calendar_microtime(clock_sec_t secs, clock_usec_t microsecs);
++		void *buf = NULL; size_t sz = 0;
++		clock_sec_t cur_s = 0; clock_usec_t cur_u = 0;
++		clock_get_calendar_microtime(&cur_s, &cur_u);
++		if (cur_s < 1700000000 && topaz_fw_read("/private/var/db/tulip_rtc_off", &buf, &sz) == 0) {
++			uint32_t raw = 0;
++			if (sz == sizeof(int64_t) && sweet_rtc_raw(&raw) == 0) {
++				int64_t off = 0, now = 0;
++				memcpy(&off, buf, sizeof(off));
++				now = (int64_t)raw + off;
++				if (now >= 1700000000LL && now <= 4102444800LL) {
++					clock_set_calendar_microtime((clock_sec_t)now, 0);
++					printf("TULIP RTC: restored %lld (raw=%u off=%lld)\n", (long long)now, raw, (long long)off);
++				}
++			}
++			topaz_fw_free(buf, sz);
++		}
++	}
++}
++
++static volatile int tulip_rtc_off_ready = 1;
++static int64_t tulip_rtc_last_off;
++
++void
++tulip_rtc_offset_save(int64_t off)
++{
++	if (!tulip_rtc_off_ready) {
++		return;
++	}
++	int64_t diff = off - tulip_rtc_last_off;
++	if (tulip_rtc_last_off != 0 && diff > -5 && diff < 5) {
++		return;
++	}
++	if (lv_write("/private/var/db/tulip_rtc_off", (const uint8_t *)&off, sizeof(off)) == 0) {
++		tulip_rtc_last_off = off;
++		printf("TULIP RTC: saved off=%lld\n", (long long)off);
++	}
+ }
+ #endif /* ARM64_BOARD_CONFIG_SWEET */
