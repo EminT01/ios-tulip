@@ -40,9 +40,13 @@ static void *csc_thr(void *u) { (void)u;
   if (!st) { csc_log("TULIP CELL_SC: store fail\n"); return NULL; }
   NSString *last = nil; int act = 0;
   for (;;) { @autoreleasepool {
-    char b[1024] = ""; size_t sz = sizeof(b) - 1;
-    int ok = (sysctlbyname("kern.tulip.cellular_state", b, &sz, NULL, 0) == 0);
-    NSString *s = ok ? [NSString stringWithUTF8String:b] : @"";
+    size_t sz = 0; int ok = 0; char *b = NULL;
+    if (sysctlbyname("kern.tulip.cellular_state", NULL, &sz, NULL, 0) == 0 && sz > 0 && sz < 65536) {
+      b = calloc(sz + 1, 1);
+      if (b && sysctlbyname("kern.tulip.cellular_state", b, &sz, NULL, 0) == 0) ok = 1;
+    }
+    NSString *s = (ok && b) ? [NSString stringWithUTF8String:b] : @"";
+    free(b);
     int wf = wifi_has_ip(), d1 = [s containsString:@"data=1"] && !wf;
     static int lp = -1;
     int st_k = ok*4 + wf*2 + d1;
