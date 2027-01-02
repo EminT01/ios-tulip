@@ -31,15 +31,19 @@ static NSString *kv(NSString *s, NSString *k) {
   return sp.location == NSNotFound ? t : [t substringToIndex:sp.location];
 }
 static void *csc_thr(void *u) { (void)u;
+  locfix_say("TULIP CELL_SC: t1\n");
   void *h = dlopen("/System/Library/Frameworks/SystemConfiguration.framework/SystemConfiguration", RTLD_LAZY);
   if (!h) { csc_log("TULIP CELL_SC: dlopen fail\n"); return NULL; }
+  locfix_say("TULIP CELL_SC: t2\n");
   sc_cre_t cre = dlsym(h, "SCDynamicStoreCreate");
   sc_set_t setv = dlsym(h, "SCDynamicStoreSetValue");
   sc_rem_t remv = dlsym(h, "SCDynamicStoreRemoveValue");
   CFTypeRef st = (cre && setv && remv) ? cre(NULL, CFSTR("tulip-cell-sc"), NULL, NULL) : NULL;
   if (!st) { csc_log("TULIP CELL_SC: store fail\n"); return NULL; }
+  locfix_say("TULIP CELL_SC: t3\n");
   NSString *last = nil; int act = 0;
-  for (;;) { @autoreleasepool {
+  int t4=0; for (;;) { @autoreleasepool {
+    if (!t4) { t4=1; locfix_say("TULIP CELL_SC: t4\n"); }
     size_t sz = 0; int ok = 0; char *b = NULL;
     if (sysctlbyname("kern.tulip.cellular_state", NULL, &sz, NULL, 0) == 0 && sz > 0 && sz < 65536) {
       b = calloc(sz + 1, 1);
