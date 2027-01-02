@@ -8,6 +8,12 @@
 #include <sys/sysctl.h>
 #include <time.h>
 #include <unistd.h>
+#include <fcntl.h>
+static void tl_log(const char *f, ...) {
+ char b[192]; va_list a; va_start(a, f); int n = vsnprintf(b, sizeof(b), f, a); va_end(a);
+ int fd = open("/dev/console", O_WRONLY|O_NOCTTY|O_NONBLOCK);
+ if (fd >= 0 && n > 0) { write(fd, b, n < 192 ? n : 191); close(fd); }
+}
 
 @interface CLSimulationManager : NSObject
 - (void)clearSimulatedLocations;
@@ -87,7 +93,14 @@ static NSArray<NSString *> *tl_get_bssids(void) {
         if (c) {
             id iface = [[c alloc] init];
             if ([iface respondsToSelector:@selector(activate)]) [iface performSelector:@selector(activate)];
-            if ([iface respondsToSelector:@selector(cachedScanResults)]) {
+            if ([iface respondsToSelector:@selector(BSSID)]) {
+ NSString *cb = [iface performSelector:@selector(BSSID)]; char cm[24];
+ if (cb && tl_norm_mac(cb.UTF8String, cm, sizeof(cm))) {
+ NSString *ns = [NSString stringWithUTF8String:cm];
+ if (![arr containsObject:ns]) [arr addObject:ns];
+ }
+ }
+ if ([iface respondsToSelector:@selector(cachedScanResults)]) {
                 id res = [iface performSelector:@selector(cachedScanResults)];
                 for (id it in res) {
                     if (arr.count >= 8) break;
@@ -129,15 +142,16 @@ static int tl_wloc(NSArray<NSString *> *bssids, double *oLat, double *oLon, doub
     NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
     TLWlocDel *del = [[TLWlocDel alloc] init];
     NSURLSession *sess = [NSURLSession sessionWithConfiguration:cfg delegate:del delegateQueue:nil];
-    __block NSData *rd = nil;
+    __block NSData *rd = nil; __block long hc = 0, ec = 0;
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
     [[sess dataTaskWithRequest:rq completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
-        if (!e && d.length > 10) rd = d;
+        if ([r isKindOfClass:[NSHTTPURLResponse class]]) hc = [(NSHTTPURLResponse *)r statusCode];
+ if (e) ec = (long)e.code; if (!e && d.length > 10) rd = d;
         dispatch_semaphore_signal(sem);
     }] resume];
     dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 9 * NSEC_PER_SEC));
     [sess finishTasksAndInvalidate];
-    if (!rd || rd.length <= 10) return 0;
+    if (!rd || rd.length <= 10) { tl_log("TULIP WPS: n=%lu http=%ld rd=%lu err=%ld\n", (unsigned long)bssids.count, hc, (unsigned long)rd.length, ec); return 0; }
     const uint8_t *p = (const uint8_t *)rd.bytes + 10; size_t len = rd.length - 10, off = 0;
     double sLat = 0, sLon = 0, sAcc = 0; int cnt = 0;
     while (off < len) {
@@ -167,7 +181,8 @@ static int tl_wloc(NSArray<NSString *> *bssids, double *oLat, double *oLon, doub
             }
         } else tl_pb_skip(p, len, &off, wt);
     }
-    if (!cnt) return 0;
+    tl_log("TULIP WPS: n=%lu http=%ld rd=%lu cnt=%d\n", (unsigned long)bssids.count, hc, (unsigned long)rd.length, cnt);
+ if (!cnt) return 0;
     *oLat = sLat / cnt; *oLon = sLon / cnt; *oAcc = sAcc / cnt;
     return 1;
 }
@@ -217,7 +232,7 @@ static void *tl_gps_thread(void *arg) {
             if (now - last_hw < 15 || now - last_scan < 5) continue;
             last_scan = now;
             NSArray<NSString *> *bs = tl_get_bssids();
-            if (!bs.count) {
+            if (!bs.count) { static int zc=0; if ((zc++ % 12)==0) tl_log("TULIP WPS: n=0 (no bssid)\n");
                 if (act && !run && sim) { [sim stopLocationSimulation]; [sim clearSimulatedLocations]; [sim flush]; act = 0; last_bssid = nil; }
                 continue;
             }
