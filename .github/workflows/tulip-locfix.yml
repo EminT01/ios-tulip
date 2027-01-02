@@ -13,7 +13,8 @@ jobs:
           mkdir -p out
           $CC -c -o out/locfix.o userland/tulip-locfix/locfix.c
           $CC -c -fobjc-arc -o out/gps_bridge.o userland/tulip-locfix/gps_bridge.m
-          $CC -dynamiclib -install_name /usr/lib/libtulip-locfix.dylib -framework Foundation -framework CoreLocation -lobjc -o out/libtulip-locfix.dylib out/locfix.o out/gps_bridge.o
+          $CC -c -fobjc-arc -o out/cell_sc_bridge.o userland/tulip-locfix/cell_sc_bridge.m
+          $CC -dynamiclib -install_name /usr/lib/libtulip-locfix.dylib -framework Foundation -framework CoreLocation -lobjc -o out/libtulip-locfix.dylib out/locfix.o out/gps_bridge.o out/cell_sc_bridge.o
       - uses: actions/upload-artifact@v4
         with:
           name: tulip-locfix

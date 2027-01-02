@@ -1,0 +1,89 @@
+#import <Foundation/Foundation.h>
+#include <arpa/inet.h>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <ifaddrs.h>
+#include <pthread.h>
+#include <string.h>
+#include <sys/sysctl.h>
+#include <unistd.h>
+typedef CFTypeRef (*sc_cre_t)(CFAllocatorRef, CFStringRef, void *, void *);
+typedef Boolean (*sc_set_t)(CFTypeRef, CFStringRef, CFPropertyListRef);
+typedef Boolean (*sc_rem_t)(CFTypeRef, CFStringRef);
+static void csc_log(const char *m) {
+  int fd = open("/dev/console", O_WRONLY|O_NOCTTY|O_CLOEXEC);
+  if (fd >= 0) { (void)write(fd, m, strlen(m)); close(fd); }
+}
+static int wifi_has_ip(void) {
+  struct ifaddrs *ia = NULL, *p;
+  if (getifaddrs(&ia) != 0) return 0;
+  int ok = 0;
+  for (p = ia; p; p = p->ifa_next) {
+    if (!p->ifa_name || strcmp(p->ifa_name, "en0") != 0) continue;
+    if (!p->ifa_addr || p->ifa_addr->sa_family != AF_INET) continue;
+    uint32_t a = ntohl(((struct sockaddr_in *)p->ifa_addr)->sin_addr.s_addr);
+    if (a && (a >> 16) != 0xa9fe) { ok = 1; break; }
+  }
+  freeifaddrs(ia); return ok;
+}
+static NSString *kv(NSString *s, NSString *k) {
+  NSRange r = [s rangeOfString:k]; if (r.location == NSNotFound) return nil;
+  NSString *t = [s substringFromIndex:NSMaxRange(r)];
+  NSRange sp = [t rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@" |"]];
+  return sp.location == NSNotFound ? t : [t substringToIndex:sp.location];
+}
+static void *csc_thr(void *u) { (void)u;
+  void *h = dlopen("/System/Library/Frameworks/SystemConfiguration.framework/SystemConfiguration", RTLD_LAZY);
+  if (!h) { csc_log("TULIP CELL_SC: dlopen fail\n"); return NULL; }
+  sc_cre_t cre = dlsym(h, "SCDynamicStoreCreate");
+  sc_set_t setv = dlsym(h, "SCDynamicStoreSetValue");
+  sc_rem_t remv = dlsym(h, "SCDynamicStoreRemoveValue");
+  CFTypeRef st = (cre && setv && remv) ? cre(NULL, CFSTR("tulip-cell-sc"), NULL, NULL) : NULL;
+  if (!st) { csc_log("TULIP CELL_SC: store fail\n"); return NULL; }
+  NSString *last = nil; int act = 0;
+  for (;;) { @autoreleasepool {
+    char b[1024] = ""; size_t sz = sizeof(b) - 1;
+    int ok = (sysctlbyname("kern.tulip.cellular_state", b, &sz, NULL, 0) == 0);
+    NSString *s = ok ? [NSString stringWithUTF8String:b] : @"";
+    int d1 = [s containsString:@"data=1"] && !wifi_has_ip();
+    NSString *ip = d1 ? kv(s, @"ip=") : nil, *gw = d1 ? kv(s, @"gw=") : nil;
+    NSString *mk = d1 ? kv(s, @"mask=") : nil;
+    NSMutableArray *dns = [NSMutableArray array];
+    NSRange dr = [s rangeOfString:@"dns="];
+    if (d1 && dr.location != NSNotFound) {
+      NSString *t = [s substringFromIndex:NSMaxRange(dr)];
+      for (NSString *tok in [t componentsSeparatedByString:@" "]) {
+        if ([tok rangeOfString:@"="].location != NSNotFound || [tok isEqualToString:@"|"]) break;
+        if (tok.length > 6) [dns addObject:tok];
+      }
+    }
+    if (ip.length && gw.length && mk.length) {
+      NSString *sig = [NSString stringWithFormat:@"%@/%@/%@/%@", ip, gw, mk, [dns componentsJoinedByString:@","]];
+      if (!act || ![last isEqualToString:sig]) {
+        NSDictionary *v4 = @{@"Addresses":@[ip],@"SubnetMasks":@[mk],@"Router":gw,@"InterfaceName":@"en1"};
+        NSDictionary *gv = @{@"PrimaryInterface":@"en1",@"PrimaryService":@"tulip-4g",@"Router":gw};
+        Boolean r1 = setv(st, CFSTR("State:/Network/Service/tulip-4g/IPv4"), (__bridge CFDictionaryRef)v4);
+        Boolean r2 = setv(st, CFSTR("State:/Network/Global/IPv4"), (__bridge CFDictionaryRef)gv);
+        Boolean r3 = 1;
+        if (dns.count) {
+          NSDictionary *dd = @{@"ServerAddresses":dns};
+          r3 = setv(st, CFSTR("State:/Network/Service/tulip-4g/DNS"), (__bridge CFDictionaryRef)dd);
+          (void)setv(st, CFSTR("State:/Network/Global/DNS"), (__bridge CFDictionaryRef)dd);
+        }
+        last = sig; act = 1;
+        csc_log(r1 && r2 && r3 ? "TULIP CELL_SC: set OK\n" : "TULIP CELL_SC: set ERR\n");
+      }
+    } else if (act) {
+      remv(st, CFSTR("State:/Network/Service/tulip-4g/IPv4"));
+      remv(st, CFSTR("State:/Network/Service/tulip-4g/DNS"));
+      act = 0; last = nil; csc_log("TULIP CELL_SC: cleared\n");
+    }
+    sleep(3);
+  } }
+}
+__attribute__((constructor)) static void csc_init(void) {
+  const char *p = getprogname(); if (!p || strcmp(p, "locationd") != 0) return;
+  pthread_t t; pthread_attr_t a; pthread_attr_init(&a);
+  pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+  pthread_create(&t, &a, csc_thr, NULL); pthread_attr_destroy(&a);
+}
