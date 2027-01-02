@@ -45,13 +45,11 @@ static void *csc_thr(void *u) { (void)u;
   NSString *last = nil; int act = 0;
   int t4=0; for (;;) { @autoreleasepool {
     if (!t4) { t4=1; locfix_say("TULIP CELL_SC: t4\n"); }
-    size_t sz = 0; int ok = 0; char *b = NULL;
-    if (sysctlbyname("kern.tulip.cellular_state", NULL, &sz, NULL, 0) == 0 && sz > 0 && sz < 65536) {
-      b = calloc(sz + 1, 1);
-      if (b && sysctlbyname("kern.tulip.cellular_state", b, &sz, NULL, 0) == 0) ok = 1;
-    }
-    NSString *s = (ok && b) ? [NSString stringWithUTF8String:b] : @"";
-    free(b);
+    static char b[8192]; size_t sz = sizeof(b)-1; errno = 0;
+    int rc = sysctlbyname("kern.tulip.cellular_state", b, &sz, NULL, 0), er = errno;
+    int ok = (rc == 0); if (ok) b[sz<sizeof(b)?sz:sizeof(b)-1]=0;
+    static int le=0; if (!ok && !le) { le=1; locfix_say("TULIP CELL_SC: sysctl rc=%d err=%d sz=%zu\n", rc, er, sz); }
+    NSString *s = ok ? [NSString stringWithUTF8String:b] : @"";
     int wf = wifi_has_ip(), d1 = [s containsString:@"data=1"] && !wf;
     static int lp = -1;
     int st_k = ok*4 + wf*2 + d1;
