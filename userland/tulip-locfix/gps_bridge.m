@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <CoreLocation/CoreLocation.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -130,7 +131,20 @@ static NSArray<NSString *> *tl_get_bssids(int do_scan) {
  if (![arr containsObject:ns]) [arr addObject:ns];
  }
  }
- if ([iface respondsToSelector:@selector(cachedScanResults)]) {
+ if (do_scan && [iface respondsToSelector:sel_registerName("performScanWithParameters:error:")]) {
+                Class pc = objc_getClass("CWFScanParameters"); id par = pc ? [[pc alloc] init] : nil; NSError *se = nil;
+                id sr = ((id(*)(id,SEL,id,NSError**))objc_msgSend)(iface, sel_registerName("performScanWithParameters:error:"), par, &se);
+                for (id it in sr) {
+                    if (arr.count >= 12) break;
+                    if (![it respondsToSelector:@selector(BSSID)]) continue;
+                    NSString *b = [it performSelector:@selector(BSSID)]; char mac[24];
+                    if (b && tl_norm_mac(b.UTF8String, mac, sizeof(mac))) {
+                        NSString *ns = [NSString stringWithUTF8String:mac];
+                        if (![arr containsObject:ns]) [arr addObject:ns];
+                    }
+                }
+            }
+            if ([iface respondsToSelector:@selector(cachedScanResults)]) {
                 id res = [iface performSelector:@selector(cachedScanResults)];
                 for (id it in res) {
                     if (arr.count >= 8) break;
@@ -217,6 +231,21 @@ static int tl_wloc(NSArray<NSString *> *bssids, double *oLat, double *oLon, doub
     return 1;
 }
 
+
+static int tl_iploc(double *oLat, double *oLon) {
+    NSURLRequest *rq = [NSURLRequest requestWithURL:[NSURL URLWithString:@"https://ipwho.is/"] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:8.0];
+    __block NSData *rd = nil; dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    [[[NSURLSession sharedSession] dataTaskWithRequest:rq completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        if (!e && d.length > 20) rd = d; dispatch_semaphore_signal(sem);
+    }] resume];
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 9 * NSEC_PER_SEC));
+    if (!rd) return 0;
+    NSDictionary *j = [NSJSONSerialization JSONObjectWithData:rd options:0 error:nil];
+    if (![j isKindOfClass:[NSDictionary class]] || ![j[@"latitude"] isKindOfClass:[NSNumber class]]) return 0;
+    *oLat = [j[@"latitude"] doubleValue]; *oLon = [j[@"longitude"] doubleValue];
+    return (*oLat || *oLon) ? 1 : 0;
+}
+
 static void tl_push(CLSimulationManager **sp, Class cls, int *act,
                     double la, double lo, double al, double ha, double va, double cr, double spd) {
     if (!*sp) {
@@ -272,7 +301,7 @@ static void *tl_gps_thread(void *arg) {
                 if (tl_wloc(bs, &wl, &wn, &wa)) {
                     last_bssid = bs[0]; wps_ok = 1;
                     tl_push(&sim, cls, &act, wl, wn, 0.0, wa, 20.0, -1.0, 0.0);
-                } else wps_ok = 0;
+                } else if (tl_iploc(&wl, &wn)) { last_bssid = bs[0]; wps_ok = 1; tl_log("TULIP WPS: ip-fallback ok\n"); tl_push(&sim, cls, &act, wl, wn, 0.0, 1500.0, 50.0, -1.0, 0.0); } else wps_ok = 0;
             }
         }
     }
