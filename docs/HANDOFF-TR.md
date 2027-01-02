@@ -142,3 +142,7 @@ Tüm OC'ler varsayılan kapalı (`lv_max_oc=0`, `=1` ile açılır). Canlı kont
 - **Arka Plan Uygulama Koruma (`2048`, `x76`, doğrulandı):** `0xDEAD10CC` öldürmesi engellendi (`tl_no_dead10cc=1`, `YouTube[273]` canlı doğrulandı), UI app'lere 256 MB arka plan RAM tabanı (`tl_app_bg_mb=256`), `2017`'ye `wifianalyticsd` eklendi.
 - **Bildirim İzni Susturucu (`notif_quiet.m`, `422a9b4`, doğrulandı):** `libtopaz-inject.dylib` içinde `UNUserNotificationCenter`/`UIApplication` swizzle ile YouTube bildirim spam'i susturuldu; 45 sn `tulip-inject.yml` (`d4d80db`), `userland-tulip.yml` (`08e1f26`) ve `kernel.development.tulip`/`TULIP:` markalaması (`0d9ba36`) eklendi.
 - **Donanımsal GPS / GNSS (`2049`, `x77` + `gps_bridge.m`, doğrulandı):** `CommCenter` açmadan isteğe bağlı `QMI LOC` (`kern.tulip.gps_ctl`/`gps_fix`) -> `libtulip-locfix.dylib` (`CLSimulationManager`) + `TulipSettings` anahtarı; açık havada Wi-Fi kapalıyken **29/35 uydu, 36.2 dB-Hz, ±3 m** doğrulandı.
+
+### 2027-01-02 — 4G/LTE Veri, Safari & YouTube (`2046`, `x81` + `cell_sc_bridge.m`)
+- **Canlı Doğrulandı:** `IPA v2.6L` + `QMI_IPA` + `en1` + `cell_sc_bridge.m` (`kern.tulip.cell_state` -> `SCDynamicStore` `IPv4`/`DNS`/`Global`) ile Wi-Fi kapalıyken Safari ve YouTube 4G LTE üzerinden çalışıyor.
+- **`ctl=2` Koruması (`2046`):** Aktif oturum (`tulip_cell_data && wds_pkt_handle != 0`) varken `ctl=2` artık oturumu sıfırlayıp `err=26` üretmiyor.

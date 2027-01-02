@@ -32,28 +32,22 @@ static NSString *kv(NSString *s, NSString *k) {
   return sp.location == NSNotFound ? t : [t substringToIndex:sp.location];
 }
 static void *csc_thr(void *u) { (void)u;
-  locfix_say("TULIP CELL_SC: t1\n");
   void *h = dlopen("/System/Library/Frameworks/SystemConfiguration.framework/SystemConfiguration", RTLD_LAZY);
   if (!h) { csc_log("TULIP CELL_SC: dlopen fail\n"); return NULL; }
-  locfix_say("TULIP CELL_SC: t2\n");
   sc_cre_t cre = dlsym(h, "SCDynamicStoreCreate");
   sc_set_t setv = dlsym(h, "SCDynamicStoreSetValue");
   sc_rem_t remv = dlsym(h, "SCDynamicStoreRemoveValue");
   CFTypeRef st = (cre && setv && remv) ? cre(NULL, CFSTR("tulip-cell-sc"), NULL, NULL) : NULL;
   if (!st) { csc_log("TULIP CELL_SC: store fail\n"); return NULL; }
-  locfix_say("TULIP CELL_SC: t3\n");
   NSString *last = nil; int act = 0;
-  int t4=0; for (;;) { @autoreleasepool {
-    if (!t4) { t4=1; locfix_say("TULIP CELL_SC: t4\n"); }
+  for (;;) { @autoreleasepool {
     static char b[8192]; size_t sz = sizeof(b)-1; errno = 0;
     int rc = sysctlbyname("kern.tulip.cell_state", b, &sz, NULL, 0), er = errno;
     int ok = (rc == 0); if (ok) b[sz<sizeof(b)?sz:sizeof(b)-1]=0;
-    static int le=0; if (!ok && !le) { le=1; locfix_say("TULIP CELL_SC: sysctl rc=%d err=%d sz=%zu\n", rc, er, sz); }
     NSString *s = ok ? [NSString stringWithUTF8String:b] : @"";
     int wf = wifi_has_ip(), d1 = [s containsString:@"data=1"] && !wf;
     static int lp = -1;
     int st_k = ok*4 + wf*2 + d1;
-    if (st_k != lp) { lp = st_k; locfix_say("TULIP CELL_SC: st ok=%d w=%d d1=%d len=%zu\n", ok, wf, d1, sz); }
     NSString *ip = d1 ? kv(s, @"ip=") : nil, *gw = d1 ? kv(s, @"gw=") : nil;
     NSString *mk = d1 ? kv(s, @"mask=") : nil;
     NSMutableArray *dns = [NSMutableArray array];
@@ -91,7 +85,6 @@ static void *csc_thr(void *u) { (void)u;
 }
 __attribute__((constructor)) static void csc_init(void) {
   const char *p = getprogname(); if (!p || strcmp(p, "locationd") != 0) return;
-  locfix_say("TULIP CELL_SC: init\n");
   pthread_t t; pthread_attr_t a; pthread_attr_init(&a);
   pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
   pthread_create(&t, &a, csc_thr, NULL); pthread_attr_destroy(&a);
