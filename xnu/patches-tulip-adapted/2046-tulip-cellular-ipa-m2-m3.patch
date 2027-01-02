@@ -1251,7 +1251,7 @@ index 1d8bcc9..03120c7 100644
 +	ipa_w32(lv_ipa_mmio, 0x00c0u + 4u * 4u, 0u);
 +	ipa_w32(lv_ipa_mmio, 0x0120u + 4u * 4u, 0u);
 +	ipa_w32(lv_ipa_mmio, 0x0170u + 4u * 4u, 4u | (1u << 6)); /* 4B QMAP, metadata_valid=1 @ offset 0 */
-+	ipa_w32(lv_ipa_mmio, 0x02c0u + 4u * 4u, 0u);             /* IPA_BASIC */
++	ipa_w32(lv_ipa_mmio, 0x02c0u + 4u * 4u, 3u | (8u << 4)); /* IPA_DMA -> Q6 def_ep 8 */
 +	ipa_w32(lv_ipa_mmio, 0x0320u + 4u * 4u, 0u);             /* bypass aggr */
 +	ipa_tx_head = ipa_tx_tail = 0;
 +	lv_bam_pipe_init(IPA2_PIPE_WAN_PROD, false, lv_ipa_dma_pa + 0x1800u, 1024u);
@@ -1446,7 +1446,7 @@ index 1d8bcc9..03120c7 100644
 +		snprintf(tulip_cell_ipa, sizeof(tulip_cell_ipa), "v2.6L_Q6_%s(ep=%u)",
 +		    ipa_q6_init_ok ? "READY" : "ERR", def_ep);
 +		tulip_cell_refresh_state();
-+		cell_log("QMI_IPA(clnt) INIT_MODEM_DRIVER_RESP -> %s (res=%u err=%u def_ep=%u pend=%u)",
++		if (def_ep > 0 && def_ep < 20) ipa_w32(lv_ipa_mmio, 0x02c0u + 4u * 4u, 3u | ((def_ep & 0x1fu) << 4)); cell_log("QMI_IPA(clnt) INIT_MODEM_DRIVER_RESP -> %s (res=%u err=%u def_ep=%u pend=%u)",
 +		    ipa_q6_init_ok ? "OK" : "FAIL", res, err, def_ep, pend);
 +		lv_ipa_maybe_send_master_ind();
 +	} else {
@@ -1610,7 +1610,7 @@ index 1d8bcc9..03120c7 100644
 +		lv_ipa_dma_flush(&ipa_lan_ring[h & ~7u], 64u);
 +		uint8_t slot = ipa_lan_slot_at[h];
 +		ipa_lan_head = (h + 1u) & BAM_DESC_RING_MASK;
-+		lv_ipa_dma_flush(lv_ipa_dma_va + 0x2000u + (uint32_t)slot * IPA_LAN_RX_BUFSZ, IPA_LAN_RX_BUFSZ);
++		{ uint32_t lsz = ipa_lan_ring[h].size; uint8_t *lb = lv_ipa_dma_va + 0x2000u + (uint32_t)slot * IPA_LAN_RX_BUFSZ; lv_ipa_dma_flush(lb, IPA_LAN_RX_BUFSZ); static uint32_t lcnt; if (++lcnt <= 15) cell_log("PIPE2 RX #%u len=%u b=%02x%02x%02x%02x", lcnt, lsz, lb[0], lb[1], lb[2], lb[3]); if (lsz >= 24 && lb[0] == 0 && lb[1] == 1 && (lb[4] >> 4) == 4) { lv_ipa_inspect_rx_ip(lb + 4, lsz - 4); got = true; } else if (lsz >= 20 && (lb[0] >> 4) == 4) { lv_ipa_inspect_rx_ip(lb, lsz); got = true; } }
 +
 +		uint32_t t = ipa_lan_tail;
 +		ipa_lan_slot_at[t] = slot;
