@@ -1186,7 +1186,7 @@ index 1d8bcc9..03120c7 100644
 +	uint32_t *v4_flt_va = (uint32_t *)(lv_ipa_dma_va + 0x0D00u);
 +	uint32_t *v6_flt_va = (uint32_t *)(lv_ipa_dma_va + 0x0D80u);
 +	for (unsigned i = 0; i < 15; i++) {
-+		v4_rt_va[i] = empty_rt_pa;
++		v4_rt_va[i] = (i >= 6) ? (uint32_t)(lv_ipa_dma_pa + 0x0080u) : empty_rt_pa; if (i == 6) { *(uint32_t *)(lv_ipa_dma_va + 0x0080u) = (5u << 16) | (1u << 21); *(uint32_t *)(lv_ipa_dma_va + 0x0084u) = 0u; }
 +		v6_rt_va[i] = empty_rt_pa;
 +	}
 +	v4_flt_va[0] = (0xfffffu << 1) | 1u; /* 20-pipe bitmap + global bit */
@@ -1251,7 +1251,7 @@ index 1d8bcc9..03120c7 100644
 +	ipa_w32(lv_ipa_mmio, 0x00c0u + 4u * 4u, 0u);
 +	ipa_w32(lv_ipa_mmio, 0x0120u + 4u * 4u, 0u);
 +	ipa_w32(lv_ipa_mmio, 0x0170u + 4u * 4u, 4u | (1u << 6)); /* 4B QMAP, metadata_valid=1 @ offset 0 */
-+	ipa_w32(lv_ipa_mmio, 0x02c0u + 4u * 4u, 3u | (8u << 4)); /* IPA_DMA -> Q6 def_ep 8 */
++	ipa_w32(lv_ipa_mmio, 0x02c0u + 4u * 4u, 0u); /* IPA_BASIC */
 +	ipa_w32(lv_ipa_mmio, 0x0320u + 4u * 4u, 0u);             /* bypass aggr */
 +	ipa_tx_head = ipa_tx_tail = 0;
 +	lv_bam_pipe_init(IPA2_PIPE_WAN_PROD, false, lv_ipa_dma_pa + 0x1800u, 1024u);
@@ -1395,7 +1395,7 @@ index 1d8bcc9..03120c7 100644
 +			}
 +			qm_tlv(&rep, 0x10, hlist, hn);
 +		}
-+		qm_send(&rep, PORT_IPAS, src_node, src_port);
++		qm_send(&rep, PORT_IPAS, src_node, src_port); if (ipa_m2_hw_ok && v != NULL && v[0] > 0) { uint32_t cnt = v[0], st = (l - 1u) / cnt, rt = ~0u; for (uint32_t i = 0; i < cnt && st >= 24; i++) { const uint8_t *e = v + 1 + i * st; uint32_t ip = cell_le32(e + 4), ac = cell_le32(e + st - 14), ri = cell_le32(e + st - 9), mx = cell_le32(e + st - 4); uint8_t rv = e[st - 10], mv = e[st - 5]; if (i < 5) cell_log("Q6 FLT[%u] st=%u ip=%u ac=%u rt=%u/%u mx=%u/%u", i, st, ip, ac, rv, ri, mv, mx); if (ip == 0 && ac == 0 && rv && (rt == ~0u || (mv && mx == 1))) rt = ri; } if (rt != ~0u) { *(uint32_t *)(lv_ipa_dma_va + 0x0100u) = ((rt & 0x1fu) << 21) | (1u << 26); *(uint32_t *)(lv_ipa_dma_va + 0x0104u) = 0u; ((uint32_t *)(lv_ipa_dma_va + 0x0D00u))[5] = (uint32_t)(lv_ipa_dma_pa + 0x0100u); lv_ipa_dma_flush(lv_ipa_dma_va, 0x2000u); bool ok = lv_ipa_send_imm(IPA2_IMM_V4_FLT_INIT, (uint64_t)(lv_ipa_dma_pa + 0x0D00u) | (88ull << 32) | ((uint64_t)(ipa_smem_restr + 648u) << 44), 4); cell_log("PIPE4 V4_FLT installed rt=%u ok=%d", rt, ok ? 1 : 0); uint8_t nt[14] = {1,4,0, 4,0,0,0, 2,4,0, 0,0,0,0}; cell_qmi_send(PORT_IPAC, ipa_q6_node, ipa_q6_port, 0x0024u, nt, sizeof(nt)); } }
 +		cell_log("QMI_IPA(srv) INSTALL_FILTER_RULE_REQ (0x0023) rules=%u -> OK (emb_flt by Q6)",
 +		    hn > 0 ? hlist[0] : 0);
 +		return;
@@ -1446,7 +1446,7 @@ index 1d8bcc9..03120c7 100644
 +		snprintf(tulip_cell_ipa, sizeof(tulip_cell_ipa), "v2.6L_Q6_%s(ep=%u)",
 +		    ipa_q6_init_ok ? "READY" : "ERR", def_ep);
 +		tulip_cell_refresh_state();
-+		if (def_ep > 0 && def_ep < 20) ipa_w32(lv_ipa_mmio, 0x02c0u + 4u * 4u, 3u | ((def_ep & 0x1fu) << 4)); cell_log("QMI_IPA(clnt) INIT_MODEM_DRIVER_RESP -> %s (res=%u err=%u def_ep=%u pend=%u)",
++		cell_log("QMI_IPA(clnt) INIT_MODEM_DRIVER_RESP -> %s (res=%u err=%u def_ep=%u pend=%u)",
 +		    ipa_q6_init_ok ? "OK" : "FAIL", res, err, def_ep, pend);
 +		lv_ipa_maybe_send_master_ind();
 +	} else {
