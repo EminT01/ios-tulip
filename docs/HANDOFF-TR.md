@@ -146,3 +146,5 @@ Tüm OC'ler varsayılan kapalı (`lv_max_oc=0`, `=1` ile açılır). Canlı kont
 ### 2027-01-02 — 4G/LTE Veri, Safari & YouTube (`2046`, `x81` + `cell_sc_bridge.m`)
 - **Canlı Doğrulandı:** `IPA v2.6L` + `QMI_IPA` + `en1` + `cell_sc_bridge.m` (`kern.tulip.cell_state` -> `SCDynamicStore` `IPv4`/`DNS`/`Global`) ile Wi-Fi kapalıyken Safari ve YouTube 4G LTE üzerinden çalışıyor.
 - **`ctl=2` Koruması (`2046`):** Aktif oturum (`tulip_cell_data && wds_pkt_handle != 0`) varken `ctl=2` artık oturumu sıfırlayıp `err=26` üretmiyor.
+- **Kalıcı Offline RTC (`2050`, `x82`, doğrulandı):** `sweet_rtc_set()` PM660 SPMI yazma reddinde (`-4`) offseti `/private/var/db/tulip_rtc_off` içine kaydediyor; sonraki açılışlarda `lavender_userland_install()` sonunda `rtc_raw + off` ile saat `1970`e düşmeden geri yükleniyor.
+- **`TulipControl` Uygulaması (`userland/tulip-control`, doğrulandı):** Büyük butonlu iOS Kontrol Merkezi tarzı uygulama — canlı 5 çubuk sinyal göstergesi, 4G Veri & GPS aç/kapa, Wi-Fi/BT durumu, Parlaklık ve Fener.

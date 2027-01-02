@@ -44,11 +44,11 @@ _Last updated: 2027-01-01_
 | ✅ | On-device IPA installer | `TulipIPA.app` (`2013`) — installs decrypted `.ipa`s; `notif_quiet.m` silences repeated notification prompts |
 | ✅ | Power & standby | 300 MHz + 600 MHz PLL-off + uV (`2018`/`2019`/`2021`), idle `SIGSTOP` (`2012`/`2017`) → **~65–70 mA** daily (`76 mA` w/ log) & **~297 mA** active; PSCI 1.0 `0x22` Retention (`2033`), PSCI Phase 2 6-Core Gold+Silver `CPU_OFF/ON` (`2047`, 8→2 cores), app keepalive `0xDEAD10CC` (`2048`), PM660 9V QC 3.0 Fast Charge `+3507 mA / +15.35 W` (`2031`), Power/Sync/Fastboot/TWRP (`2029`) |
 | 🧪 | Portrait mode | Dual rear + depth verified (`lv_cam_tele=1`); renderer needs A509 `LVMetal.cache` |
-| ✅ | GPS / Location, Privacy & Date/Time | `libtulip-locfix.dylib` (`2020`) + `lv_pds=1` — Location Services, Date/Time & offline HW GNSS (`2049` QMI LOC, ±3 m) work |
+| ✅ | GPS / Location, Privacy & Date/Time | `libtulip-locfix.dylib` (`2020`) + `lv_pds=1` — Location Services, Date/Time & offline HW GNSS (`2049` QMI LOC, ±3 m) & persistent RTC offset (`2050`) work |
 | ✅ | Apple Weather & App Store (on-device SAP) | Live Weather & App Store catalog/search via `sapd-ios` (Unicorn+CoreFP) + `libtulip-mescal.dylib` (`inject_mescal` + `inject_store`, TR `143480-2,29`; App Store inject off by default to save CPU) |
 | ⚡ | Opt-in OC (`2028`) | Default OFF (`lv_max_oc=0`); opt-in unlocks **145 Hz** touch + **900 kHz** I2C, **DDR/NoC**, **512 KiB** eMMC, **480 MHz** VFE/CPP/JPEG/Venus, 70 Hz DSI & >430 MHz GPU closed (`lv_disp_oc=0 lv_gpu_oc=0`) |
 | ✅ | Cold-boot USB (WinUSB) | `2044` 480 Mbps HS (`QUSB2 0xc4` `UTMI_TEST_MUX_SEL` clear + `QSCRATCH 9u` + PM660L `L1/L7`), `VID_1209&PID_0006` (`usblog.py` + `lvfs.py` port 7000) |
-| ✅ | 4G / LTE cellular data | `IPA v2.6L` + `QMI_IPA` + `en1` + `cell_sc_bridge.m` (`SCDynamicStore`) — Safari & YouTube verified over LTE |
+| ✅ | 4G / LTE cellular data | `IPA v2.6L` + `QMI_IPA` + `en1` + `cell_sc_bridge.m` (`SCDynamicStore`) — Safari, YouTube & `TulipControl` verified over LTE |
 | ❌ | Cellular calls/SMS, App Store GET, USB `lockdownd` | Baseband activation / `fairplayd.H2` (use `TulipIPA` for `.ipa` installs) |
 
 ✅ works · 🧪 in testing · 🟡 partial · ❌ not working
